@@ -29,6 +29,14 @@ const gear = defaultFm2Config.gear;
 const near = (a: number[], b: number[]) => a.every((c, i) => Math.abs(c - b[i]) < 0.05);
 
 describe('landing gear fitted to the drawn wheels', () => {
+    it('reads a Ka-29-like four-wheel layout at the drawn wheels\' own height', () => {
+        const soup = [...leg(-1.0, 2.5, -1.2), ...leg(1.0, 2.5, -1.2), ...leg(-1.5, -1.5, -1.2), ...leg(1.5, -1.5, -1.2)];
+        const points = fitGearPoints(soup, gear)!;
+        assert.equal(points.length, 4, JSON.stringify(points));
+        assert.ok(near(points[0], [-1.0, -1.2, 2.5]), JSON.stringify(points));
+        assert.ok(near(points[3], [1.5, -1.2, -1.5]), JSON.stringify(points));
+    });
+
     it('reads an Su-33-like layout: wide mains well aft, a nose leg standing a little higher', () => {
         const soup = [...leg(0, 2.0, -1.9), ...leg(-1.9, -3.4), ...leg(1.9, -3.4),
             // A gear door hanging beside the left main: not a wheel.

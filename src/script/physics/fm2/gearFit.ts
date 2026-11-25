@@ -93,7 +93,8 @@ export function fitGearPoints(
     const centre = wheels.filter(w => Math.abs(w.x) <= CENTRELINE_M);
     const left = wheels.filter(w => w.x < -CENTRELINE_M);
     const right = wheels.filter(w => w.x > CENTRELINE_M);
-    if (centre.length === 0 || left.length === 0 || right.length === 0) return undefined;
+    if (centre.length === 0) return fitQuadGear(left, right);
+    if (left.length === 0 || right.length === 0) return undefined;
     // The outermost wheel each side is the main; inner ones (a centre bogie) do not set the track.
     const l = left.reduce((a, b) => (b.x < a.x ? b : a));
     const r = right.reduce((a, b) => (b.x > a.x ? b : a));
@@ -109,6 +110,29 @@ export function fitGearPoints(
     if (points.length === 0) return undefined;
     points.push([-track, y, mainZ], [track, y, mainZ]);
     return points;
+}
+
+/**
+ * Legs for a type with no centreline wheel but a front and a rear wheel on
+ * each side (the Ka-29's four-wheel gear). The default legs' height would
+ * leave such a type standing on legs deeper than its drawn wheels (hovering
+ * over the runway), so these stand at the drawn wheels' own lowest point.
+ */
+function fitQuadGear(left: Wheel[], right: Wheel[]): [number, number, number][] | undefined {
+    if (left.length < 2 || right.length < 2) return undefined;
+    const front = (s: Wheel[]) => s.reduce((a, b) => (b.z > a.z ? b : a));
+    const rear = (s: Wheel[]) => s.reduce((a, b) => (b.z < a.z ? b : a));
+    const fl = front(left), fr = front(right), rl = rear(left), rr = rear(right);
+    const frontZ = (fl.z + fr.z) / 2;
+    const rearZ = (rl.z + rr.z) / 2;
+    if (frontZ - rearZ < 1) return undefined;
+    const frontTrack = (fr.x - fl.x) / 2;
+    const rearTrack = (rr.x - rl.x) / 2;
+    const y = Math.min(fl.y, fr.y, rl.y, rr.y);
+    return [
+        [-frontTrack, y, frontZ], [frontTrack, y, frontZ],
+        [-rearTrack, y, rearZ], [rearTrack, y, rearZ],
+    ];
 }
 
 /**
