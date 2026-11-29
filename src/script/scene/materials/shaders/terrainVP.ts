@@ -109,6 +109,8 @@ ${TERRAIN_COVER_PARS}
   varying float vCameraAbove;
   /** Height of this fragment over the camera (scene y, camera at the origin). */
   varying float vHeightOverCamera;
+  /** Up component of the facet normal: 1 level, 0 a wall. */
+  varying float vFacetUp;
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
 
@@ -167,6 +169,7 @@ ${HAZE_PARS_VERTEX}
     // normal, so this is linear across the facet and interpolates exactly.
     vCameraAbove = uLodUnder > 0.5 ? dot(worldNormal, -worldPos.xyz) : 1.0;
     vHeightOverCamera = worldPos.y;
+    vFacetUp = worldNormal.y;
     float bySize = sizeReveal(d);
     bool fills = uLodFills > 0.5;
     vBase = facetColor(coverColor, coverClass, fills ? 1.0 : bySize);

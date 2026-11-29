@@ -29,6 +29,12 @@ import { TERRAIN_COVER_PARS } from './terrainCover';
  * water mesh's colour, unlit like it: the strokes and small waters a far
  * tile no longer draws as meshes. See coverTextures.ts.
  */
+/**
+ * Cosine of the steepest facet a far-texture water texel may colour (15 deg).
+ * Steeper, the facet keeps its own colour; see the water test in main.
+ */
+export const COVER_WATER_MIN_FACET_UP = Math.cos(15 * Math.PI / 180);
+
 export const TerrainFragProgram: string = `
   precision highp float;
   precision highp int;
@@ -54,6 +60,7 @@ export const TerrainFragProgram: string = `
   varying float vDist;
   varying float vCameraAbove;
   varying float vHeightOverCamera;
+  varying float vFacetUp;
 ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 ${DITHER_PARS_FRAGMENT}
@@ -128,12 +135,19 @@ ${TERRAIN_COVER_PARS}
       vec3 land = coverTexelsPerPx < 1.0
           ? coverMagnified(vCoverUv, kind)
           : coverTexelColour(texture2D(uCoverTex, vCoverUv), kind);
+      // Water lies level. The texture puts a river where it is, but a far
+      // tile's coarse mesh smooths the valley wall over that footprint, so
+      // on a steep facet the water texel is the slope, not the river: keep
+      // the facet's own colour there (Skardu, the Indus at the cliff foot).
+      if (kind == 1.0 && vFacetUp < ${COVER_WATER_MIN_FACET_UP.toFixed(4)}) {
+        kind = 3.0; // neither water nor no data: the facet colour, never discarded
+      }
       if (kind == 1.0) {
         base = uCoverWater;
         light = vec3(1.0);
       } else if (kind == 0.0) {
         base = land;
-      } else if (uCoverFromM < 0.0) {
+      } else if (kind == 2.0 && uCoverFromM < 0.0) {
         // The map mode (a negative reach, see setCoverUnderlay): no data is
         // water, drawn by the texture underlay beneath, not this facet.
         discard;
