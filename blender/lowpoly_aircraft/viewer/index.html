@@ -3051,7 +3051,9 @@ function paintRegions() {
   for (const [id, d] of Object.entries(PT.docs)) if (id !== 'base') out.set(id, { ...(out.get(id) || {}), ...d, id });
   return [...out.values()].filter(r => !r.removed && Array.isArray(r.pts) && r.pts.length >= 3);
 }
-const paintBase = () => (PT.docs.base && PT.docs.base.base) || (PT.built && PT.built.base) || (skinsBuilt(PT.file)[0] || {}).base || '#aeb2b4';
+// No base built in: the hull's own colour when it is a plain one (else the builder's grey).
+const paintHullBase = () => { const h = paintHullMat(); return h && /^#[0-9a-f]{6}$/.test(h.main) ? h.main : '#aeb2b4'; };
+const paintBase = () => (PT.docs.base && PT.docs.base.base) || (PT.built && PT.built.base) || (skinsBuilt(PT.file)[0] || {}).base || paintHullBase();
 // Drawing coordinates <-> the shown (pack) frame, on the plane the outlines are drawn on.
 function paintPlane(view) {
   const b = current.box;
@@ -3305,7 +3307,40 @@ function paintFromSet(part = false) {
   // builder's palette material, which is what the base colour and the shapes go on.
   if (!def || !def.base) set.add('vehicle_plane_grey');
   if (PT.skin !== SKIN0 && def) for (const r of def.regions || []) set.add(lc(r.color));
+  // Still no hull material among them (a mod import or a model whose hull carries a plain colour,
+  // e.g. the Su-25T's #d3d3d3): the body's own main material takes the paint, so every model can
+  // be painted in the 3/4 view.
+  const hull = paintHullMat();
+  if (hull && !hull.mats.some(m => set.has(m))) set.add(hull.main);
   return set;
+}
+// The body's materials, and the one covering the most of its surface (glass aside): the hull
+// colour of a model built without a paint scheme. Kept per body model.
+const paintHullMemo = new WeakMap();
+function paintHullMat() {
+  const body = current && current.root.children[0];
+  if (!body) return null;
+  if (paintHullMemo.has(body)) return paintHullMemo.get(body);
+  const area = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  body.updateMatrixWorld(true);
+  body.traverse(o => {
+    if (!o.isMesh || o.userData.edge || o.userData.inside || o.userData.reference || !o.geometry) return;
+    const m = (o.userData.mat || '').toLowerCase(), pos = o.geometry.attributes.position, idx = o.geometry.index;
+    if (!m || !pos) return;
+    const n = idx ? idx.count : pos.count, at = i => (idx ? idx.getX(i) : i);
+    let s = 0;
+    for (let i = 0; i + 2 < n; i += 3) {
+      a.fromBufferAttribute(pos, at(i)).applyMatrix4(o.matrixWorld);
+      b.fromBufferAttribute(pos, at(i + 1)).applyMatrix4(o.matrixWorld);
+      c.fromBufferAttribute(pos, at(i + 2)).applyMatrix4(o.matrixWorld);
+      s += b.sub(a).cross(c.sub(a)).length() / 2;
+    }
+    area.set(m, (area.get(m) || 0) + s);
+  });
+  const main = [...area].filter(([m]) => m !== 'glass').sort((x, y) => y[1] - x[1])[0];
+  const out = main ? { main: main[0], mats: [...area.keys()] } : null;
+  paintHullMemo.set(body, out);
+  return out;
 }
 function paintBaseApply() {
   if (!current || meshOnly) return;
