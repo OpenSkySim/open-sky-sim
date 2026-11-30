@@ -689,6 +689,7 @@ async function showModel(entry, keep = null) {
         o.renderOrder = 1;
       });
       g.scene.userData.shadow = true;
+      current.shadow = g.scene;
       root.add(g.scene);
       g.scene.updateMatrixWorld(true);
       const b = new THREE.Box3().setFromObject(g.scene);
@@ -953,6 +954,7 @@ function tick(now) {
   if (moved || demo || !spinManual || now - lastWake < 700 || now - lastRender > 250) {
     // Seen from below the floor the grid and ground disc only get in the way of the underside.
     grid.visible = ground.visible = cam.position.y > grid.position.y;
+    if (current && current.shadow) current.shadow.visible = grid.visible;
     renderer.render(scene, cam);
     lastRender = now;
   }
