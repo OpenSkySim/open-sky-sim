@@ -3111,13 +3111,16 @@ function paintObjs() {
   const key = [current.root, current.root.children[0], PT.skin, PT.bodyFile, PT.file], M = paintObjsMemo;
   if (M && M.key.every((k, i) => k === key[i])) return M.out;
   const from = paintFromSet(), fromS = paintFromSet(true), out = [];
-  const add = (node, set, part) => node && node.traverse(o => {
+  const add = (node, set, part, also) => node && node.traverse(o => {
     if (o.isMesh && !o.userData.edge && !o.userData.inside && !o.userData.reference && o.geometry
-        && set.has((o.userData.mat || '').toLowerCase())) { o.userData.paintPart = part; out.push(o); }
+        && (set.has((o.userData.mat || '').toLowerCase()) || (also && also(o)))) { o.userData.paintPart = part; out.push(o); }
   });
   add(current.root.children[0], from, false);
   for (const s of current.surfaces) if (s.cfg.control !== 'spin') add(s.node, fromS, true);
-  add(current.gearScene, fromS, true);
+  // Gear doors take paint in any colour (a mod import's doors keep their own, e.g. the Su-25T's
+  // white): they close flush with the hull and are seen with it.
+  const isDoor = o => /GearDoor/i.test(o.name || '') || /GearDoor/i.test((o.parent && o.parent.name) || '');
+  add(current.gearScene, fromS, true, isDoor);
   add(current.hook && current.hook.node, fromS, true);
   paintObjsMemo = { key, out };
   return out;
