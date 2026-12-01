@@ -69,8 +69,11 @@ def main() -> None:
     manifest = json.loads(files['manifest.json'])
     mid = manifest['id']
     out = HERE / 'models' / mid
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
+    # Empty the folder rather than delete it: on Windows a folder held open (a shell's cwd, a
+    # server) can't be recreated right after removal.
+    out.mkdir(parents=True, exist_ok=True)
+    for p in out.iterdir():
+        shutil.rmtree(p) if p.is_dir() else p.unlink()
     for name, data in files.items():
         if name.endswith('.glb'):
             (out / (name[:-4] + '.gltf.json')).write_text(glb_to_gltf_json(data))
