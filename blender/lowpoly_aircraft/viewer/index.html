@@ -3108,7 +3108,9 @@ const paintFree = () => !!current && !paintView();
 let paintObjsMemo = null;
 function paintObjs() {
   if (!current) return [];
-  const key = [current.root, current.root.children[0], PT.skin, PT.bodyFile, PT.file], M = paintObjsMemo;
+  // The gear and the hook load after the body: a list made before they came would miss their doors.
+  const key = [current.root, current.root.children[0], PT.skin, PT.bodyFile, PT.file, current.gearScene,
+               current.hook && current.hook.node], M = paintObjsMemo;
   if (M && M.key.every((k, i) => k === key[i])) return M.out;
   const from = paintFromSet(), fromS = paintFromSet(true), out = [];
   const add = (node, set, part, also) => node && node.traverse(o => {
