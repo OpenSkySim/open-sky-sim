@@ -368,7 +368,7 @@ button.ok { color: var(--ok); }
       <div class="row" style="margin: 0 0 8px"><button type="button" id="paintOn" aria-pressed="false">Paint off</button>
         <label class="paint-col">Colour <input type="color" id="paintColor" value="#7f888f"></label>
         <label class="paint-col">Base <input type="color" id="paintBase" value="#aeb2b4"></label></div>
-      <div class="row" role="group" aria-label="Paint tool" style="margin: 0 0 8px"><button type="button" data-ptool="outline" aria-pressed="true">Outline</button><button type="button" data-ptool="brush" aria-pressed="false">Brush</button><button type="button" data-ptool="erase" aria-pressed="false">Eraser</button><button type="button" id="brushUndo" disabled title="Undo the last brush or eraser stroke (Ctrl+Z)">Undo stroke</button></div>
+      <div class="row" role="group" aria-label="Paint tool" style="margin: 0 0 8px"><button type="button" data-ptool="outline" aria-pressed="true">Outline</button><button type="button" data-ptool="brush" aria-pressed="false">Brush</button><button type="button" data-ptool="line" aria-pressed="false" title="Drag a straight line, as wide as the brush">Line</button><button type="button" data-ptool="erase" aria-pressed="false">Eraser</button><button type="button" id="brushUndo" disabled title="Undo the last brush, line or eraser stroke (Ctrl+Z)">Undo stroke</button></div>
       <div class="xs-ctl" id="brushRow" hidden><label for="brushSize">Size</label><input id="brushSize" type="range" min="0.05" max="4" step="0.01" value="0.6" aria-label="Brush size (diameter, metres)"><input id="brushSizeNum" type="number" min="0.02" max="10" step="0.01" value="0.60" aria-label="Brush size in metres (diameter)"></div>
       <div class="xs-opts">
         <label><input type="checkbox" id="paintShow" checked> show the selected shape's outline</label>
@@ -4098,7 +4098,7 @@ stage.addEventListener('pointerdown', e => {
     e.stopPropagation();
     PT.draft = null; PT.sel = null;
     PB.stroke = { view: pk.view, xs: pk.xs, mirror: false, erase: PB.tool === 'erase', color: $('paintColor').value,
-                  r: brushR(), segs: [[pk.uv]], x: mx, y: my };
+                  r: brushR(), segs: [[pk.uv]], x: mx, y: my, line: PB.tool === 'line' };
     // The eraser in the 3-D view: the points themselves (see brushResult3d).
     if (PB.tool === 'erase' && paintFree()) { PB.stroke.pts3 = [[]]; brushErasePoint(PB.stroke, pk); }
     renderer.domElement.setPointerCapture(e.pointerId);
@@ -4216,6 +4216,7 @@ function paintShown() { return paintRegions().filter(r => !PB.hide.has(r.id)).co
 function paintHint() {
   if (PB.tool !== 'outline') {
     const what = PB.tool === 'erase' ? 'erase' : 'paint';
+    if (PB.tool === 'line') return 'Line: drag from start to end, [ ] width, scroll to zoom, right-drag to pan';
     return paintView() ? `${PB.tool === 'erase' ? 'Eraser' : 'Brush'}: drag to ${what}, [ ] size, scroll to zoom, right-drag to pan`
                        : `${PB.tool === 'erase' ? 'Eraser' : 'Brush'}: drag on the model to ${what}, [ ] size, drag beside it to rotate, scroll to zoom`;
   }
@@ -4507,6 +4508,8 @@ renderer.domElement.addEventListener('pointermove', e => {
   brushCursor(pk);
   if (!S || !(e.buttons & 1)) return;
   const segs = S.segs;
+  // Line: a straight stroke from where the drag began to the pointer (off the model it waits).
+  if (S.line) { if (pk) { S.segs = [[segs[0][0], pk.uv]]; brushPreview(); } return; }
   if (!pk) {   // off the model: the stroke breaks
     if (segs[segs.length - 1].length) segs.push([]);
     if (S.pts3 && S.pts3[S.pts3.length - 1].length) S.pts3.push([]);
