@@ -48,6 +48,18 @@ h1 { font-size: 20px; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
 .hint { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
 .status { position: absolute; right: 12px; top: 10px; font: 12px var(--font-mono); color: var(--muted); }
 aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* The 3-D view stays on screen while the page scrolls; the side rail shows one tool at a time. */
+.stage-top { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+.wrap { grid-template-columns: minmax(0, 1fr) !important; }
+.stage-top > .stage { max-height: calc(100vh - 50px); }
+/* The tool panels float over the right of the 3-D view; empty rail lets drags through to the model. */
+.stage-top > aside { position: absolute; right: 10px; top: 46px; bottom: 10px; width: 300px; max-width: calc(100% - 20px); overflow: auto; pointer-events: none; }
+.stage-top > aside > .card { pointer-events: auto; background: color-mix(in srgb, var(--panel) 92%, transparent); }
+@media (max-width: 860px) { .stage-top { position: static; } .stage-top > aside { position: static; width: auto; max-width: none; margin-top: 8px; } }
+.toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 6px; }
+.toolbar button { font: 12px var(--font-ui); color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 5px 9px; cursor: pointer; }
+.toolbar button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+aside > .card[data-tool]:not(.tool-on) { display: none; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
 .card h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
 .models { display: flex; flex-direction: column; gap: 6px; }
@@ -204,9 +216,12 @@ button.ok { color: var(--ok); }
 
 <div class="wrap">
   <div style="min-width:0">
+    <div class="stage-top">
+    <div class="toolbar" id="toolbar" role="toolbar" aria-label="Tools"></div>
     <div class="stage" id="stage">
       <div class="status" id="status">loading …</div>
       <div class="hint">Drag to rotate, scroll to zoom, right-drag to pan</div>
+    </div>
     </div>
     <section class="card refs" id="refs" aria-label="References">
       <div class="refs-head">
@@ -4573,6 +4588,29 @@ try { lastKey = localStorage.getItem('hangar.lastModel'); } catch (e) {}
 const first = [...box.querySelectorAll('button')].find(x => lastKey && x.dataset.key === lastKey) || box.querySelector('button');
 if (first) first.click();
 if (!reduce) setDemo(true);
+
+// Tool bar above the 3-D view: one button per side-rail card; the choice is remembered.
+(() => {
+  const bar = document.getElementById('toolbar');
+  bar.parentElement.appendChild(document.querySelector('.wrap > aside'));
+  const cards = [...document.querySelectorAll('aside > .card')].filter(c => c.querySelector('h2'));
+  const pick = name => {
+    if (name && bar.querySelector('[aria-pressed="true"]')?.textContent === name) name = '';   // click the open tool again to close it
+    for (const c of cards) c.classList.toggle('tool-on', c.dataset.tool === name);
+    for (const b of bar.children) b.setAttribute('aria-pressed', String(b.textContent === name));
+    try { localStorage.setItem('hangar.tool', name); } catch (e) {}
+  };
+  for (const c of cards) {
+    c.dataset.tool = c.querySelector('h2').textContent.trim();
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = c.dataset.tool;
+    b.addEventListener('click', () => pick(c.dataset.tool));
+    bar.appendChild(b);
+  }
+  let want = null;
+  try { want = localStorage.getItem('hangar.tool'); } catch (e) {}
+  pick(cards.some(c => c.dataset.tool === want) ? want : cards[0].dataset.tool);
+})();
 </script>
 </body>
 </html>
