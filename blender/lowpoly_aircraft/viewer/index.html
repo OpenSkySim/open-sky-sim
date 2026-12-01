@@ -370,7 +370,7 @@ button.ok { color: var(--ok); }
         <label class="paint-col">Base <input type="color" id="paintBase" value="#aeb2b4"></label></div>
       <div class="row" role="group" aria-label="Paint tool" style="margin: 0 0 8px"><button type="button" data-ptool="outline" aria-pressed="true">Outline</button><button type="button" data-ptool="brush" aria-pressed="false">Brush</button><button type="button" data-ptool="erase" aria-pressed="false">Eraser</button><button type="button" id="brushUndo" disabled title="Undo the last brush or eraser stroke (Ctrl+Z)">Undo stroke</button></div>
       <div class="xs-ctl" id="brushRow" hidden><label for="brushSize">Size</label><input id="brushSize" type="range" min="0.05" max="4" step="0.01" value="0.6" aria-label="Brush size (diameter, metres)"><input id="brushSizeNum" type="number" min="0.02" max="10" step="0.01" value="0.60" aria-label="Brush size in metres (diameter)"></div>
-      <div class="xs-opts"><label><input type="checkbox" id="paintMirror" checked> mirror left / right</label>
+      <div class="xs-opts">
         <label><input type="checkbox" id="paintShow" checked> show the selected shape's outline</label>
         <label title="In the 3-D view, paint exactly the surface under the brush as you see it. Off: project from the side, top or front view the surface faces most."><input type="checkbox" id="paintExact" checked> 3-D view: paint exactly what is under the brush</label></div>
       <div class="xs-list" id="paintList" aria-label="Painted shapes"></div>
@@ -4097,7 +4097,7 @@ stage.addEventListener('pointerdown', e => {
     if (!pk) return;   // beside the model (free view): the view turns
     e.stopPropagation();
     PT.draft = null; PT.sel = null;
-    PB.stroke = { view: pk.view, xs: pk.xs, mirror: $('paintMirror').checked, erase: PB.tool === 'erase', color: $('paintColor').value,
+    PB.stroke = { view: pk.view, xs: pk.xs, mirror: false, erase: PB.tool === 'erase', color: $('paintColor').value,
                   r: brushR(), segs: [[pk.uv]], x: mx, y: my };
     // The eraser in the 3-D view: the points themselves (see brushResult3d).
     if (PB.tool === 'erase' && paintFree()) { PB.stroke.pts3 = [[]]; brushErasePoint(PB.stroke, pk); }
@@ -4133,7 +4133,7 @@ stage.addEventListener('pointerdown', e => {
   const hit = e.shiftKey && paintRegions().filter(x => x.view === pk.view && paintInside(pk.uv, x.pts)).pop();
   if (hit) { PT.sel = hit.id; $('paintColor').value = hit.color; paintUi(); paintDraw(); return; }
   PT.sel = null;
-  PT.draft = { view: pk.view, mirror: $('paintMirror').checked, xs: pk.xs, pts: [pk.uv] };
+  PT.draft = { view: pk.view, mirror: false, xs: pk.xs, pts: [pk.uv] };
   stroke(true);
   paintUi(); paintDraw();
 }, true);
