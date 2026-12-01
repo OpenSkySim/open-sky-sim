@@ -51,7 +51,7 @@ aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 /* The 3-D view stays on screen while the page scrolls; the side rail shows one tool at a time. */
 .stage-top { position: sticky; top: 0; z-index: 2; background: var(--bg); }
 .wrap { grid-template-columns: minmax(0, 1fr) !important; }
-.stage-top > .stage { max-height: calc(100vh - 50px); }
+.stage-top > .stage { aspect-ratio: auto; height: var(--stage-h, calc(100dvh - 110px)); }
 /* The tool panels float over the right of the 3-D view; empty rail lets drags through to the model. */
 .stage-top > aside { position: absolute; right: 10px; top: 46px; bottom: 10px; width: 300px; max-width: calc(100% - 20px); overflow: auto; pointer-events: none; }
 .stage-top > aside > .card { pointer-events: auto; background: color-mix(in srgb, var(--panel) 92%, transparent); }
@@ -4600,6 +4600,13 @@ if (!reduce) setDemo(true);
 // Tool bar above the 3-D view: one button per side-rail card; the choice is remembered.
 (() => {
   const bar = document.getElementById('toolbar');
+  // The 3-D view fills the window below the header and tool bar.
+  const fit = () => {
+    // The column holding the view is not sticky, so its top is where the tool bar starts at scroll 0.
+    const col = bar.parentElement.parentElement, top = col.getBoundingClientRect().top + scrollY + bar.offsetHeight;
+    document.documentElement.style.setProperty('--stage-h', Math.max(240, Math.floor(innerHeight - top - 16)) + 'px');
+  };
+  addEventListener('resize', fit);
   bar.parentElement.appendChild(document.querySelector('.wrap > aside'));
   const cards = [...document.querySelectorAll('aside > .card')].filter(c => c.querySelector('h2'));
   const pick = name => {
@@ -4618,6 +4625,7 @@ if (!reduce) setDemo(true);
   let want = null;
   try { want = localStorage.getItem('hangar.tool'); } catch (e) {}
   pick(cards.some(c => c.dataset.tool === want) ? want : cards[0].dataset.tool);
+  fit();
 })();
 </script>
 </body>
