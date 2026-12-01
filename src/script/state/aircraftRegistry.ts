@@ -293,6 +293,29 @@ export function buildSu33Def(): FlyableAircraftDef {
     };
 }
 
+/**
+ * Su-33 v2: the Su-33 OBJ import (data/Su-33_clean.blend) with a low-poly fuselage of long
+ * quads (blender/lowpoly_aircraft/examples/su33_v2/retopo_fuselage.py -> data/su33_v2.blend),
+ * exported by tools/export_su33v2.py. Control surfaces are fixed in place in the body and
+ * the gear is static for now; gear points are the wheel contacts that script prints.
+ */
+export function buildSu33V2Def(): FlyableAircraftDef {
+    const base = buildSu33Def();
+    const gearPoints: [number, number, number][] = [
+        [0, -1.974, 2.022], [1.91, -2, -3.365], [-1.91, -2, -3.365],
+    ];
+    return {
+        ...base,
+        id: 'su33d_v2',
+        name: '*Su-33 v2',
+        body: 'assets/su33d_v2.glb',
+        gear: 'assets/su33d_v2_gear.glb',
+        gearAnimated: false,
+        flight: { ...defaultFm2Config, gear: { ...defaultFm2Config.gear, points: gearPoints } },
+        surfaces: [],
+    };
+}
+
 /** Raw shape of a packed `manifest.json` (subset the sim consumes). */
 interface AircraftManifest {
     id?: string;
@@ -500,6 +523,7 @@ export class AircraftRegistry {
         this.register(buildF22M1Def());
         this.register(buildF14Def());
         this.register(buildSu33Def());
+        this.register(buildSu33V2Def());
     }
 
     private register(def: FlyableAircraftDef): void {
