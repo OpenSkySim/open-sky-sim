@@ -54,6 +54,7 @@ aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .stage-top > .stage { aspect-ratio: auto; height: var(--stage-h, calc(100dvh - 110px)); }
 /* The tool panels float over the right of the 3-D view; empty rail lets drags through to the model. */
 .stage-top > aside { position: absolute; right: 10px; top: 46px; bottom: 10px; width: 300px; max-width: calc(100% - 20px); overflow: auto; pointer-events: none; }
+.stage-top > aside:has(> .refs.tool-on) { left: 10px; width: auto; max-width: none; }   /* the image editor needs the room */
 .stage-top > aside > .card { pointer-events: auto; background: color-mix(in srgb, var(--panel) 92%, transparent); }
 @media (max-width: 860px) { .stage-top { position: static; } .stage-top > aside { position: static; width: auto; max-width: none; margin-top: 8px; } }
 .toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 6px; }
@@ -4607,7 +4608,9 @@ if (!reduce) setDemo(true);
     document.documentElement.style.setProperty('--stage-h', Math.max(240, Math.floor(innerHeight - top - 16)) + 'px');
   };
   addEventListener('resize', fit);
-  bar.parentElement.appendChild(document.querySelector('.wrap > aside'));
+  const aside = document.querySelector('.wrap > aside');
+  bar.parentElement.appendChild(aside);
+  aside.appendChild(document.getElementById('refs'));   // References: a tool like the others (last button)
   const cards = [...document.querySelectorAll('aside > .card')].filter(c => c.querySelector('h2'));
   const pick = name => {
     if (name && bar.querySelector('[aria-pressed="true"]')?.textContent === name) name = '';   // click the open tool again to close it
