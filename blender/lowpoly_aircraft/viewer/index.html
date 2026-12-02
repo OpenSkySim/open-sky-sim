@@ -3969,8 +3969,13 @@ function paintSet(id, patch) {
 function paintFinish() {
   const D = PT.draft;
   if (!D || D.pts.length < 3) return;
-  const id = 'p-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   PT.draft = null;
+  // Overlapping shapes of the same colour (same view and side) merge with it into one outline, undoable
+  // like a brush stroke; a shape that overlaps none is kept exactly as drawn.
+  const merged = brushResult({ view: D.view, xs: D.xs, mirror: D.mirror, erase: false, color: $('paintColor').value,
+                               r: 0.12, segs: [D.pts], poly: true }, 1500);
+  if (merged && merged.remove.length && brushCommit(merged)) return;
+  const id = 'p-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   PT.docs[id] = { view: D.view, color: $('paintColor').value, mirror: D.mirror, pts: D.pts, t: new Date().toISOString() };
   // A one-sided side shape keeps the side it was drawn on (+1 left wing side, -1 right).
   if (D.view === 'side' && !D.mirror) PT.docs[id].x_side = D.xs || -1;
@@ -4390,7 +4395,8 @@ function brushResult(S, maxCells, regsIn = null) {
     .map(P => P.map(([u, v]) => [paintRound(u), paintRound(v)])).filter(P => P.length >= 3);
   const out = { remove: [], add: [] };
   if (!S.erase) {
-    const As = alpha((() => { const c = canvas(); drawStroke(c, false); return c; })());
+    // S.poly: a finished outline shape, filled, instead of a brush stroke.
+    const As = alpha((() => { const c = canvas(); if (S.poly) fillPoly(c, segs[0]); else drawStroke(c, false); return c; })());
     for (const x of cands) {
       const k = canvas(); fillPoly(k, x.pts);
       const Ak = alpha(k);
