@@ -4567,19 +4567,40 @@ $('paintExport').addEventListener('click', async () => {
   setTimeout(() => { $('paintExport').textContent = 'Copy paint.json'; }, 2000);
 });
 
-// Storage lights up once the viewer answers (null when served without it, e.g. locally).
+// Run locally by hangar_server.py: the same collection / doc calls, kept as JSON files under db/.
+function localDb() {
+  const url = (path, id) => 'db/' + path.split('/').map(encodeURIComponent).join('/') + (id ? '/' + encodeURIComponent(id) : '');
+  const ok = r => { if (!r.ok) throw new Error('storage: ' + r.status); return r; };
+  return {
+    collection: path => ({
+      get: async () => {
+        const docs = await (await fetch(url(path), { cache: 'no-store' }).then(ok)).json();
+        return { docs: docs.map(d => ({ id: d.id, data: () => d.data })) };
+      },
+      doc: id => ({
+        set: async data => { await fetch(url(path, id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).then(ok); },
+        delete: async () => { await fetch(url(path, id), { method: 'DELETE' }).then(ok); },
+      }),
+    }),
+  };
+}
+// Storage lights up once the viewer answers (the published Hangar's, else hangar_server.py's; null when
+// served without either, e.g. by a plain file server).
+function storageReady(db, assets) {
+  cap.db = db; cap.assets = assets;
+  $('addLabel').hidden = !assets;
+  $('dropHint').hidden = !assets;
+  if (db && active) {
+    loadRefs(active, () => false, true);
+    xsLoadDocs().then(() => { if (current) { xsPick(true); xsDraw3d(); xsList(); } });
+    if (current) paintModelChanged(active, () => false).catch(err => { $('paintState').textContent = 'Paint shapes failed to load: ' + err.message; });
+  }
+  else renderThumbs();
+}
 if (window.claude && window.claude.use) {
-  Promise.all([window.claude.use('db'), window.claude.use('assets')]).then(([db, assets]) => {
-    cap.db = db; cap.assets = assets;
-    $('addLabel').hidden = !assets;
-    $('dropHint').hidden = !assets;
-    if (db && active) {
-      loadRefs(active, () => false, true);
-      xsLoadDocs().then(() => { if (current) { xsPick(true); xsDraw3d(); xsList(); } });
-      if (current) paintModelChanged(active, () => false).catch(err => { $('paintState').textContent = 'Paint shapes failed to load: ' + err.message; });
-    }
-    else renderThumbs();
-  }).catch(() => {});
+  Promise.all([window.claude.use('db'), window.claude.use('assets')]).then(([db, assets]) => storageReady(db, assets)).catch(() => {});
+} else {
+  fetch('db/', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { if (j && j.db) storageReady(localDb(), null); }).catch(() => {});
 }
 
 let active = null;
