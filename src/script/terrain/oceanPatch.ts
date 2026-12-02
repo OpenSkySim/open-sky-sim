@@ -44,7 +44,10 @@ const NEIGHBOUR_LEVELS = 2;
 function coarseNeighbourSagM(z: number): number {
     // Longest edge at that zoom: a parallel at the equator.
     const edge = (2 * Math.PI * WGS84_A) / 2 ** Math.max(0, z - NEIGHBOUR_LEVELS);
-    return edge * edge / (8 * WGS84_A);
+    // The arc's true sagitta, not edge^2 / 8R: at the coarsest zooms that
+    // ran to several Earth radii, and a skirt that deep came out through the
+    // far side of the planet. Half the planet round sags a whole radius.
+    return WGS84_A * (1 - Math.cos(Math.min(Math.PI, edge / WGS84_A) / 2));
 }
 
 export interface OceanPatch {
@@ -72,8 +75,9 @@ export function buildOceanPatch(
     liftDivisions = DIVISIONS,
 ): OceanPatch {
     const b = tileBounds(id);
+    // Never past 0.9 R: a skirt dropped through the centre comes out beyond it.
     const skirt = skirtDepthM > 0
-        ? Math.max(skirtDepthM, MIN_SKIRT_M, 1.2 * coarseNeighbourSagM(id.z))
+        ? Math.min(0.9 * WGS84_A, Math.max(skirtDepthM, MIN_SKIRT_M, 1.2 * coarseNeighbourSagM(id.z)))
         : 0;
     const centreLon = (b.west + b.east) / 2;
     const centreLat = (b.south + b.north) / 2;
@@ -91,11 +95,15 @@ export function buildOceanPatch(
         return [e.e - origin.e, e.u - origin.u, sceneZFromNorth(e.n - origin.n)];
     };
 
+    // Geodetic place and height of each surface vertex, for the skirt.
+    const geo: number[] = [];
     for (let row = 0; row < n; row++) {
         const lat = b.north + (b.south - b.north) * (row / divisions);
         for (let col = 0; col < n; col++) {
             const lon = b.west + (b.east - b.west) * (col / divisions);
-            positions.push(...localAt(lon, lat, seaLevel + (liftAt ? liftAt(lon, lat) : 0)));
+            const h = seaLevel + (liftAt ? liftAt(lon, lat) : 0);
+            geo.push(lon, lat, h);
+            positions.push(...localAt(lon, lat, h));
         }
     }
     for (let row = 0; row < divisions; row++) {
@@ -117,12 +125,11 @@ export function buildOceanPatch(
         for (let row = n - 2; row >= 1; row--) ring.push(row * n);
 
         const base = positions.length / 3;
+        // Straight down at the vertex itself, not along the scene's -Y: for
+        // a coarse patch far round the planet that axis points sideways, and
+        // its skirt (thousands of km deep) stood out past the limb.
         for (const idx of ring) {
-            positions.push(
-                positions[idx * 3],
-                positions[idx * 3 + 1] - skirt,
-                positions[idx * 3 + 2],
-            );
+            positions.push(...localAt(geo[idx * 3], geo[idx * 3 + 1], geo[idx * 3 + 2] - skirt));
         }
         for (let i = 0; i < ring.length; i++) {
             const top = ring[i];

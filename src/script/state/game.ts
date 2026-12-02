@@ -3907,6 +3907,12 @@ export class Game {
                 ATMOSPHERE_SHELL_UNIFORMS.uGlobe.value = 0;
                 SPACE_FOG.scale = 0;
                 this.updateHdResolution();
+                // Nor the flat sky billboard: the map is on black. The flight
+                // sets it again every frame (applySpaceSkyState).
+                if (this.skyEntity) {
+                    this.skyEntity.enabled = false;
+                }
+                this.applySpaceClearColor(this.exteriorRenderLayersHd);
                 this.renderer.render(this.scene, this.exteriorRenderLayersHd);
                 this.mapView.updateOverlay();
                 this.missionOverlay?.update();
@@ -4127,11 +4133,12 @@ export class Game {
         }
     }
 
-    /** Black clear behind terrain when above the atmosphere threshold. */
+    /** Black clear behind terrain above the atmosphere threshold, and in the map. */
     private applySpaceClearColor(layers: RenderLayer[]): void {
-        const inSpace = this.skyEntity !== undefined
+        // The map is drawn on black, like space, whatever its height.
+        const inSpace = this.mapView !== undefined || (this.skyEntity !== undefined
             && !this.skyEntity.enabled
-            && this.view !== PlayerViewState.SHOWCASE;
+            && this.view !== PlayerViewState.SHOWCASE);
         for (let i = 0; i < layers.length; i++) {
             const layer = layers[i];
             if (inSpace && layer.target === MAIN_RENDER_TARGET_HD) {
