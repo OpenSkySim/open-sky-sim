@@ -166,6 +166,7 @@ const shader = (kind: 'stroke' | 'flat' | 'rail'): string => {
   uniform float colorDither;
   uniform float overbright;
   uniform float uGrazingHighlight;
+  uniform float uOpacity;
   uniform vec3 uSunTint;
 
   varying vec3 vPosition;
@@ -190,7 +191,6 @@ const shader = (kind: 'stroke' | 'flat' | 'rail'): string => {
   uniform sampler2D uMap;
   uniform float uMarkings;
   uniform vec4 uPlates;
-  uniform float uOpacity;
   /** The far view's runway paint, as opaque as the near view's (MARKING_OPACITY). */
   const float MARK_OPACITY = 0.9;
   uniform float uPlateShade;
@@ -232,9 +232,9 @@ ${DITHER_PARS_FRAGMENT}
       }
     }
 ` : '') + `
-    // A grazing view also thickens the dither, not just brightens it - real
-    // glass looks progressively more solid (not just whiter) the more
-    // edge-on it is, and a sparse dither at the rim undersells the effect.
+    // A grazing view also makes glass more opaque, not just brighter - real
+    // glass looks progressively more solid the more edge-on it is. Blended
+    // through the alpha at the end, never stippled.
     float rim = 0.0;
     if (uGrazingHighlight > 0.5) {
       vec3 grazeNormal = normalize(vNormalView);
@@ -243,9 +243,9 @@ ${DITHER_PARS_FRAGMENT}
       rim = 1.0 - smoothstep(0.0, 0.65, facing);
     }
 #ifdef VERTEX_ALPHA_DITHER
-    float effectiveAlphaDither = vDitherLevel + rim * 0.55;
+    float effectiveAlphaDither = vDitherLevel;
 #else
-    float effectiveAlphaDither = alphaDither + rim * 0.55;
+    float effectiveAlphaDither = alphaDither;
 #endif
 
     if (effectiveAlphaDither > 0.001) {
@@ -341,7 +341,10 @@ ${DITHER_PARS_FRAGMENT}
 #endif
 ` + (rail ? `    gl_FragColor.a = railAlpha;
 ` : '') + (flat ? `    gl_FragColor.a = uOpacity;
-` : '') + `${LOG_DEPTH_FRAGMENT}
+` : `    if (uGrazingHighlight > 0.5) {
+      gl_FragColor.a = mix(uOpacity, 1.0, rim * 0.55);
+    }
+`) + `${LOG_DEPTH_FRAGMENT}
   }
 `;
 };

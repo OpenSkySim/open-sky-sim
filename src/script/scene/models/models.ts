@@ -25,10 +25,10 @@ export interface Model {
 const LIB_PREFFIX = 'lib:';
 export type ModelLoadedListener = (url: string, model: Model) => void;
 
-// An ordered dither over the GLASS fill so the canopy reads as tinted glass
-// rather than a hole. See bayerThreshold in depthFP.ts.
+// The GLASS fill is alpha-blended so the canopy reads as tinted glass
+// rather than a hole.
 const GLASS_COLOR = '#333333';
-const GLASS_ALPHA_DITHER = 0.35;
+const GLASS_OPACITY = 0.65;
 // Legacy mod imports tagged glass as the default import_mod.py hex instead of GLASS.
 const LEGACY_GLASS_MATERIAL_NAMES = new Set(['GLASS', '#d1f7ff']);
 /**
@@ -307,8 +307,8 @@ export class ModelManager {
                             category: PaletteCategory.GLASS,
                             rawColor: GLASS_COLOR,
                             shaded: false,
-                            alphaDither: GLASS_ALPHA_DITHER,
-                            depthWrite: !isFlat,
+                            opacity: GLASS_OPACITY,
+                            depthWrite: false,
                             grazingHighlight: true,
                         });
                         (obj.material as THREE.ShaderMaterial).side = THREE.DoubleSide;
