@@ -14,6 +14,7 @@ export const BUILTIN_PACKS: readonly PackEntry[] = [
     { id: 'lp_ka29', packUrl: 'assets/packs/lp_ka29.aircraft.pack' },
     // baked from the Global Skies Collection Su-25 mod by tools/mods/build_su25t.sh
     { id: 'su25t', packUrl: 'assets/packs/su25t.aircraft.pack' },
+    { id: 'su25utg', packUrl: 'assets/packs/su25utg.aircraft.pack' },
 ];
 
 /** The built-in packs plus the modserver's; a pack the server lists replaces the built-in one of that id. */
