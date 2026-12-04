@@ -1,6 +1,7 @@
 import {
-    ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, viewChild,
+    ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, signal, viewChild,
 } from '@angular/core';
+import { ClipboardModule } from '@angular/cdk/clipboard';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatDialog } from '@angular/material/dialog';
@@ -21,72 +22,93 @@ import { TerrainMap } from './terrainMap';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         MatButtonModule, MatChipsModule, MatFormFieldModule, MatInputModule,
-        MatProgressBarModule, TerrainMap,
+        MatProgressBarModule, ClipboardModule, TerrainMap,
     ],
     host: { class: 'flex min-h-0 flex-1 flex-col' },
     template: `
-<div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-    <rfs-terrain-map />
+@if (service.logView()) {
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        @if (service.progress(); as progress) {
+            <div class="flex flex-col gap-1">
+                <p class="m-0 font-mono text-xs">{{ progress.label }}</p>
+                <mat-progress-bar mode="determinate" [value]="progress.value"
+                    [style.--mat-progress-bar-active-indicator-color]="progress.failed ? 'var(--mat-sys-error)' : null" />
+            </div>
+        }
 
-    <p class="m-0 font-mono text-xs opacity-70">{{ readout() }}</p>
+        <!-- A read-only Material text area: select any part of it, or Ctrl+A, to copy.
+             The h-full chain stretches Material's wrappers to the space left; the text
+             area's own size and font are inline, as Material's rules outrank utilities. -->
+        <mat-form-field appearance="outline" subscriptSizing="dynamic"
+            class="min-h-0 flex-1 [&_.mat-mdc-form-field-flex]:h-full [&_.mat-mdc-form-field-infix]:h-full [&_.mat-mdc-text-field-wrapper]:h-full">
+            <mat-label>Log</mat-label>
+            <textarea #log matInput readonly aria-label="Import log"
+                style="height: 100%; resize: none; font: 12px/1.4 ui-monospace, Consolas, monospace"
+                [value]="service.log()" (scroll)="onLogScroll($event)"></textarea>
+        </mat-form-field>
 
-    @if (service.areas().length > 0) {
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <mat-chip-listbox multiple aria-label="Baked areas" [disabled]="service.running()"
-                [value]="service.picked()" (change)="service.picked.set($event.value)">
-                @for (area of service.areas(); track area.name) {
-                    <mat-chip-option [value]="area.name" [removable]="canDelete()"
-                        (removed)="confirmDelete(area.name)">
-                        {{ area.name }}
-                        @if (canDelete()) {
-                            <button matChipRemove type="button" [attr.aria-label]="'Delete ' + area.name">×</button>
-                        }
-                    </mat-chip-option>
-                }
-            </mat-chip-listbox>
-            @if (service.picked().length >= 2) {
-                <button mat-stroked-button type="button" [disabled]="service.running()"
-                    [title]="'Join into one area called ' + mergeName()"
-                    (click)="merge()">Merge into {{ mergeName() }}</button>
-            }
+        <div class="flex flex-wrap items-center justify-end gap-2">
+            <button mat-stroked-button type="button" [cdkCopyToClipboard]="service.log()"
+                (cdkCopyToClipboardCopied)="copied.set($event)">{{ copied() ? 'Copied' : 'Copy log' }}</button>
+            <button mat-flat-button type="button" [disabled]="service.running()"
+                (click)="service.backToMap()">Back to map</button>
         </div>
-    } @else {
-        <p class="m-0 text-sm opacity-70">Nothing baked yet.</p>
-    }
-
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <!-- Flex sizing sits on a wrapper: Material's own form-field styles
-             outrank Tailwind's layered utilities on the component itself. -->
-        <div class="min-w-40 flex-1">
-            <mat-form-field class="w-full" subscriptSizing="dynamic">
-                <mat-label>Name</mat-label>
-                <input matInput placeholder="alps" autocomplete="off"
-                    [value]="service.name()" (input)="setName($event)">
-            </mat-form-field>
-        </div>
-        <button mat-flat-button type="button"
-            [disabled]="service.blocked() !== undefined" (click)="startImport()">Import</button>
     </div>
+} @else {
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        <rfs-terrain-map />
 
-    @if (service.progress(); as progress) {
-        <div class="flex flex-col gap-1">
-            <p class="m-0 font-mono text-xs">{{ progress.label }}</p>
-            <mat-progress-bar mode="determinate" [value]="progress.value"
-                [style.--mat-progress-bar-active-indicator-color]="progress.failed ? 'var(--mat-sys-error)' : null" />
+        <p class="m-0 font-mono text-xs opacity-70">{{ readout() }}</p>
+
+        @if (service.areas().length > 0) {
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <mat-chip-listbox multiple aria-label="Baked areas" [disabled]="service.running()"
+                    [value]="service.picked()" (change)="service.picked.set($event.value)">
+                    @for (area of service.areas(); track area.name) {
+                        <mat-chip-option [value]="area.name" [removable]="canDelete()"
+                            (removed)="confirmDelete(area.name)">
+                            {{ area.name }}
+                            @if (canDelete()) {
+                                <button matChipRemove type="button" [attr.aria-label]="'Delete ' + area.name">×</button>
+                            }
+                        </mat-chip-option>
+                    }
+                </mat-chip-listbox>
+                @if (service.picked().length >= 2) {
+                    <button mat-stroked-button type="button" [disabled]="service.running()"
+                        [title]="'Join into one area called ' + mergeName()"
+                        (click)="merge()">Merge into {{ mergeName() }}</button>
+                }
+            </div>
+        } @else {
+            <p class="m-0 text-sm opacity-70">Nothing baked yet.</p>
+        }
+
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <!-- Flex sizing sits on a wrapper: Material's own form-field styles
+                 outrank Tailwind's layered utilities on the component itself. -->
+            <div class="min-w-40 flex-1">
+                <mat-form-field class="w-full" subscriptSizing="dynamic">
+                    <mat-label>Name</mat-label>
+                    <input matInput placeholder="alps" autocomplete="off"
+                        [value]="service.name()" (input)="setName($event)">
+                </mat-form-field>
+            </div>
+            <button mat-flat-button type="button"
+                [disabled]="service.blocked() !== undefined" (click)="startImport()">Import</button>
         </div>
-    }
-
-    @if (service.log()) {
-        <pre #log
-            class="m-0 max-h-[18vh] shrink-0 overflow-auto whitespace-pre-wrap wrap-anywhere rounded border border-white/10 bg-black/60 p-2 font-mono text-xs text-green-200">{{ service.log() }}</pre>
-    }
-</div>
+    </div>
+}
 `,
 })
 export class TerrainImporter {
     readonly service = inject(AreaImportService);
     private readonly dialog = inject(MatDialog);
-    private readonly logRef = viewChild<ElementRef<HTMLElement>>('log');
+    private readonly logRef = viewChild<ElementRef<HTMLTextAreaElement>>('log');
+    /** The copy button says so once it has. */
+    readonly copied = signal(false);
+    /** Whether the log was scrolled to its end when last scrolled. */
+    private followTail = true;
 
     /** Deleting the last area would leave nothing to fly over. */
     readonly canDelete = computed(() => this.service.areas().length > 1);
@@ -106,14 +128,21 @@ export class TerrainImporter {
     constructor() {
         void this.service.loadAreas();
         void this.service.loadExtracts();
-        // Follow the newest line of the bake log.
+        // Follow the newest line of the log, unless scrolled up to read or
+        // select something: that view is left alone until scrolled back down.
         afterRenderEffect(() => {
             this.service.log();
+            this.copied.set(false);
             const log = this.logRef()?.nativeElement;
-            if (log) {
+            if (log && this.followTail) {
                 log.scrollTop = log.scrollHeight;
             }
         });
+    }
+
+    onLogScroll(event: Event): void {
+        const log = event.target as HTMLTextAreaElement;
+        this.followTail = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     }
 
     setName(event: Event): void {

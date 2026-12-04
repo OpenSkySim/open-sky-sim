@@ -53,6 +53,12 @@ export class AreaImportService {
     readonly extracts = signal<Area[]>([]);
     readonly progress = signal<ImportProgress | undefined>(undefined);
     readonly log = signal('');
+    /**
+     * Whether the log replaces the map. A job's log takes the whole window
+     * from the moment it starts until "Back to map", so it can be read and
+     * copied; the map comes back only once nothing is running.
+     */
+    readonly logView = signal(false);
     readonly blocked = computed(() => blockedReason(this.running(), this.selection(), this.name()));
 
     /** The map's view, kept here for the map to start from. */
@@ -72,6 +78,7 @@ export class AreaImportService {
         const saved = this.readSavedJob();
         if (saved) {
             this.running.set(true);
+            this.logView.set(true);
             this.log.set('');
             this.lastLineWasProgress = false;
             this.follow(saved.id, saved.doneNote);
@@ -150,6 +157,9 @@ export class AreaImportService {
             return;
         }
         this.lastLineWasProgress = false;
+        this.log.set('');
+        this.progress.set(undefined);
+        this.logView.set(true);
         try {
             const res = await fetch('/api/merge-areas', {
                 method: 'POST',
@@ -170,6 +180,13 @@ export class AreaImportService {
         }
     }
 
+    /** Leave the log for the map; not while a job is still running. */
+    backToMap(): void {
+        if (!this.running()) {
+            this.logView.set(false);
+        }
+    }
+
     async deleteArea(name: string): Promise<void> {
         if (this.running()) {
             return;
@@ -179,6 +196,7 @@ export class AreaImportService {
 
     private async startJob(url: string, body: unknown, doneNote: string): Promise<void> {
         this.running.set(true);
+        this.logView.set(true);
         this.log.set('');
         this.lastLineWasProgress = false;
 
