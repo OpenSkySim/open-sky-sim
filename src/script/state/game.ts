@@ -8127,7 +8127,7 @@ export class Game {
             () => {
                 const w = this.combatSim.getBarricadeWeb();
                 // With the player where it is drawn, for the webbing to go with it (BarricadeEntity.webToDrawn).
-                return w && { ...w, drawn: { position: this.player.getDisplayPosition(), quaternion: this.player.getDisplayQuaternion() } };
+                return w && { ...w, drawn: { position: this.player.getDisplayPosition(), quaternion: this.player.getDisplayQuaternion(), velocity: this.player.getDisplayVelocity() } };
             },
             () => this.barricadeDeckMap(),
         );

@@ -70,7 +70,7 @@ export interface BarricadeWebState {
     body?: ArrayLike<number>;
     bodyBox?: ArrayLike<number>;
     /** That aircraft where it is drawn this frame (world). */
-    drawn?: { position: THREE.Vector3; quaternion: THREE.Quaternion };
+    drawn?: { position: THREE.Vector3; quaternion: THREE.Quaternion; velocity?: THREE.Vector3 };
     /** Settled and warmed up (BarricadeWeb.ready), and how far each tether has paid out (m). */
     warm?: boolean;
     payout?: readonly number[];
@@ -388,8 +388,15 @@ export class BarricadeEntity implements Entity {
         const qd = _dq.copy(this.invQuat).multiply(drawn.quaternion);
         const ps = _sp.set(body[0], body[1], body[2]);
         const qsInv = _sq.set(body[3], body[4], body[5], body[6]).invert();
-        // A respawn or reset between the two is not a lag to follow.
-        if (pd.distanceTo(ps) > WEB_DRAWN_MAX_LAG_M) return positions;
+        // A respawn or reset between the two is not a lag to follow. The lag itself grows with the
+        // closing speed (the drawn pose trails the sim by up to the playout clock's slack), so a
+        // fixed bound flipped on and off frame to frame in a fast catch: the net near the aircraft
+        // jumped metres back and forth through the skin.
+        const carrierV = this.getCarrierPose().velocity;
+        const relSpeed = drawn.velocity
+            ? (carrierV ? _rv.copy(drawn.velocity).sub(carrierV as THREE.Vector3) : _rv.copy(drawn.velocity)).length()
+            : 0;
+        if (pd.distanceTo(ps) > WEB_DRAWN_MAX_LAG_M + relSpeed * WEB_DRAWN_MAX_LAG_S) return positions;
         for (let i = 0; i < positions.length; i += 3) {
             const x = positions[i], y = positions[i + 1], z = positions[i + 2];
             const b = _b.set(x - ps.x, y - ps.y, z - ps.z).applyQuaternion(qsInv);
@@ -534,6 +541,9 @@ export class BarricadeEntity implements Entity {
 const WEB_DRAWN_FULL_M = 0.75;
 const WEB_DRAWN_FADE_M = 4;
 const WEB_DRAWN_MAX_LAG_M = 3;
+/** And this much (s) of the closing speed on top: the playout clock's slack behind the newest snapshot. */
+const WEB_DRAWN_MAX_LAG_S = 0.15;
+const _rv = new THREE.Vector3();
 const _dp = new THREE.Vector3();
 const _sp = new THREE.Vector3();
 const _b = new THREE.Vector3();
