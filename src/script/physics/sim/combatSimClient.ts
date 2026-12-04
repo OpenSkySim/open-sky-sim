@@ -128,8 +128,8 @@ export class CombatSimClient {
             this.everAnswered = true;
             const data = event.data;
             if (data.type === 'state') {
-                this.barricadeWeb = data.web;
-                if (data.web) this.barricadeWebPeakMs = Math.max(this.barricadeWebPeakMs, data.web.peakMs);
+                const web = data.web;
+                if (web) this.barricadeWebPeakMs = Math.max(this.barricadeWebPeakMs, web.peakMs);
                 if (data.shared) {
                     this.sharedIds = data.ids;
                     this.sharedForceVectors = data.forceVectors ?? {};
@@ -141,6 +141,7 @@ export class CombatSimClient {
                     this.busy = false;
                     this.applySnapshot(data);
                 }
+                this.takeBarricadeWeb(web);
                 this.flush();
             } else if (data.type === 'error') {
                 this.busy = false;
@@ -291,10 +292,50 @@ export class CombatSimClient {
     }
 
     /** The rigged barricade's webbing as of the last snapshot, if one is rigged. */
+    /**
+     * The webbing at the playout time (see getPlayoutTime), as the aircraft
+     * are drawn: interpolated between the last two snapshots. Drawn at the
+     * newest one instead, it ran ahead of the drawn jet by a lag that jitters
+     * with the worker's cadence, and stuttered against it in a catch.
+     */
     getBarricadeWeb(): BarricadeWebSnapshot | undefined {
-        return this.barricadeWeb;
+        const cur = this.barricadeWeb, prev = this.barricadeWebPrev;
+        if (!cur || !prev || prev.generation !== cur.generation || prev.positions.length !== cur.positions.length
+            || this.barricadeWebTime <= this.barricadeWebPrevTime) {
+            return cur;
+        }
+        const a = Math.min(1, Math.max(0, (this.playoutTime - this.barricadeWebPrevTime)
+            / (this.barricadeWebTime - this.barricadeWebPrevTime)));
+        if (a >= 1) return cur;
+        const n = cur.positions.length;
+        if (this.barricadeWebLerp.length !== n) this.barricadeWebLerp = new Float32Array(n);
+        const out = this.barricadeWebLerp, p0 = prev.positions, p1 = cur.positions;
+        for (let i = 0; i < n; i++) out[i] = p0[i] + a * (p1[i] - p0[i]);
+        let body = cur.body;
+        if (cur.body && prev.body) {
+            const b0 = prev.body, b1 = cur.body;
+            _wq0.set(b0[3], b0[4], b0[5], b0[6]).slerp(_wq1.set(b1[3], b1[4], b1[5], b1[6]), a);
+            body = [b0[0] + a * (b1[0] - b0[0]), b0[1] + a * (b1[1] - b0[1]), b0[2] + a * (b1[2] - b0[2]),
+                _wq0.x, _wq0.y, _wq0.z, _wq0.w];
+        }
+        return { ...cur, positions: out, body };
+    }
+    private takeBarricadeWeb(web: BarricadeWebSnapshot | undefined): void {
+        // Snapshots of the same sim time (none stepped) replace, not shift.
+        if (web && this.barricadeWeb && this.snapshotTime > this.barricadeWebTime) {
+            this.barricadeWebPrev = this.barricadeWeb;
+            this.barricadeWebPrevTime = this.barricadeWebTime;
+        } else if (!web) {
+            this.barricadeWebPrev = undefined;
+        }
+        this.barricadeWeb = web;
+        this.barricadeWebTime = this.snapshotTime;
     }
     private barricadeWeb: BarricadeWebSnapshot | undefined;
+    private barricadeWebPrev: BarricadeWebSnapshot | undefined;
+    private barricadeWebTime = 0;
+    private barricadeWebPrevTime = 0;
+    private barricadeWebLerp = new Float32Array(0);
 
     /** The webbing's dearest step since the last call (ms), every sim step counted (a dev diagnostic). */
     takeBarricadeWebPeakMs(): number {
@@ -629,3 +670,6 @@ export class CombatSimClient {
         return this.projectileCount;
     }
 }
+
+const _wq0 = new THREE.Quaternion();
+const _wq1 = new THREE.Quaternion();
