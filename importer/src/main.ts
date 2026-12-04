@@ -11,7 +11,7 @@ import { TerrainImporter } from './terrain/terrainImporter';
     selector: 'rfs-importer-app',
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [TerrainImporter],
-    host: { class: 'block p-4' },
+    host: { class: 'box-border flex h-screen flex-col p-4' },
     template: `
 <h1 class="m-0 mb-1 text-xl font-medium">Terrain importer</h1>
 <p class="m-0 mb-3 text-sm opacity-70">

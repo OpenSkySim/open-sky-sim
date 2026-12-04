@@ -22,12 +22,12 @@ const tiles = new Map<string, HTMLImageElement | 'pending' | 'failed'>();
     selector: 'rfs-terrain-map',
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: {
-        class: 'block',
+        class: 'block min-h-[180px] flex-1',
         '(window:pointerup)': 'onUp()',
     },
     template: `
 <canvas #canvas
-    class="block box-border h-[clamp(180px,34vh,280px)] w-full cursor-grab touch-none rounded border border-white/20 bg-[#0d1a26] active:cursor-grabbing"
+    class="block box-border h-full w-full cursor-grab touch-none rounded border border-white/20 bg-[#0d1a26] active:cursor-grabbing"
     (pointerdown)="onDown($event)" (pointermove)="onMove($event)"
     (wheel)="onWheel($event)" (contextmenu)="$event.preventDefault()"></canvas>
 `,

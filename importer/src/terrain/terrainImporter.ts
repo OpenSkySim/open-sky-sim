@@ -23,9 +23,9 @@ import { TerrainMap } from './terrainMap';
         MatButtonModule, MatChipsModule, MatFormFieldModule, MatInputModule,
         MatProgressBarModule, TerrainMap,
     ],
-    host: { class: 'block' },
+    host: { class: 'flex min-h-0 flex-1 flex-col' },
     template: `
-<div class="flex min-w-0 flex-col gap-3">
+<div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
     <rfs-terrain-map />
 
     <p class="m-0 font-mono text-xs opacity-70">{{ readout() }}</p>
@@ -78,7 +78,7 @@ import { TerrainMap } from './terrainMap';
 
     @if (service.log()) {
         <pre #log
-            class="m-0 max-h-[22vh] overflow-auto whitespace-pre-wrap wrap-anywhere rounded border border-white/10 bg-black/60 p-2 font-mono text-xs text-green-200">{{ service.log() }}</pre>
+            class="m-0 max-h-[18vh] shrink-0 overflow-auto whitespace-pre-wrap wrap-anywhere rounded border border-white/10 bg-black/60 p-2 font-mono text-xs text-green-200">{{ service.log() }}</pre>
     }
 </div>
 `,
