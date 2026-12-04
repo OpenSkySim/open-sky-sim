@@ -6,14 +6,13 @@ import { Area, Box, blockedReason } from './importMath';
  *
  * The bake itself is the command line in tools/README.md — a local OSM
  * extract resolved (downloading it if needed) and then several stages
- * sharing one bbox, cover always included — driven by the dev server
- * (tools/areaImport.ts) and reported back over server-sent events, because
+ * sharing one bbox, cover always included — driven by the importer server
+ * (tools/importer_server.ts, tools/areaImport.ts) and reported back over server-sent events, because
  * the whole thing takes minutes, and longer on a cold cache while the
  * extract and the imagery download answer.
  *
- * A root service rather than component state: the Angular application lives
- * for the whole session, so a bake started from the dialog keeps its progress
- * stream, log and selection when the dialog is closed and reopened.
+ * A root service rather than component state, so the job, its log and the
+ * selection live as long as the app does.
  */
 
 export interface ImportProgress {
@@ -42,23 +41,6 @@ interface JobMessage {
     overall?: number;
 }
 
-/**
- * Whether the page is served by the dev server, the only thing that can bake.
- * The published game is a static build with no /api at all.
- */
-export async function isAreaImporterAvailable(): Promise<boolean> {
-    try {
-        const res = await fetch('/api/areas');
-        if (!res.ok) {
-            return false;
-        }
-        const body = await res.json();
-        return Array.isArray(body?.areas);
-    } catch {
-        return false;
-    }
-}
-
 @Injectable({ providedIn: 'root' })
 export class AreaImportService {
     readonly areas = signal<Area[]>([]);
@@ -73,7 +55,7 @@ export class AreaImportService {
     readonly log = signal('');
     readonly blocked = computed(() => blockedReason(this.running(), this.selection(), this.name()));
 
-    /** The map's view, kept here so reopening the dialog shows where you left it. */
+    /** The map's view, kept here for the map to start from. */
     readonly view = { centreLon: 0, centreLat: 30, zoom: 3 };
 
     /** True when the last log line was a progress redraw, so the next replaces it. */
@@ -155,7 +137,7 @@ export class AreaImportService {
         await this.startJob('/api/import-area', {
             name: this.name().trim(),
             bbox: [b.west, b.south, b.east, b.north],
-        }, 'Reload the page and pick it under Settings -> World -> Area.');
+        }, 'Reload the game and pick it under Settings -> World -> Area.');
     }
 
     /**
@@ -182,7 +164,7 @@ export class AreaImportService {
             await this.loadAreas();
             this.append(`merged ${names.join(' + ')} into "${name}" `
                 + `(${reply.airfields} airfields, ${reply.missions} missions renamed). `
-                + 'Reload the page to fly it.');
+                + 'Reload the game to fly it.');
         } catch (err) {
             this.append(`could not merge: ${(err as Error).message}`);
         }
@@ -192,7 +174,7 @@ export class AreaImportService {
         if (this.running()) {
             return;
         }
-        await this.startJob('/api/delete-area', { name }, 'Reload the page; the area is gone.');
+        await this.startJob('/api/delete-area', { name }, 'Reload the game; the area is gone.');
     }
 
     private async startJob(url: string, body: unknown, doneNote: string): Promise<void> {

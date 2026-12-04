@@ -1,0 +1,28 @@
+{
+    "$schema": "https://schema.tauri.app/config/2",
+    "productName": "Terrain Importer",
+    "version": "0.1.0",
+    "identifier": "com.retroflightsim.terrain-importer",
+    "build": {
+        "frontendDist": "../dist",
+        "beforeDevCommand": "npm run importer:build:web",
+        "beforeBuildCommand": "npm run importer:build:web"
+    },
+    "app": {
+        "windows": [],
+        "security": {
+            "csp": null
+        }
+    },
+    "bundle": {
+        "active": true,
+        "targets": ["nsis"],
+        "icon": [
+            "icons/32x32.png",
+            "icons/128x128.png",
+            "icons/128x128@2x.png",
+            "icons/icon.icns",
+            "icons/icon.ico"
+        ]
+    }
+}

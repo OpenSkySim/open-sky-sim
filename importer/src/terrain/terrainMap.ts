@@ -7,7 +7,7 @@ import {
     worldToLat, worldToLon, wrapLon,
 } from './importMath';
 
-/** OSM tiles, kept for the session so reopening the dialog does not refetch them. */
+/** OSM tiles, kept for the session so panning back does not refetch them. */
 const tiles = new Map<string, HTMLImageElement | 'pending' | 'failed'>();
 
 /**
@@ -52,7 +52,7 @@ export class TerrainMap implements AfterViewInit, OnDestroy {
     ngAfterViewInit(): void {
         const canvas = this.canvasRef().nativeElement;
         this.ctx = canvas.getContext('2d') ?? undefined;
-        // The dialog can be resized with the window, so size follows the element.
+        // The window can be resized, so size follows the element.
         this.observer = new ResizeObserver(() => {
             this.resize();
             this.draw();

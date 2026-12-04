@@ -1,0 +1,12 @@
+[package]
+name = "terrain-importer"
+version = "0.1.0"
+description = "Open Sky Sim terrain importer"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

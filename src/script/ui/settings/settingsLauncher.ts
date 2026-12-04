@@ -3,7 +3,6 @@ import { MediaMatcher } from '@angular/cdk/layout';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { createApplication } from '@angular/platform-browser';
 import type { SpawnPanel } from '../../osd/spawnPanel';
-import { isAreaImporterAvailable } from './terrain/areaImportService';
 import { SettingsDialog, SettingsDialogData, SettingsTab } from './settingsDialog';
 
 /**
@@ -17,16 +16,31 @@ let openDialog: MatDialogRef<SettingsDialog> | undefined;
 let openWindow: Window | undefined;
 let opening = false;
 
-type HostData = Omit<SettingsDialogData, 'initialTab' | 'terrainImport' | 'spawnMenu'>;
+type HostData = Omit<SettingsDialogData, 'initialTab' | 'devServer' | 'spawnMenu'>;
 let host: { data: HostData; onOpenChange: (open: boolean) => void } | undefined;
 let spawnMenu: SpawnPanel | undefined;
 
 /**
- * Whether the server can bake terrain. A yes is kept for the session; a no
- * is asked again next time, because the dev server may simply not have been
- * up yet when the settings were first opened.
+ * Whether the page is served by the dev server (tools/modserver.ts), which
+ * lists the terrain trees beside assets/terrain. A yes is kept for the
+ * session; a no is asked again next time, because the dev server may simply
+ * not have been up yet when the settings were first opened. Baking terrain is
+ * no longer done from here: that is the separate importer app (importer/).
  */
-let importerProbe: Promise<boolean> | undefined;
+let devServerProbe: Promise<boolean> | undefined;
+
+async function isDevServer(): Promise<boolean> {
+    try {
+        const res = await fetch('/api/health');
+        if (!res.ok) {
+            return false;
+        }
+        const body = await res.json();
+        return body?.server === 'modserver';
+    } catch {
+        return false;
+    }
+}
 
 /** Wide enough for the eight tab links (see NARROW_QUERY). */
 const WINDOW_FEATURES = 'popup,width=900,height=800';
@@ -125,8 +139,8 @@ export async function openSettingsDialog(initialTab?: SettingsTab): Promise<void
         win.addEventListener('pagehide', closed);
         // The game going away takes its settings with it.
         window.addEventListener('pagehide', closeWindow);
-        importerProbe ??= isAreaImporterAvailable();
-        const [app, terrainImport] = await Promise.all([
+        devServerProbe ??= isDevServer();
+        const [app, devServer] = await Promise.all([
             createApplication({
                 providers: [
                     { provide: DOCUMENT, useValue: win.document },
@@ -134,18 +148,18 @@ export async function openSettingsDialog(initialTab?: SettingsTab): Promise<void
                     { provide: MediaMatcher, useValue: { matchMedia: (q: string) => win.matchMedia(q) } },
                 ],
             }),
-            importerProbe,
+            devServerProbe,
         ]);
         appRef = app;
-        if (!terrainImport) {
-            importerProbe = undefined;
+        if (!devServer) {
+            devServerProbe = undefined;
         }
         if (win.closed) {
             closed();
             return;
         }
         const ref = app.injector.get(MatDialog).open(SettingsDialog, {
-            data: { ...data, initialTab, terrainImport, spawnMenu: menu },
+            data: { ...data, initialTab, devServer, spawnMenu: menu },
             // The dialog is the whole window.
             width: '100vw',
             height: '100vh',

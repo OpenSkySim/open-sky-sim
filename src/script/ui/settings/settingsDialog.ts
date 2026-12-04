@@ -52,7 +52,6 @@ import {
 } from '../../terrain/lod';
 import { loadTerrainManifest, terrainManifestUrl, terrainTreeName } from '../../terrain/manifest';
 import { homeArea, terrainAreas } from '../../terrain/playArea';
-import { TerrainImporter } from './terrain/terrainImporter';
 import { MultiRangeSlider } from './multiRangeSlider';
 import { VIEW_BAND_MAX_KM, VIEW_LAYER_MAX_KM, ViewLayer, ViewRanges } from '../../config/viewRanges';
 
@@ -79,8 +78,8 @@ export interface SettingsDialogData {
     spawnMenu: SpawnPanel;
     /** The tab to open on; otherwise the one last looked at. */
     initialTab?: SettingsTab;
-    /** Whether the World tab offers terrain import: only the dev server can bake terrain. */
-    terrainImport: boolean;
+    /** Served by tools/modserver.ts, which lists the trees beside assets/terrain. */
+    devServer: boolean;
 }
 
 /** The Flight tab's spawn buttons, in display order, with the key that also starts each. */
@@ -114,7 +113,7 @@ const SYSTEMS_HELP: HelpEntry[] = [
     { keys: ['R'], action: 'Fold / spread wings (Su-33; on the ground, throttle at most half)' },
     { keys: ['P'], action: 'Autopilot (takes off, flies home, lands); also A in the Arrows layout' },
     { keys: ['U'], action: 'Cycle HUD focus' },
-    { keys: ['Shift+F9'], action: 'Import or delete terrain areas (opens the World tab)' },
+    { keys: ['Shift+F9'], action: 'Open the World tab' },
     { keys: ['Shift+F10'], action: 'Import aircraft mod (.zip)' },
     { keys: ['Shift+F8'], action: 'Wireframe / LOD debug' },
 ];
@@ -475,7 +474,7 @@ function sliderValue(event: Event): number {
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         NgTemplateOutlet, MatAutocompleteModule, MatButtonModule, MatDialogModule, MatFormFieldModule,
-        MatInputModule, MatListModule, MatRadioModule, MatSelectModule, MatSlideToggleModule, MatSliderModule, MatTabsModule, MatTooltipModule, TerrainImporter,
+        MatInputModule, MatListModule, MatRadioModule, MatSelectModule, MatSlideToggleModule, MatSliderModule, MatTabsModule, MatTooltipModule,
         MultiRangeSlider,
     ],
     // The page body is bold with a text shadow for legibility over the 3D
@@ -983,18 +982,8 @@ function sliderValue(event: Event): number {
                             </section>
                         }
 
-                        @if (terrainImport) {
-                            <section>
-                                <h3 class="m-0 mb-1 text-base font-medium">Import terrain</h3>
-                                <p class="m-0 mb-2 text-sm opacity-70">
-                                    Bake a new area into the terrain, or delete one. Runs on the dev server
-                                    and carries on if this dialog is closed.
-                                </p>
-                                <rfs-terrain-importer />
-                            </section>
-                        }
 
-                        @if (areasLoaded() && areas().length < 2 && !terrainImport) {
+                        @if (areasLoaded() && areas().length < 2) {
                             <p class="m-0 text-sm opacity-70">
                                 Only one terrain area is baked, so there is nothing to choose between.
                             </p>
@@ -1338,7 +1327,7 @@ export class SettingsDialog {
     readonly detailMinKm = TERRAIN_DETAIL_DISTANCE_MIN_M / 1000;
     readonly detailMaxKm = DETAIL_OFF_KM + 2;
 
-    readonly terrainImport = this.data.terrainImport;
+    readonly devServer = this.data.devServer;
     readonly tab = signal<SettingsTab>(this.data.initialTab ?? lastTab);
     readonly terrainColour = signal(this.config.terrainColour.getActive());
     readonly terrainShading = signal(this.config.terrainShading.getActive());
@@ -1892,7 +1881,7 @@ export class SettingsDialog {
 
     /** Only the dev server lists the trees beside assets/terrain. */
     private loadTrees() {
-        if (!this.terrainImport) {
+        if (!this.devServer) {
             return;
         }
         fetch('/api/terrain-trees')

@@ -1,0 +1,9 @@
+/* The importer's Material theme and Tailwind utilities, as src/ui.css does for the game. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "@angular/material/prebuilt-themes/cyan-orange.css";
+
+@source "./index.html";
+@source "./main.ts";
+@source "./terrain";
