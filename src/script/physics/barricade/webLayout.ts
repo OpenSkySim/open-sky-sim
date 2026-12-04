@@ -156,12 +156,15 @@ const PENDANT_STROKE_M = 0.1;
  */
 export const LOWER_PRETENSION_N = 5e3;
 const LOWER_PENDANT_BREAK_N = 10e3;
+/** The belts stop this far inboard of the stanchions (m); the pendants span the gap. */
+const TETHER_LEAD_M = 1.6;
 /**
- * The belts stop this far inboard of the stanchions (m), so every tether
- * has a length: a zero-length one has no direction to pull along, and
- * repeated chain solves flipped it back and forth (a 5 m/s two-cycle).
+ * The purchase cables' deck sheaves this far outboard of the belts' ends (m), so every
+ * tether has a length: a zero-length one has no direction to pull along, and repeated
+ * chain solves flipped it back and forth (a 5 m/s two-cycle). Kept short, as the catch is
+ * tuned for: longer cables let a 60 m/s off-centre catch put a link through the skin.
  */
-const TETHER_LEAD_M = 0.6;
+const SHEAVE_LEAD_M = 0.6;
 
 /** What a particle belongs to. */
 export const enum WebPart {
@@ -342,11 +345,11 @@ export function buildRiggedWeb(opts: WebRigOptions = {}): WebLayout {
         straps.push(ids);
     }
 
-    const xR = xS + 2 * BARRICADE_HALF_SPAN_M;
+    const xR = xL + span;
     // One tether a side: the purchase cable, shackle to deck sheave.
     const tethers: WebTether[] = [
-        { i: shackles[0], anchor: [xS, deckY, z], ...engineHold(opts) },
-        { i: shackles[1], anchor: [xR, deckY, z], ...engineHold(opts) },
+        { i: shackles[0], anchor: [xL - SHEAVE_LEAD_M, deckY, z], ...engineHold(opts) },
+        { i: shackles[1], anchor: [xR + SHEAVE_LEAD_M, deckY, z], ...engineHold(opts) },
     ];
     const tieDowns: WebTieDown[] = [];
     for (let k = TIE_DOWN_EVERY; k < beltSegs; k += TIE_DOWN_EVERY) {

@@ -32,7 +32,7 @@ import { ANGLED_DECK_YAW_RAD, ARRESTOR_WIRE_STATIONS_M, angledDeckPoint } from '
 /** Stanchion pair centre, barricade-frame X (the landing centreline). */
 export const BARRICADE_MID_X = 4.75;
 /** Half the distance between the stanchions (m); the wires' lane is about as wide. */
-export const BARRICADE_HALF_SPAN_M = 18;
+export const BARRICADE_HALF_SPAN_M = 19;
 /** Barricade-frame Z of the webbing, landing along −Z. */
 export const BARRICADE_LOCAL_Z = 59;
 /** Angled-deck station the net is rigged at: across wire 4, the forward-most wire. */
