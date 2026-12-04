@@ -27,6 +27,23 @@ export interface Area extends Box {
     unfinished?: boolean;
 }
 
+/** A row of the performance panel (tools/importer_server.ts /api/machines). */
+export interface Machine {
+    name: string;
+    /** This machine; the others are bake satellites. */
+    local?: boolean;
+    /** Compute threads a satellite lends the bake. */
+    threads?: number;
+    cores: number;
+    /** Busy share of all cores, 0..1. */
+    cpu: number;
+    memUsed: number;
+    memTotal: number;
+}
+
+/** Bytes as GB with one decimal. */
+export const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+
 export function lonToWorld(lon: number, z: number): number {
     return ((lon + 180) / 360) * TILE_PX * (1 << z);
 }

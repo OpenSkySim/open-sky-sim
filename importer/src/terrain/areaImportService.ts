@@ -1,5 +1,5 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { Area, Box, blockedReason } from './importMath';
+import { Area, Box, Machine, blockedReason } from './importMath';
 
 /**
  * Terrain import state and the jobs behind it.
@@ -41,9 +41,14 @@ interface JobMessage {
     overall?: number;
 }
 
+const MACHINES_POLL_MS = 2000;
+
 @Injectable({ providedIn: 'root' })
 export class AreaImportService {
     readonly areas = signal<Area[]>([]);
+
+    /** This machine and the bake satellites, with their load (/api/machines), every MACHINES_POLL_MS. */
+    readonly machines = signal<Machine[]>([]);
     readonly running = signal(false);
     readonly selection = signal<Box | undefined>(undefined);
     readonly name = signal('');
@@ -99,7 +104,19 @@ export class AreaImportService {
     private lastLineWasProgress = false;
     private stream: EventSource | undefined;
 
+    async loadMachines(): Promise<void> {
+        try {
+            const res = await fetch('/api/machines');
+            const body = await res.json();
+            this.machines.set(Array.isArray(body.machines) ? body.machines : []);
+        } catch {
+            // The server is restarting: keep the last figures.
+        }
+    }
+
     constructor() {
+        void this.loadMachines();
+        setInterval(() => void this.loadMachines(), MACHINES_POLL_MS);
         // Dev aid, alongside globalThis.__terrain.
         (globalThis as Record<string, unknown>).__areaImport = this;
 

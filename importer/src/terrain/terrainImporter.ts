@@ -10,7 +10,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { AreaImportService } from './areaImportService';
 import { ConfirmDeleteArea, ConfirmDeleteAreaData } from './confirmDeleteArea';
-import { describeBox } from './importMath';
+import { describeBox, gb } from './importMath';
 import { TerrainMap } from './terrainMap';
 
 /**
@@ -49,6 +49,20 @@ import { TerrainMap } from './terrainMap';
             </mat-form-field>
 
             <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+                <section aria-label="Performance" class="flex flex-col gap-2">
+                    <span class="text-sm font-medium">Performance</span>
+                    @for (m of service.machines(); track m.name) {
+                        <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 text-xs">
+                            <span class="truncate font-medium" [title]="m.name">{{ m.name }}
+                                <span class="font-normal opacity-70">· {{ m.local ? 'this machine' : 'satellite, ' + m.threads + ' threads lent' }}</span></span>
+                            <span class="font-mono opacity-70">{{ m.cores }} cores</span>
+                            <mat-progress-bar mode="determinate" [value]="m.cpu * 100" [attr.aria-label]="m.name + ' CPU'" />
+                            <span class="whitespace-nowrap text-right font-mono">CPU {{ (m.cpu * 100).toFixed(0) }} %</span>
+                            <mat-progress-bar mode="determinate" [value]="(100 * m.memUsed) / m.memTotal" [attr.aria-label]="m.name + ' memory'" />
+                            <span class="whitespace-nowrap text-right font-mono">{{ gb(m.memUsed) }} / {{ gb(m.memTotal) }}</span>
+                        </div>
+                    }
+                </section>
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="text-sm font-medium">Satellites</span>
                     @for (sat of service.connectedSatellites(); track sat.name) {
@@ -137,6 +151,7 @@ export class TerrainImporter {
     private followTail = true;
 
     /** Deleting the last area would leave nothing to fly over. */
+    readonly gb = gb;
     readonly canDelete = computed(() => this.service.areas().length > 1);
     readonly unfinished = computed(() => this.service.areas().filter(a => a.unfinished));
 
