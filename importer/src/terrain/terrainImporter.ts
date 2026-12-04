@@ -36,16 +36,36 @@ import { TerrainMap } from './terrainMap';
             </div>
         }
 
-        <!-- A read-only Material text area: select any part of it, or Ctrl+A, to copy.
+        <!-- Read-only Material text areas: select any part, or Ctrl+A, to copy.
              The h-full chain stretches Material's wrappers to the space left; the text
-             area's own size and font are inline, as Material's rules outrank utilities. -->
-        <mat-form-field appearance="outline" subscriptSizing="dynamic"
-            class="min-h-0 flex-1 [&_.mat-mdc-form-field-flex]:h-full [&_.mat-mdc-form-field-infix]:h-full [&_.mat-mdc-text-field-wrapper]:h-full">
-            <mat-label>Log</mat-label>
-            <textarea #log matInput readonly aria-label="Import log"
-                style="height: 100%; resize: none; font: 12px/1.4 ui-monospace, Consolas, monospace"
-                [value]="service.log()" (scroll)="onLogScroll($event)"></textarea>
-        </mat-form-field>
+             areas' own size and font are inline, as Material's rules outrank utilities. -->
+        <div class="flex min-h-0 flex-1 gap-3">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic"
+                class="min-h-0 min-w-0 flex-[2] [&_.mat-mdc-form-field-flex]:h-full [&_.mat-mdc-form-field-infix]:h-full [&_.mat-mdc-text-field-wrapper]:h-full">
+                <mat-label>Log</mat-label>
+                <textarea #log matInput readonly aria-label="Import log"
+                    style="height: 100%; resize: none; font: 12px/1.4 ui-monospace, Consolas, monospace"
+                    [value]="service.log()" (scroll)="onLogScroll($event)"></textarea>
+            </mat-form-field>
+
+            <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-sm font-medium">Satellites</span>
+                    @for (sat of service.connectedSatellites(); track sat.name) {
+                        <mat-chip [highlighted]="true">{{ sat.name }} · {{ sat.threads }} threads</mat-chip>
+                    } @empty {
+                        <span class="text-sm opacity-70">none connected</span>
+                    }
+                </div>
+                <mat-form-field appearance="outline" subscriptSizing="dynamic"
+                    class="min-h-0 flex-1 [&_.mat-mdc-form-field-flex]:h-full [&_.mat-mdc-form-field-infix]:h-full [&_.mat-mdc-text-field-wrapper]:h-full">
+                    <mat-label>Satellite log</mat-label>
+                    <textarea #satLog matInput readonly aria-label="Satellite log"
+                        style="height: 100%; resize: none; font: 12px/1.4 ui-monospace, Consolas, monospace"
+                        [value]="service.satelliteLog()"></textarea>
+                </mat-form-field>
+            </div>
+        </div>
 
         <div class="flex flex-wrap items-center justify-end gap-2">
             <button mat-stroked-button type="button" [cdkCopyToClipboard]="service.log()"
@@ -106,6 +126,7 @@ export class TerrainImporter {
     private readonly dialog = inject(MatDialog);
     private readonly logRef = viewChild<ElementRef<HTMLTextAreaElement>>('log');
     /** The copy button says so once it has. */
+    private readonly satLogRef = viewChild<ElementRef<HTMLTextAreaElement>>('satLog');
     readonly copied = signal(false);
     /** Whether the log was scrolled to its end when last scrolled. */
     private followTail = true;
@@ -136,6 +157,14 @@ export class TerrainImporter {
             const log = this.logRef()?.nativeElement;
             if (log && this.followTail) {
                 log.scrollTop = log.scrollHeight;
+            }
+        });
+        // The satellite log is short and only ever read at its end.
+        afterRenderEffect(() => {
+            this.service.satelliteLog();
+            const satLog = this.satLogRef()?.nativeElement;
+            if (satLog) {
+                satLog.scrollTop = satLog.scrollHeight;
             }
         });
     }

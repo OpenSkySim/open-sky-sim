@@ -59,6 +59,37 @@ export class AreaImportService {
      * copied; the map comes back only once nothing is running.
      */
     readonly logView = signal(false);
+
+    /**
+     * The bake satellites' share of the log (tools/bake/tilePool.ts prints
+     * them into the same stream): every line about a satellite, in order.
+     */
+    readonly satelliteLog = computed(() => this.log().split('\n')
+        .map(l => l.trim())
+        .filter(l => /\bsatellites?\b/i.test(l))
+        .join('\n'));
+
+    /**
+     * The satellites working on the current stage, by name, with their thread
+     * counts. Each pooled stage listens afresh, and satellites rejoin it, so
+     * the list starts over at every "satellites: listening".
+     */
+    readonly connectedSatellites = computed(() => {
+        const connected = new Map<string, number>();
+        for (const line of this.log().split('\n')) {
+            const joined = /satellite (\S+) joined with (\d+) threads/.exec(line);
+            const left = /satellite (\S+) left after/.exec(line);
+            if (/satellites: listening on port/.test(line)) {
+                connected.clear();
+            } else if (joined) {
+                connected.set(joined[1], Number(joined[2]));
+            } else if (left) {
+                connected.delete(left[1]);
+            }
+        }
+        return [...connected].map(([name, threads]) => ({ name, threads }));
+    });
+
     readonly blocked = computed(() => blockedReason(this.running(), this.selection(), this.name()));
 
     /** The map's view, kept here for the map to start from. */

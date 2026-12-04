@@ -21,6 +21,8 @@ export interface Box {
 /** A baked area as /api/areas reports it. Duplicated in tools/areaImport.ts. */
 export interface Area extends Box {
     name: string;
+    /** For an area merged from several, the boxes it was merged from. */
+    parts?: Box[];
 }
 
 export function lonToWorld(lon: number, z: number): number {

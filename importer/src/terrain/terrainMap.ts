@@ -265,8 +265,14 @@ export class TerrainMap implements AfterViewInit, OnDestroy {
         for (const extract of this.service.extracts()) {
             this.strokeBox(ctx, extract, 'rgba(140, 255, 170, 0.55)', 'rgba(140, 255, 170, 0.05)');
         }
+        // Baked areas: a strong outline with a dark halo so it reads on any
+        // tile colour. A merged area outlines each part it was made from,
+        // which is what is actually baked, and names the first.
         for (const area of this.service.areas()) {
-            this.strokeBox(ctx, area, 'rgba(120, 200, 255, 0.9)', 'rgba(120, 200, 255, 0.15)', area.name);
+            const boxes = area.parts?.length ? area.parts : [area];
+            boxes.forEach((box, i) => this.strokeBox(
+                ctx, box, 'rgb(40, 170, 255)', 'rgba(40, 170, 255, 0.18)', i === 0 ? area.name : undefined, 2.5,
+            ));
         }
         const selection = this.service.selection();
         if (selection) {
@@ -280,7 +286,9 @@ export class TerrainMap implements AfterViewInit, OnDestroy {
         }
     }
 
-    private strokeBox(ctx: CanvasRenderingContext2D, b: Box, stroke: string, fill: string, label?: string): void {
+    private strokeBox(
+        ctx: CanvasRenderingContext2D, b: Box, stroke: string, fill: string, label?: string, width = 1.5,
+    ): void {
         const a = this.lonLatToScreen(b.west, b.north);
         const c = this.lonLatToScreen(b.east, b.south);
         // The view's centre longitude is kept wrapped while the tiles repeat,
@@ -292,13 +300,21 @@ export class TerrainMap implements AfterViewInit, OnDestroy {
         c.x += shift;
         ctx.fillStyle = fill;
         ctx.fillRect(a.x, a.y, c.x - a.x, c.y - a.y);
+        if (width > 1.5) {
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+            ctx.lineWidth = width + 2;
+            ctx.strokeRect(a.x, a.y, c.x - a.x, c.y - a.y);
+        }
         ctx.strokeStyle = stroke;
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = width;
         ctx.strokeRect(a.x, a.y, c.x - a.x, c.y - a.y);
         if (label) {
-            ctx.fillStyle = stroke;
-            ctx.font = '11px monospace';
-            ctx.fillText(label, a.x + 4, a.y + 13);
+            ctx.font = 'bold 12px sans-serif';
+            const tw = ctx.measureText(label).width;
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+            ctx.fillRect(a.x + 2, a.y + 2, tw + 8, 17);
+            ctx.fillStyle = '#fff';
+            ctx.fillText(label, a.x + 6, a.y + 15);
         }
     }
 }
