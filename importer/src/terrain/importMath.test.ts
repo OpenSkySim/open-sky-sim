@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
     BAKE_ZOOM, bakeTiles, blockedReason, crossesAntimeridian, latToWorld, lonToWorld, TILE_PX, worldToLat,
-    worldToLon, wrapLon,
+    worldToLon, wrapLon, threadLine,
 } from './importMath';
 
 describe('Web Mercator', () => {
@@ -65,4 +65,11 @@ describe('wrapLon', () => {
         assert.equal(wrapLon(-180), -180);
         assert.equal(wrapLon(10), 10);
     });
+});
+
+it('a thread reads like a row of the satellite status block', () => {
+    assert.equal(threadLine({ what: '', key: '', phase: 'idle', ms: 0 }), 'idle');
+    assert.equal(threadLine({ what: 'bridges', key: '9/467/176', phase: 'computing', ms: 83_400 }), 'bridges   9/467/176      computing 1m 23s');
+    assert.equal(threadLine({ what: 'mesh', key: '12/1/2', phase: 'fetching', ms: 4_000 }), 'mesh      12/1/2         fetching  4s');
+    assert.equal(threadLine({ what: 'chunk', key: '6/33/30', phase: 'computing', ms: 3_725_000 }), 'chunk     6/33/30        computing 1h 02m');
 });

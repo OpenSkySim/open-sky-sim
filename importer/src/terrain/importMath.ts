@@ -39,6 +39,26 @@ export interface Machine {
     cpu: number;
     memUsed: number;
     memTotal: number;
+    /** What each compute thread is doing (tools/satellite/machineStats.ts ThreadActivity). */
+    slots?: MachineThread[];
+}
+
+export interface MachineThread {
+    what: string;
+    key: string;
+    phase: 'idle' | 'fetching' | 'computing' | 'sending';
+    ms: number;
+}
+
+/** A thread's row, as the satellite's status block has it: what, which tile, phase, for how long. */
+export function threadLine(s: MachineThread): string {
+    if (s.phase === 'idle') {
+        return 'idle';
+    }
+    const sec = Math.floor(s.ms / 1000);
+    const time = sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, '0')}s`
+        : `${Math.floor(sec / 3600)}h ${String(Math.floor(sec / 60) % 60).padStart(2, '0')}m`;
+    return `${s.what.padEnd(9)} ${s.key.padEnd(14)} ${s.phase.padEnd(9)} ${time}`;
 }
 
 /** Bytes as GB with one decimal. */

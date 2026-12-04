@@ -10,7 +10,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { AreaImportService } from './areaImportService';
 import { ConfirmDeleteArea, ConfirmDeleteAreaData } from './confirmDeleteArea';
-import { describeBox, gb } from './importMath';
+import { describeBox, gb, threadLine } from './importMath';
 import { TerrainMap } from './terrainMap';
 
 /**
@@ -61,6 +61,13 @@ import { TerrainMap } from './terrainMap';
                             <mat-progress-bar mode="determinate" [value]="(100 * m.memUsed) / m.memTotal" [attr.aria-label]="m.name + ' memory'" />
                             <span class="whitespace-nowrap text-right font-mono">{{ gb(m.memUsed) }} / {{ gb(m.memTotal) }}</span>
                         </div>
+                        @if (m.slots?.length) {
+                            <ol class="m-0 max-h-40 list-none overflow-auto p-0 font-mono text-xs" [attr.aria-label]="m.name + ' threads'">
+                                @for (s of m.slots; track $index) {
+                                    <li class="whitespace-pre" [class.opacity-50]="s.phase === 'idle'">{{ ($index + 1).toString().padStart(2) }}.  {{ threadLine(s) }}</li>
+                                }
+                            </ol>
+                        }
                     }
                 </section>
                 <div class="flex flex-wrap items-center gap-2">
@@ -152,6 +159,7 @@ export class TerrainImporter {
 
     /** Deleting the last area would leave nothing to fly over. */
     readonly gb = gb;
+    readonly threadLine = threadLine;
     readonly canDelete = computed(() => this.service.areas().length > 1);
     readonly unfinished = computed(() => this.service.areas().filter(a => a.unfinished));
 
