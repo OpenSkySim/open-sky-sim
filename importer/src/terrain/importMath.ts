@@ -23,6 +23,8 @@ export interface Area extends Box {
     name: string;
     /** For an area merged from several, the boxes it was merged from. */
     parts?: Box[];
+    /** Its import stopped before the end: the importer offers to finish it. */
+    unfinished?: boolean;
 }
 
 export function lonToWorld(lon: number, z: number): number {

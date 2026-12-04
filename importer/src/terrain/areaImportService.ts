@@ -218,6 +218,14 @@ export class AreaImportService {
         }
     }
 
+    /** Run an unfinished import's remaining steps (tools/areaImport.ts finishImport). */
+    async finishImport(name: string): Promise<void> {
+        if (this.running()) {
+            return;
+        }
+        await this.startJob('/api/finish-import', { name }, 'Reload the game and pick it under Settings -> World -> Area.');
+    }
+
     async deleteArea(name: string): Promise<void> {
         if (this.running()) {
             return;

@@ -94,6 +94,11 @@ import { TerrainMap } from './terrainMap';
                         </mat-chip-option>
                     }
                 </mat-chip-listbox>
+                @for (area of unfinished(); track area.name) {
+                    <button mat-flat-button type="button" [disabled]="service.running()"
+                        [title]="'The import of ' + area.name + ' stopped before the end: run the steps it has left'"
+                        (click)="finish(area.name)">Finish {{ area.name }}</button>
+                }
                 @if (service.picked().length >= 2) {
                     <button mat-stroked-button type="button" [disabled]="service.running()"
                         [title]="'Join into one area called ' + mergeName()"
@@ -133,6 +138,7 @@ export class TerrainImporter {
 
     /** Deleting the last area would leave nothing to fly over. */
     readonly canDelete = computed(() => this.service.areas().length > 1);
+    readonly unfinished = computed(() => this.service.areas().filter(a => a.unfinished));
 
     /** The name field if filled in, else the first area ticked keeps its name. */
     readonly mergeName = computed(() => this.service.name().trim() || this.service.picked()[0] || '');
@@ -180,6 +186,10 @@ export class TerrainImporter {
 
     startImport(): void {
         void this.service.startImport();
+    }
+
+    finish(name: string): void {
+        void this.service.finishImport(name);
     }
 
     merge(): void {
