@@ -5360,10 +5360,31 @@ class SoupMesh {
         // the shared edge sum past 180 degrees in plan) and the surface stays
         // within the limit: bisection leaves needles along every crease, and
         // a needle's corner cannot be collapsed without folding.
-        const flipPass = (touched: Set<number>): number => {
+        //
+        // `near`, after the first pass: only the edges of triangles round
+        // those vertices are tried, in the same order as the whole scan.
+        // Elsewhere nothing has changed since the last pass tried them, and
+        // the whole scan of every edge, every pass, was a third of the
+        // collapse on a Gran Canaria leaf.
+        const flipPass = (touched: Set<number>, near?: ReadonlySet<number>): number => {
             let flipped = 0;
             const probe: number[] = [];
+            let only: Set<string> | undefined;
+            if (near) {
+                only = new Set();
+                for (const id of near) {
+                    for (const t of ring.get(id) ?? []) {
+                        const c = this.tris[t].c;
+                        only.add(this.edgeKey(c[0], c[1]));
+                        only.add(this.edgeKey(c[1], c[2]));
+                        only.add(this.edgeKey(c[2], c[0]));
+                    }
+                }
+            }
             for (const [key, list] of [...this.edges]) {
+                if (only && !only.has(key)) {
+                    continue;
+                }
                 const pair = list.filter(t => this.tris[t].alive);
                 if (pair.length !== 2) {
                     continue;
@@ -5429,6 +5450,7 @@ class SoupMesh {
         // After the first pass, only the vertices round a change are tried
         // again: the rest would fail as they did.
         let retry: Set<number> | undefined;
+        let lastTouched: Set<number> | undefined;
         for (let pass = 0; pass < COLLAPSE_PASSES; pass++) {
             let changed = 0;
             const touched = new Set<number>();
@@ -5489,7 +5511,8 @@ class SoupMesh {
                     }
                 }
             }
-            const flipped = flipPass(touched);
+            const flipped = flipPass(touched, lastTouched && new Set([...lastTouched, ...touched]));
+            lastTouched = touched;
             if (changed === 0 && flipped === 0) {
                 break;
             }
