@@ -24,6 +24,22 @@ export const TREE_MAX_GROW = 1.6;
 /** A tree near its cut-off shrinks to nothing over this share of the keep fraction, rather than popping. */
 const TREE_THIN_FADE = 0.25;
 
+/**
+ * Distance thinning on top of the screen-space one, per tree: every tree is
+ * kept within TREE_DENSITY_NEAR_M, the share kept falls off linearly to
+ * TREE_DENSITY_FAR_SCALE at TREE_DENSITY_FAR_M - thinned out, not zero, so a
+ * distant forest has no hard edge - and none beyond TREE_DENSITY_CUTOFF_M,
+ * where they are sub-pixel and only cost overdraw (the ground colour already
+ * reads as forest). It used to scale each tile's scatter by the tile's own
+ * distance, which re-scattered a tile every time the camera moved far enough:
+ * at the top density setting a whole tile's worth of trees, one tile a frame,
+ * all through a flight.
+ */
+export const TREE_DENSITY_NEAR_M = 2000;
+export const TREE_DENSITY_FAR_M = 8000;
+export const TREE_DENSITY_FAR_SCALE = 0.08;
+export const TREE_DENSITY_CUTOFF_M = 10000;
+
 const f = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
 
 /**
@@ -80,17 +96,25 @@ ${HAZE_PARS_VERTEX}
     // lighting and the billboard below: the trees cost vertex work, not fill.
 #if __VERSION__ >= 300
     if (uTreeSpacingM > 0.0) {
-      float pixelM = length(cameraPosition - worldBase.xyz) / (projectionMatrix[1][1] * max(halfHeight, 1.0));
+      float dist = length(cameraPosition - worldBase.xyz);
+      float pixelM = dist / (projectionMatrix[1][1] * max(halfHeight, 1.0));
       float spacingPx = uTreeSpacingM / max(pixelM, 1.0e-6);
-      float keep = min(1.0, (spacingPx * spacingPx) / ${f(TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX)});
+      float screenKeep = (spacingPx * spacingPx) / ${f(TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX)};
+      // Distance thinning, see TREE_DENSITY_NEAR_M.
+      float distKeep = dist >= ${f(TREE_DENSITY_CUTOFF_M)} ? 0.0 : mix(1.0, ${f(TREE_DENSITY_FAR_SCALE)},
+          clamp((dist - ${f(TREE_DENSITY_NEAR_M)}) / ${f(TREE_DENSITY_FAR_M - TREE_DENSITY_NEAR_M)}, 0.0, 1.0));
+      float keep = min(1.0, min(distKeep, screenKeep));
       float h = instanceHash;
-      float fade = clamp((keep - h) / (${f(TREE_THIN_FADE)} * keep), 0.0, 1.0);
+      float fade = keep > 0.0 ? clamp((keep - h) / (${f(TREE_THIN_FADE)} * keep), 0.0, 1.0) : 0.0;
       if (fade <= 0.0) {
         // Outside the clip volume on every corner: the quad is never rasterised.
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
       }
-      s *= fade * min(${f(TREE_MAX_GROW)}, inversesqrt(max(keep, 1.0e-4)));
+      // Grown only for what the screen-space thinning dropped, as when the
+      // distance thinning was a thinner scatter: by what it drops of the
+      // trees the distance thinning keeps.
+      s *= fade * min(${f(TREE_MAX_GROW)}, inversesqrt(max(min(1.0, screenKeep / max(distKeep, 1.0e-6)), 1.0e-4)));
     }
 #endif
 

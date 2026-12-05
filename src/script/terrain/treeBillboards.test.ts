@@ -2,11 +2,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { describe, it } from 'node:test';
 import { TREE_MIN_SPACING_PX } from '../scene/materials/shaders/treeBillboardVP';
-import { Species } from '../scene/vegetation/treeSprites';
-import { PtmTile } from './ptm';
 import {
-    TREE_MIN_SIZE_PX, TREE_REORDER_SLACK, orderTreesFor, scatterTreeSpecies, shuffledSlots, splitIntoCells,
-    treeInstancesToDraw, treeOrderSlack, treeReorderWanted,
+    TREE_MIN_SIZE_PX, TREE_REORDER_SLACK, orderTreesFor, treeDensityScaleForDistance, treeInstancesToDraw,
+    treeOrderSlack, treeReorderWanted,
 } from './treeBillboards';
 
 const SPACING_M = 3;
@@ -16,8 +14,8 @@ const SCALE = 0.0776;
 const PIXEL_ANGLE = 2 * Math.tan(Math.PI / 6) / 1440;
 
 /**
- * A patch of `n` trees spread over x in [1000, 4000] m, hashes shuffled as
- * buildTreeMesh shuffles them. Its tile group scales and moves it like a real
+ * A patch of `n` trees spread over x in [1000, 4000] m, in hash order as
+ * treeScatter.ts builds them. Its tile group scales and moves it like a real
  * one: the land is quantised, and the group's matrix scales it up to metres.
  */
 function patch(n: number): { mesh: THREE.InstancedMesh; group: THREE.Group } {
@@ -55,7 +53,8 @@ function kept(mesh: THREE.InstancedMesh, eye: THREE.Vector3): number[] {
     for (let i = 0; i < mesh.count; i++) {
         p.setFromMatrixPosition(new THREE.Matrix4().fromArray(mesh.instanceMatrix.array, i * 16)).multiplyScalar(SCALE);
         const spacingPx = SPACING_M / (p.distanceTo(eye) * PIXEL_ANGLE);
-        const keep = Math.min(1, spacingPx * spacingPx / (TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX));
+        const keep = Math.min(1, treeDensityScaleForDistance(p.distanceTo(eye)),
+            spacingPx * spacingPx / (TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX));
         if (keep - hash[i] > 0) {
             out.push(i);
         }
@@ -129,75 +128,6 @@ describe('tree ordering', () => {
             const count = treeInstancesToDraw(mesh, group, moved, PIXEL_ANGLE);
             assert.ok(Math.max(...kept(mesh, moved)) < count, `moved ${dx}: kept beyond ${count}`);
         }
-    });
-});
-
-/** One 18,000 m^2 land triangle of class `cls`, enough for a tile to scatter. */
-function oneTriangleTile(cls: number): PtmTile {
-    return {
-        quantScale: 1,
-        landPositions: new Float32Array([0, 0, 0, 200, 0, 0, 0, 0, 180]),
-        landAttrs: new Uint8Array([90, 120, 60, cls, 90, 120, 60, cls, 90, 120, 60, cls]),
-    } as unknown as PtmTile;
-}
-
-function speciesCounts(cls: number): Map<Species, number> {
-    return new Map(scatterTreeSpecies(oneTriangleTile(cls)).map(g => [g.species, g.points.length]));
-}
-
-describe('scatterTreeSpecies biomes', () => {
-    it('grows a forest on mangrove, like any wood', () => {
-        const counts = speciesCounts(10);
-        const total = [...counts.values()].reduce((a, b) => a + b, 0);
-        assert.ok(total >= 85 && total <= 95, `${total} trees`);
-        assert.ok(!counts.has(Species.SHRUB) && !counts.has(Species.BUSH));
-    });
-
-    it('grows sparse shrubs and the odd bush on heath, never a tree', () => {
-        const counts = speciesCounts(14);
-        const shrubs = counts.get(Species.SHRUB) ?? 0;
-        const bushes = counts.get(Species.BUSH) ?? 0;
-        assert.equal(counts.size, 2);
-        assert.ok(shrubs + bushes >= 95 && shrubs + bushes <= 105, `${shrubs + bushes} plants`);
-        assert.ok(bushes > 10 && bushes < shrubs, `${bushes} bushes, ${shrubs} shrubs`);
-        // Thinner than scrub on the same ground.
-        assert.ok(shrubs + bushes < (speciesCounts(2).get(Species.SHRUB) ?? 0) / 2);
-    });
-
-    it('grows nothing on sand or tundra', () => {
-        assert.equal(scatterTreeSpecies(oneTriangleTile(12)).length, 0);
-        assert.equal(scatterTreeSpecies(oneTriangleTile(11)).length, 0);
-    });
-});
-
-describe('scatter patches', () => {
-    it('splits groups into cells and keeps every point with its tint and normal', () => {
-        const points = [];
-        const tints: number[] = [];
-        const normals: number[] = [];
-        for (let i = 0; i < 64; i++) {
-            points.push({ x: (i % 8) * 100, y: 0, z: Math.floor(i / 8) * 100 });
-            tints.push(i, i, i);
-            normals.push(0, 1, i);
-        }
-        const cells = splitIntoCells([{ shape: 2, points, tints, normals }], g => ({ shape: g.shape, points: [], tints: [], normals: [] }));
-        assert.equal(cells.length, 16);
-        const all = cells.flat();
-        assert.equal(all.reduce((n, g) => n + g.points.length, 0), 64);
-        for (const g of all) {
-            assert.equal(g.shape, 2);
-            g.points.forEach((p, k) => {
-                const i = p.x / 100 + 8 * (p.z / 100);
-                assert.deepEqual(g.tints.slice(k * 3, k * 3 + 3), [i, i, i]);
-                assert.equal(g.normals[k * 3 + 2], i);
-            });
-        }
-    });
-
-    it('shuffles slots into a permutation, the same every time', () => {
-        const a = shuffledSlots(500);
-        assert.deepEqual([...a].sort((x, y) => x - y), Array.from({ length: 500 }, (_, i) => i));
-        assert.deepEqual([...shuffledSlots(500)], [...a]);
     });
 });
 

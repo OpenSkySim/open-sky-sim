@@ -35,6 +35,7 @@ import type { BridgeMeshSet } from './bridgeMeshes';
 import type { BuildingMeshSet } from './buildingMeshes';
 import type { RoadMeshes } from './roadStrokes';
 import type { FarLandMeshes } from './farLandTiles';
+import type { ScatterCell } from './treeScatter';
 import { TileKey, tileBounds } from './tiling';
 import { LAND_TONE_BASE, TerrainTone } from './tones';
 
@@ -137,10 +138,11 @@ export interface TileMeshes {
      * (most of an Alps view found none) and the forest stayed bare forever.
      */
     treeSource?: PtmTile;
-    /** Density scale the current trees were scattered with, to notice when the camera has moved far enough to rescatter. */
-    treesScale?: number;
-    /** True while an attach is in flight, so a rescatter never overlaps one. */
-    treesBusy?: boolean;
+    /**
+     * The tile's scatter patches (treeScatter.ts), each built only as far as
+     * the camera needs it; `trees` holds the meshes built so far.
+     */
+    treeCells?: ScatterCell[];
     /**
      * Set by disposeTileMeshes. Tree attachment resolves asynchronously
      * (waiting on a shared species atlas texture) and must not touch a tile
@@ -632,5 +634,6 @@ export function disposeTileMeshes(m: TileMeshes): void {
     // asynchronously (an in-flight species atlas fetch) after this runs.
     m.disposed = true;
     m.treeSource = undefined;
+    m.treeCells = undefined;
     m.group.clear();
 }

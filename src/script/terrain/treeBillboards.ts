@@ -1,5 +1,7 @@
 /**
- * Scatters tree billboards over a tile's already-baked forest facets.
+ * Tree billboards over a tile's already-baked forest facets: the per-class
+ * densities and the screen-space thinning. The scatter itself, generated
+ * lazily as far as the camera needs it, is treeScatter.ts.
  *
  * No new bake stage or sidecar: `PtmTile.landAttrs` already carries an
  * observed {@link TerrainClass} per land triangle (from the ESA WorldCover
@@ -11,35 +13,34 @@
  * central European species, not a set of world biomes, so every scattered
  * tree just picks uniformly at random (a deterministic per-instance hash)
  * across the roster - a forest is a mix of all of them, not a monoculture
- * per tile. All species share one atlas (see scatterTreeSpecies /
- * buildTreeMesh), so a tile's whole forest is a single InstancedMesh with a per-instance species attribute.
+ * per tile. All species share one atlas, so a patch's whole forest is a
+ * single InstancedMesh with a per-instance species attribute.
  */
 
 import * as THREE from 'three';
-import { PaletteCategory } from '../config/palettes/palette';
-import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../scene/materials/materials';
-import { TREE_MAX_GROW, TREE_MIN_SPACING_PX } from '../scene/materials/shaders/treeBillboardVP';
+import {
+    TREE_DENSITY_CUTOFF_M, TREE_DENSITY_FAR_M, TREE_DENSITY_FAR_SCALE, TREE_DENSITY_NEAR_M, TREE_MAX_GROW,
+    TREE_MIN_SPACING_PX,
+} from '../scene/materials/shaders/treeBillboardVP';
 import { nearDistanceInTile, sphereInTile } from './tileFrameBounds';
-import { TREE_SPECIES_COUNT, Species } from '../scene/vegetation/treeSprites';
-import { PtmTile } from './ptm';
 
 // TerrainClass.Tree spelled out: it is a `const enum`, and the tsx test
 // runner leaves an imported const-enum binding undefined (see tileMesh.ts's
 // GROUND_CLASS for the same workaround).
-const TREE_CLASS = 1;
+export const TREE_CLASS = 1;
 // TerrainClass.Shrub, same const-enum workaround.
-const SHRUB_CLASS = 2;
+export const SHRUB_CLASS = 2;
 // TerrainClass.Mangrove: a coastal forest standing in water, scattered as one.
-const MANGROVE_CLASS = 10;
+export const MANGROVE_CLASS = 10;
 // TerrainClass.Heath: dwarf shrubs, thinner than scrub.
-const HEATH_CLASS = 14;
+export const HEATH_CLASS = 14;
 /** Shrubland is denser than woodland but each plant is small. */
 const SHRUB_SPACING_M2 = 60;
 /** Heath is open ground with the odd clump of heather or gorse, not a thicket. */
 const HEATH_SPACING_M2 = 180;
-const SHRUB_SCALE = 0.22;
+export const SHRUB_SCALE = 0.22;
 /** A bush reads as a small tree-like clump, between a shrub and a full tree - see stones.ts's greenSplit, the only place that scatters this species today. */
-const BUSH_SCALE = 0.5;
+export const BUSH_SCALE = 0.5;
 
 /**
  * One tree per this many square metres of forest-classed triangle area,
@@ -64,7 +65,7 @@ export const TREE_SCATTER_CLASSES: ReadonlySet<number> = new Set([
 ]);
 
 /** Square metres per plant for a scattered class, or 0 for one that grows nothing here. */
-function spacingOf(cls: number): number {
+export function spacingOf(cls: number): number {
     switch (cls) {
         case TREE_CLASS:
         case MANGROVE_CLASS:
@@ -85,72 +86,16 @@ function spacingOf(cls: number): number {
  * this cap is a visibly thinner treeline than its true density, not the
  * full-frame stall a much higher cap would risk once it triggers.
  */
-const TOTAL_TREE_SAFETY_CAP = 8000;
+export const TOTAL_TREE_SAFETY_CAP = 8000;
 const TREE_HALF_WIDTH_M = 5;
-const TREE_HEIGHT_M = 14;
+export const TREE_HEIGHT_M = 14;
 
-function hash01(n: number): number {
+export function hash01(n: number): number {
     const s = Math.sin(n * 12.9898) * 43758.5453;
     return s - Math.floor(s);
 }
 
-interface Vec3 {
-    x: number;
-    y: number;
-    z: number;
-}
-
-function readVert(tile: PtmTile, triangle: number, corner: number): Vec3 {
-    const v = triangle * 3 + corner;
-    const s = tile.quantScale;
-    return {
-        x: tile.landPositions[v * 3] * s,
-        y: tile.landPositions[v * 3 + 1] * s,
-        z: tile.landPositions[v * 3 + 2] * s,
-    };
-}
-
-function triangleArea(a: Vec3, b: Vec3, c: Vec3): number {
-    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
-    const acx = c.x - a.x, acy = c.y - a.y, acz = c.z - a.z;
-    const cx = aby * acz - abz * acy;
-    const cy = abz * acx - abx * acz;
-    const cz = abx * acy - aby * acx;
-    return 0.5 * Math.sqrt(cx * cx + cy * cy + cz * cz);
-}
-
-/** Uniform point-in-triangle sampling (Osada et al.), so scattered trees never land outside their facet. */
-function pointInTriangle(a: Vec3, b: Vec3, c: Vec3, r1: number, r2: number): Vec3 {
-    const sr1 = Math.sqrt(r1);
-    const wa = 1 - sr1;
-    const wb = sr1 * (1 - r2);
-    const wc = sr1 * r2;
-    return {
-        x: wa * a.x + wb * b.x + wc * c.x,
-        y: wa * a.y + wb * b.y + wc * c.y,
-        z: wa * a.z + wb * b.z + wc * c.z,
-    };
-}
-
-export interface SpeciesGroup {
-    species: Species;
-    points: Vec3[];
-    /** Observed ground colour (sRGB 0..1, rgb triplets) under each point, parallel to `points`. */
-    tints: number[];
-    /** Unit up-facing surface normal (x, y, z triplets) of the facet under each point, parallel to `points`. */
-    normals: number[];
-}
-
-/** Full density within this range of the camera. */
-const TREE_DENSITY_NEAR_M = 2000;
-/** Density falls off linearly between the two, reaching TREE_DENSITY_FAR_SCALE at this range. */
-const TREE_DENSITY_FAR_M = 8000;
-/** Density at TREE_DENSITY_FAR_M and beyond - thinned out, not zero, so distant forest doesn't have a hard edge. */
-const TREE_DENSITY_FAR_SCALE = 0.08;
-/** Beyond this no trees are drawn at all: at that range they are sub-pixel and only cost overdraw, the ground colour already reads as forest. */
-const TREE_DENSITY_CUTOFF_M = 10000;
-
-/** How much to thin out a tile's tree density for a tile this far from the camera - 1 = full, down to TREE_DENSITY_FAR_SCALE. */
+/** The share of trees the distance thinning keeps this far from the camera (see TREE_DENSITY_NEAR_M) - 1 = all, down to TREE_DENSITY_FAR_SCALE. */
 export function treeDensityScaleForDistance(distanceM: number): number {
     if (distanceM <= TREE_DENSITY_NEAR_M) {
         return 1;
@@ -177,99 +122,8 @@ export function clampTreeDensityMultiplier(value: number): number {
     return Math.min(TREE_DENSITY_MULTIPLIER_MAX, Math.max(TREE_DENSITY_MULTIPLIER_MIN, value));
 }
 
-/**
- * Scatters points over a tile's forest-classed land triangles at a fixed,
- * tile-independent density, scaled by `densityScale` - the combination of
- * treeDensityScaleForDistance (a tile far from the camera is thinned out
- * rather than costing the same as one right underneath it) and the user's
- * overall density setting (see TREE_DENSITY_MULTIPLIER_DEFAULT) - and
- * buckets each point by an independently (per-instance) chosen species so a
- * forest reads as a mixed stand rather than one species per tile. Returns
- * one entry per species actually present (never more than SPECIES_COUNT,
- * often fewer), or an empty array for a tile with no forest.
- */
-export function scatterTreeSpecies(
-    tile: PtmTile, densityScale = 1, onRoad?: (x: number, z: number, y: number) => boolean,
-): SpeciesGroup[] {
-    const triCount = tile.landAttrs.length / 4 / 3;
-    const bySpecies = new Map<Species, SpeciesGroup>();
-    let total = 0;
-    // The cap grows with the user's density (densityScale > 1) so the slider
-    // still changes dense tiles instead of all clamping to the same count.
-    const cap = TOTAL_TREE_SAFETY_CAP * Math.max(1, densityScale);
-
-    // Pre-pass: when the tile's whole forest would exceed the safety cap,
-    // thin every triangle by the same factor. Breaking out at the cap
-    // instead starves every triangle after the first ones in mesh order -
-    // trees on a thin rim of the wood and none in its interior.
-    let expectedTotal = 0;
-    for (let t = 0; t < triCount; t++) {
-        const spacing = spacingOf(tile.landAttrs[(t * 3) * 4 + 3]);
-        if (spacing === 0) {
-            continue;
-        }
-        expectedTotal += triangleArea(readVert(tile, t, 0), readVert(tile, t, 1), readVert(tile, t, 2))
-            / spacing * densityScale;
-    }
-    const capScale = expectedTotal > cap ? cap / expectedTotal : 1;
-
-    outer:
-    for (let t = 0; t < triCount; t++) {
-        const cls = tile.landAttrs[(t * 3) * 4 + 3];
-        const spacing = spacingOf(cls);
-        if (spacing === 0) {
-            continue;
-        }
-        const v0 = readVert(tile, t, 0);
-        const v1 = readVert(tile, t, 1);
-        const v2 = readVert(tile, t, 2);
-        const area = triangleArea(v0, v1, v2);
-        // Facet normal, pointing up (tile axes: +X east, +Y up, +Z south).
-        let nx = (v1.y - v0.y) * (v2.z - v0.z) - (v1.z - v0.z) * (v2.y - v0.y);
-        let ny = (v1.z - v0.z) * (v2.x - v0.x) - (v1.x - v0.x) * (v2.z - v0.z);
-        let nz = (v1.x - v0.x) * (v2.y - v0.y) - (v1.y - v0.y) * (v2.x - v0.x);
-        const nLen = Math.hypot(nx, ny, nz) || 1;
-        const nSign = ny < 0 ? -1 / nLen : 1 / nLen;
-        nx *= nSign; ny *= nSign; nz *= nSign;
-        const expected = (area / spacing) * densityScale * capScale;
-        const seed = t * 97.13;
-        const whole = Math.floor(expected);
-        const count = whole + (hash01(seed) < expected - whole ? 1 : 0);
-
-        for (let i = 0; i < count; i++) {
-            if (total >= cap) {
-                break outer;
-            }
-            const r1 = hash01(seed + i * 2.371);
-            const r2 = hash01(seed + i * 2.371 + 0.5);
-            const point = pointInTriangle(v0, v1, v2, r1, r2);
-            if (onRoad && onRoad(point.x, point.z, point.y)) {
-                continue;
-            }
-            const pick = hash01(seed + i * 8.923);
-            // Heath: mostly heather-sized shrubs, one clump in four a gorse
-            // or broom bush.
-            const species = (cls === SHRUB_CLASS ? Species.SHRUB
-                : cls === HEATH_CLASS ? (pick < 0.25 ? Species.BUSH : Species.SHRUB)
-                    : Math.min(Math.floor(pick * TREE_SPECIES_COUNT), TREE_SPECIES_COUNT - 1)) as Species;
-
-            let group = bySpecies.get(species);
-            if (!group) {
-                group = { species, points: [], tints: [], normals: [] };
-                bySpecies.set(species, group);
-            }
-            group.points.push(point);
-            group.normals.push(nx, ny, nz);
-            const a = (t * 3) * 4;
-            group.tints.push(tile.landAttrs[a] / 255, tile.landAttrs[a + 1] / 255, tile.landAttrs[a + 2] / 255);
-            total++;
-        }
-    }
-
-    return [...bySpecies.values()];
-}
-
-function buildQuadGeometry(): THREE.BufferGeometry {
+/** One tree's quad: the billboard shader stands it up facing the camera. */
+export function buildTreeQuadGeometry(): THREE.BufferGeometry {
     const hw = TREE_HALF_WIDTH_M;
     const h = TREE_HEIGHT_M;
     // Four corners and an index, not six vertices: every instance runs the
@@ -294,9 +148,6 @@ export function treeSpacingM(densityScale: number): number {
     return Math.sqrt(TREE_SPACING_M2 / Math.max(densityScale, 1e-3));
 }
 
-/** Cells a side a tile's trees are split into, see buildTreeMeshes. */
-const TREE_CELLS = 4;
-
 /**
  * A mesh that sets `userData.treeSizeM`, the tallest any of its instances
  * can be drawn (grown included), draws none of them once that is under this
@@ -305,75 +156,6 @@ const TREE_CELLS = 4;
  * spacing thinning alone still submitted every one.
  */
 export const TREE_MIN_SIZE_PX = 0.5;
-
-/** Scattered points with a colour and a ground normal each: a tree species' or a rock shape's. */
-export interface ScatterGroup {
-    points: Vec3[];
-    tints: number[];
-    normals: number[];
-}
-
-/**
- * Split scattered groups into TREE_CELLS x TREE_CELLS patches of their
- * bounding box, each a list of groups (`blank` makes an empty one like its
- * source). Empty patches are left out.
- */
-export function splitIntoCells<G extends ScatterGroup>(groups: G[], blank: (g: G) => G): G[][] {
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const g of groups) {
-        for (const p of g.points) {
-            minX = Math.min(minX, p.x);
-            maxX = Math.max(maxX, p.x);
-            minZ = Math.min(minZ, p.z);
-            maxZ = Math.max(maxZ, p.z);
-        }
-    }
-    const n = TREE_CELLS;
-    const cells: G[][] = Array.from({ length: n * n }, () => []);
-    const sx = n / Math.max(maxX - minX, 1e-6), sz = n / Math.max(maxZ - minZ, 1e-6);
-    for (const g of groups) {
-        const split: G[] = [];
-        for (let k = 0; k < g.points.length; k++) {
-            const p = g.points[k];
-            const c = Math.min(n - 1, Math.floor((p.x - minX) * sx)) + n * Math.min(n - 1, Math.floor((p.z - minZ) * sz));
-            let s = split[c];
-            if (!s) {
-                s = split[c] = blank(g);
-                cells[c].push(s);
-            }
-            s.points.push(p);
-            s.tints.push(g.tints[k * 3], g.tints[k * 3 + 1], g.tints[k * 3 + 2]);
-            s.normals.push(g.normals[k * 3], g.normals[k * 3 + 1], g.normals[k * 3 + 2]);
-        }
-    }
-    return cells.filter(c => c.length > 0);
-}
-
-/**
- * A seeded shuffle of `count` slots. A scattered instance's slot is its
- * thinning hash (instanceHash), so the ones any thinning keeps are spread
- * evenly over the patch and the same every build, and in slot order a
- * prefix - until orderTreesFor stores them by distance, the hash going with
- * them.
- */
-export function shuffledSlots(count: number): Uint32Array {
-    const slot = new Uint32Array(count);
-    for (let j = 0; j < count; j++) {
-        slot[j] = j;
-    }
-    let seed = (count * 2654435761) >>> 0 || 1;
-    for (let j = count - 1; j > 0; j--) {
-        seed ^= seed << 13;
-        seed ^= seed >>> 17;
-        seed ^= seed << 5;
-        seed >>>= 0;
-        const r = seed % (j + 1);
-        const t = slot[j];
-        slot[j] = slot[r];
-        slot[r] = t;
-    }
-    return slot;
-}
 
 /** The tallest a scattered quad `heightM` high, at instance scale up to `maxScale`, is drawn: the thinning may grow it. */
 export function grownSizeM(heightM: number, maxScale: number): number {
@@ -565,8 +347,8 @@ function countUnder(scores: Float32Array, bound: number): number {
  * metres per pixel per metre of range, as a prefix of the stored instances.
  * The rest are never submitted - their vertex work otherwise, even for the
  * trees the shader drops. With an order (orderTreesFor), the trees scoring
- * under the threshold times the order's slack; without one, the shader's
- * keep fraction at the mesh's near edge as a prefix of the hash order.
+ * under the threshold times the order's slack; without one, the ones under
+ * the shader's keep fraction (treeKeepAt) at the mesh's near edge.
  * Without an eye, all of them. `tileGroup` is the tile the mesh belongs to
  * (see nearDistanceInTile).
  */
@@ -575,6 +357,11 @@ let treeRangeM = Infinity;
 /** The player's trees view range: a patch whose near edge is further out draws none. Infinity is off. */
 export function setTreeRangeM(m: number): void {
     treeRangeM = m;
+}
+
+/** Whether a patch whose near edge is `nearM` off is inside the player's trees view range. */
+export function withinTreeRange(nearM: number): boolean {
+    return nearM <= treeRangeM;
 }
 
 export function treeInstancesToDraw(
@@ -602,109 +389,30 @@ export function treeInstancesToDraw(
         // A hair over, for the float rounding between here and the shader.
         return countUnder(order.scores, threshold * threshold * slack * 1.001);
     }
-    const pixelM = nearDistanceInTile(mesh, tileGroup, eye) * pixelAngle;
-    if (pixelM <= 0) {
-        return total;
+    const keep = treeKeepAt(nearDistanceInTile(mesh, tileGroup, eye), spacingM, pixelAngle);
+    // Unordered, the instances sit in hash order (see treeScatter.ts), so
+    // the ones the shader keeps anywhere in the patch are those under its
+    // keep at the near edge.
+    const hashes = mesh.geometry.getAttribute('instanceHash')?.array as Float32Array | undefined;
+    return hashes !== undefined
+        ? Math.min(total, countUnder(hashes.length > total ? hashes.subarray(0, total) : hashes, keep))
+        : Math.min(total, Math.floor(keep * total));
+}
+
+/**
+ * The share of a scatter the shader keeps `distanceM` from the camera, both
+ * thinnings at once (see treeBillboardVP.ts): the screen-space one for
+ * instances `spacingM` apart, and the distance one. A tree is kept while its
+ * hash is under this.
+ */
+export function treeKeepAt(distanceM: number, spacingM: number, pixelAngle: number): number {
+    const distKeep = treeDensityScaleForDistance(distanceM);
+    const pixelM = distanceM * pixelAngle;
+    if (pixelM <= 0 || spacingM <= 0) {
+        return distKeep;
     }
     const spacingPx = spacingM / pixelM;
-    const keep = Math.min(1, (spacingPx * spacingPx) / (TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX));
-    // Down: the one tree that leaves is inside the shader's fade (TREE_THIN_FADE),
-    // and a patch with less than one tree left to keep is not drawn at all.
-    return Math.min(total, Math.floor(keep * total));
-}
-
-/**
- * A tile's trees as TREE_CELLS x TREE_CELLS meshes (buildTreeMesh), one per
- * patch of ground that has any. A tile is 6-7 km across: as one mesh, every
- * tree in it was drawn whenever any part of it was in view, and at the count
- * its nearest corner needs. A patch is culled by its own bounds and thinned
- * by its own range, which leaves a fifth of a whole tile's trees to submit.
- */
-export function buildTreeMeshes(
-    groups: SpeciesGroup[],
-    materials: SceneMaterialManager,
-    atlas: THREE.Texture,
-    spacingM = 0,
-): THREE.InstancedMesh[] {
-    return splitIntoCells(groups, g => ({ species: g.species, points: [], tints: [], normals: [] }))
-        .map(c => buildTreeMesh(c, materials, atlas, spacingM));
-}
-
-/**
- * Builds every species' already-scattered points into one InstancedMesh (one
- * draw call per tile) bound to the shared atlas. `spacingM` (treeSpacingM)
- * lets the shader thin trees that pack tighter on screen than
- * TREE_MIN_SPACING_PX; without it every instance is drawn.
- */
-export function buildTreeMesh(
-    groups: SpeciesGroup[],
-    materials: SceneMaterialManager,
-    atlas: THREE.Texture,
-    spacingM = 0,
-): THREE.InstancedMesh {
-    let count = 0;
-    for (const group of groups) {
-        count += group.points.length;
-    }
-    const geometry = buildQuadGeometry();
-    const material = materials.build({
-        type: SceneMaterialPrimitiveType.TREE_BILLBOARD,
-        // The canopy is a neutral near-white in the atlas (see
-        // treeSprites.ts) and gets tinted in the fragment shader by this
-        // category's resolved colour, so trees read as the same forest
-        // green the ground is painted rather than a fixed hue baked into
-        // the sprite - and follow the same palette/time-of-day changes.
-        category: PaletteCategory.TERRAIN_FOREST,
-        depthWrite: true,
-        map: atlas,
-    }) as THREE.ShaderMaterial;
-    material.uniforms.uTreeSpacingM = { value: spacingM };
-
-    const slot = shuffledSlots(count);
-
-    const matrices = new Float32Array(count * 16);
-    const mesh = instancedMeshOver(geometry, material, matrices);
-    const shade = new Float32Array(count * 4);
-    const speciesAttr = new Float32Array(count);
-    const normalAttr = new Float32Array(count * 3);
-    const hashAttr = new Float32Array(count);
-    let i = 0;
-    for (const group of groups) {
-        for (let k = 0; k < group.points.length; k++, i++) {
-            const p = group.points[k];
-            // A little per-instance scale jitter reads as size variation without
-            // needing separate per-species geometry.
-            const scale = (0.85 + hash01(i * 5.113 + group.species * 13.1 + 1) * 0.3)
-                * (group.species === Species.SHRUB ? SHRUB_SCALE : group.species === Species.BUSH ? BUSH_SCALE : 1);
-            const s = slot[i];
-            writeScaleTranslate(matrices, s, scale, p.x, p.y, p.z);
-            hashAttr[s] = (s + 0.5) / count;
-            speciesAttr[s] = group.species;
-            normalAttr[s * 3] = group.normals[k * 3];
-            normalAttr[s * 3 + 1] = group.normals[k * 3 + 1];
-            normalAttr[s * 3 + 2] = group.normals[k * 3 + 2];
-            // rgb = the sampled ground colour, a = lighter/darker variation; the
-            // fragment shader mixes the ground colour 50:50 with the palette green.
-            shade[s * 4] = group.tints[k * 3];
-            shade[s * 4 + 1] = group.tints[k * 3 + 1];
-            shade[s * 4 + 2] = group.tints[k * 3 + 2];
-            shade[s * 4 + 3] = (0.3 + hash01(i * 6.451 + group.species * 17.3 + 2) * 0.3) * 0.72;
-        }
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    geometry.setAttribute('instanceShade', new THREE.InstancedBufferAttribute(shade, 4));
-    geometry.setAttribute('instanceNormal', new THREE.InstancedBufferAttribute(normalAttr, 3));
-    geometry.setAttribute('instanceSpecies', new THREE.InstancedBufferAttribute(speciesAttr, 1));
-    geometry.setAttribute('instanceHash', new THREE.InstancedBufferAttribute(hashAttr, 1));
-    // Real bounding sphere (instances plus the quad) so the renderer culls
-    // a tile's trees that are off-screen; the tile group's matrix is static
-    // (LOD push is a shader uniform), so the sphere stays valid.
-    mesh.computeBoundingSphere();
-    mesh.frustumCulled = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.userData.treeTotal = count;
-    mesh.userData.treeSpacingM = spacingM;
-    return mesh;
+    return Math.min(1, distKeep, (spacingPx * spacingPx) / (TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX));
 }
 
 /**

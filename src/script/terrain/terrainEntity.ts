@@ -26,9 +26,10 @@ import { attachToRenderList } from '../render/renderList';
 import { getTreeAtlas } from '../scene/textures/treeAtlas';
 import { getStoneAtlas } from '../scene/textures/stoneAtlas';
 import {
-    TREE_DENSITY_MULTIPLIER_DEFAULT, TREE_SCATTER_CLASSES, buildTreeMeshes, orderTreesFor, setTreeRangeM, treeInstancesToDraw, treeReorderWanted, treeSpacingM, clampTreeDensityMultiplier, scatterTreeSpecies, treeDensityScaleForDistance,
+    TREE_DENSITY_MULTIPLIER_DEFAULT, TREE_SCATTER_CLASSES, orderTreesFor, setTreeRangeM, treeInstancesToDraw, treeReorderWanted, clampTreeDensityMultiplier, withinTreeRange,
 } from './treeBillboards';
-import { CLUTTER_ELIGIBLE_CLASSES, buildStoneMeshes, scatterGroundClutter } from './stones';
+import { CLUTTER_ELIGIBLE_CLASSES } from './stones';
+import { ScatterCell, planScatter } from './treeScatter';
 import { behindHorizon, sphereInFrustum } from './culling';
 import { DemTile, decodePdm } from './demTile';
 import {
@@ -162,6 +163,8 @@ const PAD_RELEVANCE_M = 400_000;
  */
 const TREE_INITIAL_ATTACHES_PER_FRAME = 1;
 
+/** Main-thread time a frame may spend building scatter patches (growTrees), ms; at least one is built a frame. */
+const TREE_GROW_MS = 2;
 /** Main-thread time a frame may spend ordering tree patches (orderTreesFor), ms. */
 const TREE_REORDER_MS = 1;
 /** Main thread a pass may spend restitching seams; the rest follow next pass (stitchSeams). */
@@ -510,38 +513,26 @@ export class TerrainEntity implements Entity {
      * tile using that species) before its mesh can be built; scattering
      * itself is synchronous.
      */
-    /** Density scale for this tile from its current distance to the LOD camera, times the user setting. */
-    private treeScaleFor(tile: PtmTile): number {
-        const distanceM = this.lodCamera
-            ? this.lodCamera.position.distanceTo(tileOriginWorld(tile.id, tile.centerHeightM, this.basis))
-            : 0;
-        return treeDensityScaleForDistance(distanceM) * this.treeDensity;
-    }
-
-    /** Tiles rescattered this frame, capped so a big camera move spreads the work over frames. */
-    private treeRescattersThisFrame = 0;
     /**
-     * Tiles given their first attachTrees() call this frame, capped the same
-     * way. Uncapped used to be fine when only forested tiles ever qualified
-     * (see treeSource's gate in the streamer's upload callback), but now
-     * that plain open ground (see stones.ts) qualifies too, a camera move
-     * that suddenly makes a couple hundred leaf tiles resident at once would
-     * otherwise fire that many synchronous scatter-and-build passes in a
-     * single frame - the multi-second stall this cap exists to prevent.
+     * Tiles given their first attachTrees() call this frame, capped. Uncapped
+     * used to be fine when only forested tiles ever qualified (see
+     * treeSource's gate in the streamer's upload callback), but plain open
+     * ground (see stones.ts) qualifies too, and a camera move that makes a
+     * couple hundred leaf tiles resident at once would otherwise plan them
+     * all in one frame.
      */
     private treeInitialAttachesThisFrame = 0;
 
+    /**
+     * Plans this tile's scatter (treeScatter.ts) and attaches its patches,
+     * replacing whatever was there before - for a freshly streamed-in tile
+     * and for rebuildResidentTrees when the density setting or the
+     * exclusions change. Builds no instances: the draw loop grows each patch
+     * as far as the camera needs it (growTrees). Async because the road,
+     * building and rail-bed masks and the atlases load first.
+     */
     private async attachTrees(tile: PtmTile, meshes: TileMeshes, materials: SceneMaterialManager): Promise<void> {
-        // Thin out density with distance from whichever camera is currently
-        // driving LOD - the same camera-to-tile distance the quadtree itself
-        // already uses for refinement (see Quadtree.walk's
-        // camPos.distanceTo(tilePosition(id))), so this reuses a comparison
-        // already proven consistent rather than inventing a second one.
-        // Falls back to full density if no LOD camera is set yet (e.g. very
-        // first boot tiles).
-        const densityScale = this.treeScaleFor(tile);
-        meshes.treesScale = densityScale;
-        meshes.treesBusy = true;
+        const densityScale = this.treeDensity;
         const ptr = await this.roads.load(tile.id, 0);
         const onRoad = ptr ? buildRoadExclusion(ptr) : undefined;
         // Nor through a roof.
@@ -554,32 +545,18 @@ export class TerrainEntity implements Entity {
             ? (x: number, z: number, y: number) => (onRoad?.(x, z) ?? false) || (onBed?.(x, y, z) ?? false)
                 || (onManMade?.(x, z, y) ?? false) || (onBuilding?.(x, y, z) ?? false)
             : undefined;
-        const groups = scatterTreeSpecies(tile, densityScale, isExcluded);
-        // Ground clutter (rocks + extra shrubs on open, non-forested ground -
-        // see stones.ts) shares the exact same exclusion mask and is folded
-        // into the same tree/shrub species groups and mesh group below,
-        // riding their existing streaming/visibility/disposal lifecycle
-        // instead of a parallel one.
-        const clutter = scatterGroundClutter(tile, densityScale, isExcluded);
-        const allTreeGroups = [...groups, ...clutter.vegetation];
-        const treeMeshes = allTreeGroups.length > 0
-            ? await getTreeAtlas()
-                .then(atlas => buildTreeMeshes(allTreeGroups, materials, atlas, treeSpacingM(densityScale)))
-                .catch(() => {
-                    // No atlas (e.g. a canvas-less test environment) - the tile
-                    // still draws, it just grows no trees.
-                    return undefined;
-                })
-            : undefined;
-        const stoneMeshes = clutter.rocks.length > 0
-            ? await getStoneAtlas()
-                .then(atlas => buildStoneMeshes(clutter.rocks, materials, atlas))
-                .catch(() => undefined)
-            : undefined;
-        meshes.treesBusy = false;
+        // No atlas (e.g. a canvas-less test environment): the tile still
+        // draws, it just grows no trees or rocks.
+        const [tree, stone] = await Promise.all([
+            getTreeAtlas().catch(() => undefined),
+            getStoneAtlas().catch(() => undefined),
+        ]);
         if (meshes.disposed) {
             return;
         }
+        const plan = densityScale > 0
+            ? planScatter(tile, densityScale, materials, { tree, stone }, isExcluded)
+            : { cells: [] };
         if (meshes.treesGroup) {
             meshes.group.remove(meshes.treesGroup);
             for (const old of meshes.trees ?? []) {
@@ -590,25 +567,23 @@ export class TerrainEntity implements Entity {
         }
         meshes.trees = undefined;
         meshes.treesGroup = undefined;
-        const allMeshes = [...(treeMeshes ?? []), ...(stoneMeshes ?? [])];
-        if (allMeshes.length === 0) {
+        meshes.treeCells = undefined;
+        if (plan.cells.length === 0) {
             return;
         }
-        // scatterTreeSpecies already turns quantised positions into metres
-        // (it needs real distances for area/spacing math), but the tile
-        // group itself also scales by quantScale to do that same conversion
-        // for the land and water meshes, whose positions stay quantised.
-        // Without this wrapper the group would apply quantScale a second
-        // time and every tree would collapse toward the tile origin.
+        // The scatter is in the tile's metres (it needs real distances for
+        // area/spacing math), but the tile group itself also scales by
+        // quantScale to do that same conversion for the land and water
+        // meshes, whose positions stay quantised. Without this wrapper the
+        // group would apply quantScale a second time and every tree would
+        // collapse toward the tile origin.
         const treesGroup = new THREE.Group();
         treesGroup.scale.setScalar(1 / tile.quantScale);
-        for (const trees of allMeshes) {
-            trees.onBeforeRender = tileBeforeRender;
-            treesGroup.add(trees);
-        }
+        treesGroup.updateMatrix();
         meshes.group.add(treesGroup);
-        meshes.trees = allMeshes;
+        meshes.trees = [];
         meshes.treesGroup = treesGroup;
+        meshes.treeCells = plan.cells;
     }
 
     /**
@@ -1865,6 +1840,16 @@ export class TerrainEntity implements Entity {
                     this.treeReorders.push({ mesh: trees, group: meshes.group });
                 }
             }
+            if (!node.under && meshes.treesGroup) {
+                for (const cell of meshes.treeCells ?? []) {
+                    const sphere = this.treeSphere.copy(cell.bounds)
+                        .applyMatrix4(meshes.treesGroup.matrix).applyMatrix4(meshes.group.matrix);
+                    const cellNearM = Math.max(0, sphere.distanceToPoint(camera.position));
+                    if (withinTreeRange(cellNearM) && cell.needAt(cellNearM, pixelAngle) > cell.coverage) {
+                        this.treeGrowths.push({ cell, meshes, nearM: cellNearM });
+                    }
+                }
+            }
             const smooth = this.landShading === TerrainShading.SMOOTH;
             const near = smooth ? meshes.landGeometrySmooth ?? meshes.landGeometryFaceted : meshes.landGeometryFaceted;
             this.farLand.show(node.id, meshes, FAR_LAND_MAX_PIXELS * nearM * pixelAngle,
@@ -1873,6 +1858,7 @@ export class TerrainEntity implements Entity {
             this.syncSeamFill(meshes, fillVisible);
         }
         if (camera) {
+            this.growTrees(camera.position, pixelAngle);
             this.reorderTrees(camera.position, pixelAngle);
             this.roads.buildPendingLevels(ROAD_LEVEL_BUILD_MS);
             this.buildings.buildPending(this.loadingHold ? BUILDING_HOLD_BUILD_MS : BUILDING_BUILD_MS);
@@ -2007,6 +1993,48 @@ export class TerrainEntity implements Entity {
             meshes.land.geometry = to;
         }
         from.dispose();
+    }
+
+    /** Scatter patches that need more instances built than they have this frame (see growTrees). */
+    private readonly treeGrowths: Array<{ cell: ScatterCell; meshes: TileMeshes; nearM: number }> = [];
+
+    /**
+     * Build the scatter patches that the camera now needs more of
+     * (ScatterCell.materialize), nearest first, within TREE_GROW_MS - at
+     * least one a frame; the rest ask again next frame. A patch is built a
+     * margin ahead of the camera (GROW_REACH), so it grows a few times as
+     * the camera closes in, not every frame.
+     */
+    private growTrees(eye: THREE.Vector3, pixelAngle: number): void {
+        const queue = this.treeGrowths;
+        queue.sort((a, b) => a.nearM - b.nearM);
+        const start = performance.now();
+        for (let k = 0; k < queue.length; k++) {
+            if (k > 0 && performance.now() - start >= TREE_GROW_MS) {
+                break;
+            }
+            const { cell, meshes, nearM } = queue[k];
+            const group = meshes.treesGroup;
+            if (meshes.disposed || !group || !meshes.trees || !meshes.treeCells?.includes(cell)) {
+                continue;
+            }
+            const { added, removed } = cell.materialize(cell.targetAt(nearM, pixelAngle));
+            for (const old of removed) {
+                group.remove(old);
+                meshes.trees.splice(meshes.trees.indexOf(old), 1);
+                // The material carries over to the patch's new mesh.
+                old.geometry.dispose();
+                old.dispose();
+            }
+            for (const trees of added) {
+                trees.onBeforeRender = tileBeforeRender;
+                group.add(trees);
+                meshes.trees.push(trees);
+                trees.count = treeInstancesToDraw(trees, meshes.group, eye, pixelAngle);
+                trees.visible = trees.count > 0;
+            }
+        }
+        queue.length = 0;
     }
 
     /** Tree patches that asked to be ordered this frame (treeReorderWanted). */
@@ -2456,7 +2484,6 @@ export class TerrainEntity implements Entity {
         this.group.clear();
         this.drawnTriangles = 0;
         this.shownTriangleCount = 0;
-        this.treeRescattersThisFrame = 0;
         this.treeInitialAttachesThisFrame = 0;
         this.triangleBudgetHit = false;
         this.pruneDrawnHeightIndices();
@@ -2537,19 +2564,6 @@ export class TerrainEntity implements Entity {
                         this.treeInitialAttachesThisFrame++;
                         meshes.treesRequested = true;
                         void this.attachTrees(src, meshes, this.treeMaterials);
-                    }
-                } else if (!node.under && meshes.treeSource && !meshes.treesBusy
-                    && meshes.treesScale !== undefined && this.treeRescattersThisFrame < 1) {
-                    // The camera moved since this tile's density was chosen:
-                    // rescatter once it differs enough (or trees appear /
-                    // vanish at the cutoff), one tile per frame.
-                    const want = this.treeScaleFor(meshes.treeSource);
-                    const had = meshes.treesScale;
-                    const changed = (want === 0) !== (had === 0)
-                        || (want > 0 && (want > had * 1.6 || want < had / 1.6));
-                    if (changed) {
-                        this.treeRescattersThisFrame++;
-                        void this.attachTrees(meshes.treeSource, meshes, this.treeMaterials);
                     }
                 }
                 this.drawnTriangles += this.tileTriangles(meshes);
