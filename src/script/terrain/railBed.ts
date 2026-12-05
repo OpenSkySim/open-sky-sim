@@ -3720,7 +3720,7 @@ const COLLAPSE_NEAR_LINE_M = 2;
  */
 const LAYER_GAP_M = 0.2;
 /** Grid cell of the layer check, metres. */
-const LAYER_CELL_M = 8;
+const LAYER_CELL_M = 16;
 /** Passes of the collapse (each followed by a pass of edge flips) over the tile. */
 const COLLAPSE_PASSES = 8;
 /** A flip must beat the Delaunay sum of the angles facing the edge by this much, radians: no flip-flopping. */
@@ -5567,6 +5567,9 @@ class SoupMesh {
         }
         // The refined surface (corners u, v, h), and the current triangles, by cell.
         const ref: number[] = [];
+        // Each corner's vertex: a corner is shared by about six triangles,
+        // and `fits` tests it once (nothing moves while the collapse runs).
+        const refId: number[] = [];
         const refLayer: number[] = [];
         const refBox: number[] = [];
         const refCells = new Map<number, number[]>();
@@ -5605,6 +5608,7 @@ class SoupMesh {
             const r = refLayer.length;
             for (const id of tri.c) {
                 ref.push(p[id * 3], p[id * 3 + 1], p[id * 3 + 2]);
+                refId.push(id);
             }
             refLayer.push(layer[t]);
             const c = tri.c;
@@ -5625,22 +5629,36 @@ class SoupMesh {
         }
         const refStamp = new Int32Array(refLayer.length);
         const curStamp = new Int32Array(n);
+        const cornerStamp = new Int32Array(p.length / 3);
         let stamp = 0;
-        // Height of plan triangle c at (u, v), or undefined outside it.
+        // Height of plan triangle c at (u, v), or undefined outside it: bary()
+        // written out, as it is called millions of times a leaf and its array
+        // was most of the collapse's garbage.
         const heightIn = (c: readonly number[], u: number, v: number): number | undefined => {
-            const w = this.bary(c, u, v);
-            return w && w[0] * p[c[0] * 3 + 2] + w[1] * p[c[1] * 3 + 2] + w[2] * p[c[2] * 3 + 2];
+            const a = c[0], b = c[1], d = c[2];
+            const det = (p[b * 3] - p[a * 3]) * (p[d * 3 + 1] - p[a * 3 + 1]) - (p[d * 3] - p[a * 3]) * (p[b * 3 + 1] - p[a * 3 + 1]);
+            if (Math.abs(det) < 1e-12) {
+                return undefined;
+            }
+            const wb = ((u - p[a * 3]) * (p[d * 3 + 1] - p[a * 3 + 1]) - (p[d * 3] - p[a * 3]) * (v - p[a * 3 + 1])) / det;
+            const wd = ((p[b * 3] - p[a * 3]) * (v - p[a * 3 + 1]) - (u - p[a * 3]) * (p[b * 3 + 1] - p[a * 3 + 1])) / det;
+            const wa = 1 - wb - wd;
+            return wa >= -1e-6 && wb >= -1e-6 && wd >= -1e-6 ? wa * p[a * 3 + 2] + wb * p[b * 3 + 2] + wd * p[d * 3 + 2] : undefined;
         };
-        // Where plan segment P -> Q crosses A -> B: [s along PQ, t along AB], or undefined.
-        const cross = (pu: number, pv: number, qu: number, qv: number, au: number, av: number, bu: number, bv: number): [number, number] | undefined => {
+        // Where plan segment P -> Q crosses A -> B: whether it does, with s
+        // along PQ and t along AB left in crossS and crossT (no tuple).
+        let crossS = 0, crossT = 0;
+        const cross = (pu: number, pv: number, qu: number, qv: number, au: number, av: number, bu: number, bv: number): boolean => {
             const du = qu - pu, dv = qv - pv, eu = bu - au, ev = bv - av;
             const den = du * ev - dv * eu;
             if (Math.abs(den) < 1e-12) {
-                return undefined;
+                return false;
             }
             const s = ((au - pu) * ev - (av - pv) * eu) / den;
             const t = ((au - pu) * dv - (av - pv) * du) / den;
-            return s > 0 && s < 1 && t >= 0 && t <= 1 ? [s, t] : undefined;
+            crossS = s;
+            crossT = t;
+            return s > 0 && s < 1 && t >= 0 && t <= 1;
         };
         // Not nearer the other layer than the gap, or than it was.
         const clear = (old: number, now: number, other: number): boolean => {
@@ -5689,17 +5707,22 @@ class SoupMesh {
                     }
                     const o = r * 9;
                     for (let k = 0; k < 3 && ok; k++) {
+                        const id = refId[r * 3 + k];
+                        if (cornerStamp[id] === stamp) {
+                            continue;
+                        }
+                        cornerStamp[id] = stamp;
                         const h = heightIn(c, ref[o + k * 3], ref[o + k * 3 + 1]);
                         ok = h === undefined || within(h - ref[o + k * 3 + 2], ref[o + k * 3], ref[o + k * 3 + 1]);
                     }
                     for (const [a, b] of edges) {
                         for (let k = 0; k < 3 && ok; k++) {
                             const A = o + k * 3, B = o + ((k + 1) % 3) * 3;
-                            const st = cross(p[a * 3], p[a * 3 + 1], p[b * 3], p[b * 3 + 1], ref[A], ref[A + 1], ref[B], ref[B + 1]);
-                            if (st) {
-                                const h = p[a * 3 + 2] + (p[b * 3 + 2] - p[a * 3 + 2]) * st[0];
-                                const u = p[a * 3] + (p[b * 3] - p[a * 3]) * st[0], v = p[a * 3 + 1] + (p[b * 3 + 1] - p[a * 3 + 1]) * st[0];
-                                ok = within(h - (ref[A + 2] + (ref[B + 2] - ref[A + 2]) * st[1]), u, v);
+                            if (cross(p[a * 3], p[a * 3 + 1], p[b * 3], p[b * 3 + 1], ref[A], ref[A + 1], ref[B], ref[B + 1])) {
+                                const s0 = crossS, s1 = crossT;
+                                const h = p[a * 3 + 2] + (p[b * 3 + 2] - p[a * 3 + 2]) * s0;
+                                const u = p[a * 3] + (p[b * 3] - p[a * 3]) * s0, v = p[a * 3 + 1] + (p[b * 3 + 1] - p[a * 3 + 1]) * s0;
+                                ok = within(h - (ref[A + 2] + (ref[B + 2] - ref[A + 2]) * s1), u, v);
                             }
                         }
                     }
@@ -5740,14 +5763,14 @@ class SoupMesh {
                     for (const [a, b] of edges) {
                         for (let k = 0; k < 3; k++) {
                             const A = tri.c[k], B = tri.c[(k + 1) % 3];
-                            const st = cross(p[a * 3], p[a * 3 + 1], p[b * 3], p[b * 3 + 1], p[A * 3], p[A * 3 + 1], p[B * 3], p[B * 3 + 1]);
-                            if (!st) {
+                            if (!cross(p[a * 3], p[a * 3 + 1], p[b * 3], p[b * 3 + 1], p[A * 3], p[A * 3 + 1], p[B * 3], p[B * 3 + 1])) {
                                 continue;
                             }
-                            const u = p[a * 3] + (p[b * 3] - p[a * 3]) * st[0], v = p[a * 3 + 1] + (p[b * 3 + 1] - p[a * 3 + 1]) * st[0];
+                            const s0 = crossS, s1 = crossT;
+                            const u = p[a * 3] + (p[b * 3] - p[a * 3]) * s0, v = p[a * 3 + 1] + (p[b * 3 + 1] - p[a * 3 + 1]) * s0;
                             const old = fanHeight(fan, u, v);
-                            const now = p[a * 3 + 2] + (p[b * 3 + 2] - p[a * 3 + 2]) * st[0];
-                            if (old !== undefined && !clear(old, now, p[A * 3 + 2] + (p[B * 3 + 2] - p[A * 3 + 2]) * st[1])) {
+                            const now = p[a * 3 + 2] + (p[b * 3 + 2] - p[a * 3 + 2]) * s0;
+                            if (old !== undefined && !clear(old, now, p[A * 3 + 2] + (p[B * 3 + 2] - p[A * 3 + 2]) * s1)) {
                                 ok = false;
                                 return;
                             }
