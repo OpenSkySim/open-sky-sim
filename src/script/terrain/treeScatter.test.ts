@@ -4,7 +4,8 @@ import { describe, it } from 'node:test';
 import { SceneMaterialManager } from '../scene/materials/materials';
 import { Species } from '../scene/vegetation/treeSprites';
 import { PtmTile } from './ptm';
-import { ScatterCell, planScatter, radicalInverse } from './treeScatter';
+import { setTreeRangeM, sortedByScore, treeSpacingM } from './treeBillboards';
+import { ScatterCell, planScatter, radicalInverse, scatterCellsPerSide } from './treeScatter';
 
 const materials = { build: () => new THREE.ShaderMaterial({ uniforms: {} }) } as unknown as SceneMaterialManager;
 const textures = { tree: new THREE.Texture(), stone: new THREE.Texture() };
@@ -130,13 +131,63 @@ describe('progressive scatter', () => {
             last = need;
         }
         assert.equal(cell.needAt(100, PIXEL_ANGLE), 1);
-        assert.equal(cell.needAt(12000, PIXEL_ANGLE), 0, 'none past the distance cutoff');
+    });
+
+    it('needs none of a patch past the trees view range, and thins out over its last stretch', () => {
+        const [cell] = planScatter(tile({ cls: 1 }), 1, materials, textures).cells;
+        setTreeRangeM(20000);
+        try {
+            assert.equal(cell.needAt(20001, PIXEL_ANGLE), 0);
+            assert.ok(cell.needAt(19000, PIXEL_ANGLE) > 0);
+            assert.ok(cell.needAt(19000, PIXEL_ANGLE) < cell.needAt(14000, PIXEL_ANGLE));
+        } finally {
+            setTreeRangeM(Infinity);
+        }
+    });
+
+    it('thins far trees by the spacing the safety cap left, not the nominal one', () => {
+        // 18,000 m^2 at 20x is 1,800 trees nominal, so a cap of 160,000 never
+        // bites; a 9 km^2 forest does, to about a ninth.
+        const big = {
+            quantScale: 1,
+            landPositions: new Float32Array([0, 0, 0, 3000, 0, 0, 0, 0, 6000]),
+            landAttrs: new Uint8Array([90, 120, 60, 1, 90, 120, 60, 1, 90, 120, 60, 1]),
+        } as unknown as PtmTile;
+        const [small] = planScatter(tile({ cls: 1 }), 20, materials, textures).cells;
+        const [capped] = planScatter(big, 20, materials, textures).cells;
+        const [a] = small.materialize(0.01).added;
+        const [b] = capped.materialize(0.001).added;
+        assert.equal(a.userData.treeSpacingM, treeSpacingM(20));
+        assert.ok(Math.abs(b.userData.treeSpacingM - Math.sqrt(9e6 / 160000)) < 0.01, `${b.userData.treeSpacingM} m`);
+    });
+
+    it('gives each tree mesh a point-sprite stand-in on the same instance buffers', () => {
+        const [cell] = planScatter(tile({ cls: 1 }), 20, materials, textures).cells;
+        const [mesh] = cell.materialize(1).added;
+        const points = mesh.userData.treePoints;
+        assert.ok(points.isPoints);
+        assert.equal(points.geometry.getAttribute('instanceMatrix'), mesh.instanceMatrix);
+        assert.equal(points.geometry.getAttribute('instanceHash'), mesh.geometry.getAttribute('instanceHash'));
+    });
+
+    it('splits coarser tiles into fewer patches', () => {
+        assert.deepEqual([0, 1, 2, 3].map(scatterCellsPerSide), [4, 2, 1, 1]);
+        const tris = [];
+        for (let k = 0; k < 16; k++) {
+            tris.push({ cls: 1, x: (k % 4) * 1000 + Math.floor(k / 4) * 0.5 });
+        }
+        assert.equal(planScatter(tile(...tris), 1, materials, textures, undefined, 1).cells.length, 1);
     });
 
     it('keeps the patch bounds, not the instances\', however little is built', () => {
         const [cell] = planScatter(tile({ cls: 1 }), 20, materials, textures).cells;
         const [mesh] = cell.materialize(0.01).added;
         assert.ok(mesh.boundingSphere!.radius >= cell.bounds.radius - 1e-9);
+    });
+
+    it('sorts indices by score, ties by index', () => {
+        const scores = new Float32Array([3, 0.5, 1e6, 0, 0.5, 2.25e-7]);
+        assert.deepEqual([...sortedByScore(scores)], [3, 5, 1, 4, 0, 2]);
     });
 
     it('mirrors the bits of the index', () => {

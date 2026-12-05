@@ -23,24 +23,170 @@ export const TREE_MIN_SPACING_PX = 4;
 export const TREE_MAX_GROW = 1.6;
 /** A tree near its cut-off shrinks to nothing over this share of the keep fraction, rather than popping. */
 const TREE_THIN_FADE = 0.25;
-
 /**
- * Distance thinning on top of the screen-space one, per tree: every tree is
- * kept within TREE_DENSITY_NEAR_M, the share kept falls off linearly to
- * TREE_DENSITY_FAR_SCALE at TREE_DENSITY_FAR_M - thinned out, not zero, so a
- * distant forest has no hard edge - and none beyond TREE_DENSITY_CUTOFF_M,
- * where they are sub-pixel and only cost overdraw (the ground colour already
- * reads as forest). It used to scale each tile's scatter by the tile's own
- * distance, which re-scattered a tile every time the camera moved far enough:
- * at the top density setting a whole tile's worth of trees, one tile a frame,
- * all through a flight.
+ * Over this last share of the trees view range (uTreeRangeM) the trees thin
+ * out to none, so the forest has no hard edge. Within it the screen-space
+ * thinning alone sets how many are drawn: it holds them TREE_MIN_SPACING_PX
+ * apart on screen at any distance, so a far forest costs about what the
+ * screen area it covers does, not what its ground area does.
  */
-export const TREE_DENSITY_NEAR_M = 2000;
-export const TREE_DENSITY_FAR_M = 8000;
-export const TREE_DENSITY_FAR_SCALE = 0.08;
-export const TREE_DENSITY_CUTOFF_M = 10000;
+export const TREE_RANGE_FADE = 0.25;
+/** A tree's quad, metres: see treeBillboards.ts's buildTreeQuadGeometry. */
+export const TREE_QUAD_WIDTH_M = 10;
+export const TREE_QUAD_HEIGHT_M = 14;
+/**
+ * Point sprites (TreeBillboardPointVertProgram) under this many pixels tall
+ * draw as a flat dot of the leaf colour instead of a sprite: the atlas has
+ * nothing to show in two or three pixels, and sampling it there only picks
+ * transparent texels at random from frame to frame.
+ */
+export const TREE_POINT_DOT_PX = 3;
+/**
+ * The screen-space thinning holds trees TREE_MIN_SPACING_PX apart by the
+ * screen area their ground covers, not by distance alone: seen at a grazing
+ * angle the ground is squashed up the screen by the sine of the view's
+ * elevation above it, which packed a far forest's trees many times denser
+ * than four pixels apart - most of a view's trees, all on its last few rows.
+ * The sine is floored here, for ground seen edge-on or from below.
+ */
+export const TREE_MIN_GRAZE = 0.05;
 
 const f = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
+
+/** Uniforms, attributes and varyings both tree programs share (instanceMatrix aside). */
+const TREE_PARS = `
+  precision highp float;
+
+  uniform float halfWidth;
+  uniform float halfHeight;
+  uniform int shadingType;
+  uniform vec3 color;
+  uniform vec3 uNoonForest;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunAmbient;
+  uniform vec3 uSunDirect;
+  /** The player's tree saturation, brightness and hue; see colourAdjust.ts. */
+  uniform vec3 uAdjTrees;
+  /** Metres between this patch's trees, for the screen-space thinning; 0 keeps them all. */
+  uniform float uTreeSpacingM;
+  /** The player's trees view range, metres; 0 or less is unlimited. */
+  uniform float uTreeRangeM;
+${COLOUR_ADJUST_PARS}
+  attribute vec4 instanceShade;
+  attribute float instanceSpecies;
+  /** The tree's thinning hash in [0, 1): its place in the patch's scatter order (treeScatter.ts), carried with it when the instances are reordered (orderTreesFor). */
+  attribute float instanceHash;
+  attribute vec3 instanceNormal;
+
+  varying vec3 vPosition;
+  varying vec3 vLeaf;
+  varying vec3 vTrunk;
+${LOG_DEPTH_PARS_VERTEX}
+${HAZE_PARS_VERTEX}
+`;
+
+/**
+ * The tree's base and scale, and the thinning: sets `worldBase` and `s`, or
+ * moves the vertex out of the clip volume and returns for a tree it drops.
+ * The hash is fixed per tree, so the same trees stay as the camera moves,
+ * and the ones no part of the patch can keep are a tail the draw leaves off
+ * (treeInstancesToDraw). A dropped tree leaves here, before the lighting
+ * and the billboard: the trees cost vertex work, not fill.
+ */
+const TREE_THIN = `
+    vec4 worldBase = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    float s = length(instanceMatrix[0].xyz);
+#if __VERSION__ >= 300
+    if (uTreeSpacingM > 0.0) {
+      float dist = length(cameraPosition - worldBase.xyz);
+      float pixelM = dist / (projectionMatrix[1][1] * max(halfHeight, 1.0));
+      float spacingPx = uTreeSpacingM / max(pixelM, 1.0e-6);
+      // By screen area: see TREE_MIN_GRAZE.
+      float graze = clamp(abs(cameraPosition.y - worldBase.y) / max(dist, 1.0e-3), ${f(TREE_MIN_GRAZE)}, 1.0);
+      float screenKeep = (spacingPx * spacingPx) * graze / ${f(TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX)};
+      // The trees view range, see TREE_RANGE_FADE.
+      float rangeKeep = uTreeRangeM > 0.0
+          ? clamp((uTreeRangeM - dist) / (${f(TREE_RANGE_FADE)} * uTreeRangeM), 0.0, 1.0) : 1.0;
+      float keep = min(1.0, min(rangeKeep, screenKeep));
+      float h = instanceHash;
+      float fade = keep > 0.0 ? clamp((keep - h) / (${f(TREE_THIN_FADE)} * keep), 0.0, 1.0) : 0.0;
+      if (fade <= 0.0) {
+        // Outside the clip volume: never rasterised.
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_PointSize = 0.0;
+        return;
+      }
+      // Grown only for what the screen-space thinning dropped, by what it
+      // drops of the trees the range keeps.
+      s *= fade * min(${f(TREE_MAX_GROW)}, inversesqrt(max(min(1.0, screenKeep / max(rangeKeep, 1.0e-6)), 1.0e-4)));
+    }
+#endif
+`;
+
+/**
+ * Leaf and trunk colour, per tree rather than per pixel: the ground colour
+ * mixed 50:50 with the palette green, darkened by the brightness factor,
+ * pushed away from its own grey for saturation, and lit exactly the way the
+ * terrain is.
+ */
+const TREE_SHADE = `
+    vPosition = vec3(worldBase.x, 0.0, worldBase.z);
+    vHazeRay = worldBase.xyz;
+    // The sampled ground colour is the baked (daylight) satellite colour, so
+    // it is used as a colour *ratio* against a typical forest value and applied
+    // to the palette colour: brightness then comes from the palette - which
+    // darkens at dusk and night like the terrain's own - and only the local
+    // hue/lightness variation comes from the ground under the tree.
+    vec3 groundRatio = clamp(instanceShade.rgb / 0.25, 0.3, 2.0);
+    vec3 leaf = color * mix(vec3(1.0), groundRatio, 0.5) * instanceShade.a;
+    float leafLuma = dot(leaf, vec3(0.299, 0.587, 0.114));
+    vLeaf = max(mix(vec3(leafLuma), leaf, 1.6), 0.0);
+    vLeaf = adjustColour(vLeaf, uAdjTrees);
+
+    // Lit exactly the way the terrain is (same sun uniforms, same ambient and
+    // direct terms, same facet normal), in absolute terms: the leaves darken
+    // at dusk, warm and cool with the sun and brighten by day together with
+    // the ground they stand on, and slopes shade by their aspect to the sun.
+    vec3 n = normalize(instanceNormal);
+    vec3 lit = uSunAmbient * mix(0.4, 1.0, 0.5 + 0.5 * n.y)
+        + uSunDirect * pow(max(dot(n, uSunDir), 0.0), 1.69);
+    vLeaf *= lit;
+    // Trunks are not tinted, so dim them by how far the palette's forest colour
+    // has darkened from its noon value, and light them the same way.
+    vec3 lumaW = vec3(0.299, 0.587, 0.114);
+    vTrunk = lit * clamp(dot(color, lumaW) / max(dot(uNoonForest, lumaW), 0.001), 0.03, 1.0);
+`;
+
+/**
+ * The atlas cell to sample: sets `cellOrigin`, the cell's corner. Bands
+ * 0-30 / 30-55 / 55-80 / 80-90 degrees of the camera's elevation above the
+ * tree pick the 4 baked angles (0/30/60/90), laid out row-major in a 2x2
+ * view grid: (0,0)=0deg, (1,0)=30deg, (0,1)=60deg, (1,1)=90deg; species
+ * blocks sit in a 2x2 grid of their own (species % 2, species / 2) - see
+ * treeAtlas.ts. Tangents against tan(30/55/80 degrees), not an atan per vertex.
+ */
+const TREE_ATLAS_CELL = `
+    vec2 toCam = cameraPosition.xz - worldBase.xz;
+    float horizDist = max(length(toCam), 0.001);
+    float elevTan = max(cameraPosition.y - worldBase.y, 0.0) / horizDist;
+    float col = 0.0;
+    float row = 0.0;
+    if (elevTan < 0.5774) {
+      col = 0.0; row = 0.0;
+    } else if (elevTan < 1.4281) {
+      col = 1.0; row = 0.0;
+    } else if (elevTan < 5.6713) {
+      col = 0.0; row = 1.0;
+    } else {
+      col = 1.0; row = 1.0;
+    }
+    float spCol = mod(instanceSpecies, 2.0);
+    float spRow = floor(instanceSpecies * 0.5);
+    vec2 cellOrigin = vec2(spCol * 0.5 + col * 0.25, spRow / 3.0 + row / 6.0);
+`;
+
+/** One atlas cell's size in uv. */
+export const TREE_ATLAS_CELL_UV = 'vec2(0.25, 1.0 / 6.0)';
 
 /**
  * Billboarded tree with a discrete 4-angle atlas instead of a single
@@ -58,65 +204,11 @@ const f = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
  * pasted onto it changes with viewing angle, not the geometry.
  */
 export const TreeBillboardVertProgram: string = `
-  precision highp float;
-
-  uniform float halfWidth;
-  uniform float halfHeight;
-  uniform int shadingType;
-  uniform vec3 color;
-  uniform vec3 uNoonForest;
-  uniform vec3 uSunDir;
-  uniform vec3 uSunAmbient;
-  uniform vec3 uSunDirect;
-  /** The player's tree saturation, brightness and hue; see colourAdjust.ts. */
-  uniform vec3 uAdjTrees;
-  /** Metres between this tile's trees, for the screen-space thinning; 0 keeps them all. */
-  uniform float uTreeSpacingM;
-${COLOUR_ADJUST_PARS}
-  attribute vec4 instanceShade;
-  attribute float instanceSpecies;
-  /** The tree's thinning hash in [0, 1): its slot in a seeded shuffle, carried with it when the instances are reordered (orderTreesFor). */
-  attribute float instanceHash;
-  attribute vec3 instanceNormal;
-
-  varying vec3 vPosition;
+${TREE_PARS}
   varying vec2 vUv;
-  varying vec3 vLeaf;
-  varying vec3 vTrunk;
-${LOG_DEPTH_PARS_VERTEX}
-${HAZE_PARS_VERTEX}
-  void main() {
-    vec4 worldBase = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-    float s = length(instanceMatrix[0].xyz);
 
-    // Screen-space thinning, see TREE_MIN_SPACING_PX. The hash is fixed per
-    // tree, so the same trees stay as the camera moves, and the ones no part
-    // of the patch can keep are a tail the draw leaves off
-    // (treeInstancesToDraw). A dropped tree leaves here, before the
-    // lighting and the billboard below: the trees cost vertex work, not fill.
-#if __VERSION__ >= 300
-    if (uTreeSpacingM > 0.0) {
-      float dist = length(cameraPosition - worldBase.xyz);
-      float pixelM = dist / (projectionMatrix[1][1] * max(halfHeight, 1.0));
-      float spacingPx = uTreeSpacingM / max(pixelM, 1.0e-6);
-      float screenKeep = (spacingPx * spacingPx) / ${f(TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX)};
-      // Distance thinning, see TREE_DENSITY_NEAR_M.
-      float distKeep = dist >= ${f(TREE_DENSITY_CUTOFF_M)} ? 0.0 : mix(1.0, ${f(TREE_DENSITY_FAR_SCALE)},
-          clamp((dist - ${f(TREE_DENSITY_NEAR_M)}) / ${f(TREE_DENSITY_FAR_M - TREE_DENSITY_NEAR_M)}, 0.0, 1.0));
-      float keep = min(1.0, min(distKeep, screenKeep));
-      float h = instanceHash;
-      float fade = keep > 0.0 ? clamp((keep - h) / (${f(TREE_THIN_FADE)} * keep), 0.0, 1.0) : 0.0;
-      if (fade <= 0.0) {
-        // Outside the clip volume on every corner: the quad is never rasterised.
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        return;
-      }
-      // Grown only for what the screen-space thinning dropped, as when the
-      // distance thinning was a thinner scatter: by what it drops of the
-      // trees the distance thinning keeps.
-      s *= fade * min(${f(TREE_MAX_GROW)}, inversesqrt(max(min(1.0, screenKeep / max(distKeep, 1.0e-6)), 1.0e-4)));
-    }
-#endif
+  void main() {
+${TREE_THIN}
 
     // Billboard about world up, not camera up: using the camera's view-space
     // x/y directly would roll the quad with the aircraft's bank, tilting
@@ -147,76 +239,49 @@ ${HAZE_PARS_VERTEX}
     // as the pitch grows. A real tree's top is nearer the camera by
     // height * sin(elevation); push the quad toward the camera by that (depth
     // only, so its on-screen size is unchanged).
-    vec3 toCamW = cameraPosition - worldBase.xyz;
-    float sinElev = clamp((cameraPosition.y - worldBase.y) / max(length(toCamW), 0.001), 0.0, 1.0);
+    float sinElev = clamp((cameraPosition.y - worldBase.y) / max(length(toCamWorld), 0.001), 0.0, 1.0);
     viewCenter.z += position.y * s * sinElev;
 
-    vPosition = vec3(worldBase.x, 0.0, worldBase.z);
-    vHazeRay = worldBase.xyz;
-    // Leaf colour is per instance, so resolve it here (a handful of vertices)
-    // rather than per pixel: the ground colour mixed 50:50 with the palette
-    // green, darkened by the brightness factor, then pushed away from its own
-    // grey for saturation. Linear in the sprite's canopy value, so the
-    // fragment shader only has to scale it.
-    // The sampled ground colour is the baked (daylight) satellite colour, so
-    // it is used as a colour *ratio* against a typical forest value and applied
-    // to the palette colour: brightness then comes from the palette - which
-    // darkens at dusk and night like the terrain's own - and only the local
-    // hue/lightness variation comes from the ground under the tree.
-    vec3 groundRatio = clamp(instanceShade.rgb / 0.25, 0.3, 2.0);
-    vec3 leaf = color * mix(vec3(1.0), groundRatio, 0.5) * instanceShade.a;
-    float leafLuma = dot(leaf, vec3(0.299, 0.587, 0.114));
-    vLeaf = max(mix(vec3(leafLuma), leaf, 1.6), 0.0);
-    vLeaf = adjustColour(vLeaf, uAdjTrees);
-
-    // Lit exactly the way the terrain is (same sun uniforms, same ambient and
-    // direct terms, same facet normal), in absolute terms: the leaves darken
-    // at dusk, warm and cool with the sun and brighten by day together with
-    // the ground they stand on, and slopes shade by their aspect to the sun.
-    vec3 n = normalize(instanceNormal);
-    vec3 lit = uSunAmbient * mix(0.4, 1.0, 0.5 + 0.5 * n.y)
-        + uSunDirect * pow(max(dot(n, uSunDir), 0.0), 1.69);
-    vLeaf *= lit;
-    // Trunks are not tinted, so dim them by how far the palette's forest colour
-    // has darkened from its noon value, and light them the same way.
-    vec3 lumaW = vec3(0.299, 0.587, 0.114);
-    vTrunk = lit * clamp(dot(color, lumaW) / max(dot(uNoonForest, lumaW), 0.001), 0.03, 1.0);
-
-    vec2 toCam = cameraPosition.xz - worldBase.xz;
-    float horizDist = max(length(toCam), 0.001);
-    // Tangent of the camera's elevation angle above the tree (0 = looking at
-    // it horizontally, infinite = straight down). Comparing tangents against
-    // tan(30/55/80 degrees) picks the same band as the angle would, without
-    // an atan per vertex.
-    float elevTan = max(cameraPosition.y - worldBase.y, 0.0) / horizDist;
-
-    // Bands 0-30 / 30-55 / 55-80 / 80-90 pick the 4 baked angles (0/30/60/90),
-    // laid out row-major in a 2x2 view grid: (0,0)=0deg, (1,0)=30deg,
-    // (0,1)=60deg, (1,1)=90deg.
-    float col = 0.0;
-    float row = 0.0;
-    if (elevTan < 0.5774) {
-      col = 0.0; row = 0.0;
-    } else if (elevTan < 1.4281) {
-      col = 1.0; row = 0.0;
-    } else if (elevTan < 5.6713) {
-      col = 0.0; row = 1.0;
-    } else {
-      col = 1.0; row = 1.0;
-    }
-
-    // Shared atlas: species blocks in a 2x2 grid (species % 2, species / 2),
-    // each block holding the 2x2 view cells above - see treeAtlas.ts.
-    float spCol = mod(instanceSpecies, 2.0);
-    float spRow = floor(instanceSpecies * 0.5);
-    vec2 uvBase = uv * vec2(0.25, 1.0 / 6.0);
-    vUv = vec2(uvBase.x + spCol * 0.5 + col * 0.25, uvBase.y + spRow / 3.0 + row / 6.0);
+${TREE_SHADE}
+${TREE_ATLAS_CELL}
+    vUv = cellOrigin + uv * ${TREE_ATLAS_CELL_UV};
 
     vec4 pos = projectionMatrix * viewCenter;
     if (shadingType != 3) {
       pos.x = floor(pos.x / pos.w * halfWidth + 0.5) / halfWidth * pos.w;
       pos.y = floor(pos.y / pos.w * halfHeight + 0.5) / halfHeight * pos.w;
     }
+    gl_Position = pos;
+${LOG_DEPTH_VERTEX}
+  }
+`;
+
+/**
+ * A far tree as one point sprite instead of a quad: one vertex run per tree
+ * instead of four, for trees a few pixels tall, where the quad's world-up
+ * framing and depth push make no visible difference. The sprite is a square
+ * as tall as the tree, centred half way up it; the fragment program samples
+ * the same atlas cell inside it (TreeBillboardPointFragProgram). Drawn from
+ * an InstancedBufferGeometry sharing the quad mesh's instance buffers (see
+ * treeScatter.ts), so it needs its own instanceMatrix declaration: three
+ * declares it only for an InstancedMesh.
+ */
+export const TreeBillboardPointVertProgram: string = `
+${TREE_PARS}
+  attribute mat4 instanceMatrix;
+  varying vec2 vCellOrigin;
+  varying float vPointPx;
+
+  void main() {
+${TREE_THIN}
+${TREE_SHADE}
+${TREE_ATLAS_CELL}
+    vCellOrigin = cellOrigin;
+    float heightM = ${f(TREE_QUAD_HEIGHT_M)} * s;
+    vec4 viewCenter = viewMatrix * (worldBase + vec4(0.0, 0.5 * heightM, 0.0, 0.0));
+    vec4 pos = projectionMatrix * viewCenter;
+    vPointPx = heightM * projectionMatrix[1][1] * max(halfHeight, 1.0) / max(pos.w, 1.0e-6);
+    gl_PointSize = max(vPointPx, 1.0);
     gl_Position = pos;
 ${LOG_DEPTH_VERTEX}
   }

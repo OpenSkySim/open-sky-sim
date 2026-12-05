@@ -25,6 +25,8 @@
 import * as THREE from 'three';
 import { PaletteCategory } from '../config/palettes/palette';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../scene/materials/materials';
+import { TreeBillboardPointFragProgram } from '../scene/materials/shaders/treeBillboardFP';
+import { TreeBillboardPointVertProgram } from '../scene/materials/shaders/treeBillboardVP';
 import { ROCK_SHAPE_COUNT } from '../scene/vegetation/stoneSprites';
 import { Species, TREE_SPECIES_COUNT } from '../scene/vegetation/treeSprites';
 import { PtmTile } from './ptm';
@@ -34,12 +36,22 @@ import {
 } from './stones';
 import {
     BUSH_SCALE, HEATH_CLASS, SHRUB_CLASS, SHRUB_SCALE, TOTAL_TREE_SAFETY_CAP, TREE_HEIGHT_M, TREE_MIN_SIZE_PX,
-    buildTreeQuadGeometry, grownSizeM, hash01, instancedMeshOver, spacingOf, treeKeepAt, treeSpacingM,
-    writeScaleTranslate,
+    TREE_RANGE_UNIFORM, buildTreeQuadGeometry, grownSizeM, hash01, instancedMeshOver, spacingOf, treeKeepAt,
+    treeSpacingM, writeScaleTranslate,
 } from './treeBillboards';
 
-/** Patches a side a tile's scatter is split into: each is culled, thinned and grown on its own. */
-const CELLS = 4;
+/**
+ * Patches a side a leaf tile's scatter is split into: each is culled,
+ * thinned and grown on its own. A coarser tile, drawn only far out, is
+ * split into fewer (see scatterCellsPerSide): it is several leaves across,
+ * and every patch with a tree in it is a draw call.
+ */
+export const LEAF_CELLS = 4;
+
+/** Patches a side for a tile `levelsAboveLeaf` zoom levels coarser than the leaves: patches about a leaf's quarter or larger. */
+export function scatterCellsPerSide(levelsAboveLeaf: number): number {
+    return Math.max(1, LEAF_CELLS >> Math.max(0, levelsAboveLeaf));
+}
 /**
  * A patch is built for the keep fraction at this share of its current near
  * distance, so the camera can close in that far before it grows again - and
@@ -77,6 +89,7 @@ export class ScatterCell {
     /** The rocks built so far, if any. */
     rocks: THREE.InstancedMesh | undefined;
     private vegMaterial: THREE.ShaderMaterial | undefined;
+    private vegPointMaterial: THREE.ShaderMaterial | undefined;
     private rockMaterial: THREE.ShaderMaterial | undefined;
 
     constructor(
@@ -102,22 +115,25 @@ export class ScatterCell {
      * The share of this patch the shader can keep anywhere in it with its
      * near edge `nearM` from the camera: the coverage it needs.
      */
-    needAt(nearM: number, pixelAngle: number): number {
+    needAt(nearM: number, pixelAngle: number, graze = 1): number {
         let need = 0;
         if (this.hasVeg && this.source.textures.tree) {
-            need = treeKeepAt(nearM, this.source.vegSpacingM, pixelAngle);
+            need = treeKeepAt(nearM, this.source.vegSpacingM, pixelAngle, graze);
         }
         if (this.rockSpacingM > 0 && this.source.textures.stone
             && nearM * pixelAngle * TREE_MIN_SIZE_PX <= ROCK_SIZE_M) {
-            need = Math.max(need, treeKeepAt(nearM, this.rockSpacingM, pixelAngle));
+            need = Math.max(need, treeKeepAt(nearM, this.rockSpacingM, pixelAngle, graze));
         }
         return need;
     }
 
-    /** The coverage to build for a camera `nearM` from the patch, ahead of it closing in. */
-    targetAt(nearM: number, pixelAngle: number): number {
+    /**
+     * The coverage to build for a camera `nearM` from the patch (seen at an
+     * elevation sine up to `graze`), ahead of it closing in.
+     */
+    targetAt(nearM: number, pixelAngle: number, graze = 1): number {
         const n = Math.max(
-            Math.ceil(this.needAt(nearM * GROW_REACH, pixelAngle) * this.count),
+            Math.ceil(this.needAt(nearM * GROW_REACH, pixelAngle, Math.min(1, graze / GROW_REACH)) * this.count),
             Math.min(this.count, MIN_BUILD),
         );
         return Math.min(1, n / Math.max(this.count, 1));
@@ -214,6 +230,7 @@ export class ScatterCell {
         this.veg = veg.length > 0 ? veg.build(buildTreeQuadGeometry(), this.vegMaterialFor(), this.bounds) : undefined;
         if (this.veg) {
             this.veg.userData.treeSpacingM = this.source.vegSpacingM;
+            this.veg.userData.treePoints = pointsOver(this.veg, this.vegPointMaterialFor(), this.bounds);
         }
         this.rocks = rocks.length > 0 ? rocks.build(buildStoneQuadGeometry(), this.rockMaterialFor(), this.bounds) : undefined;
         if (this.rocks) {
@@ -238,8 +255,26 @@ export class ScatterCell {
                 map: this.source.textures.tree!,
             }) as THREE.ShaderMaterial;
             this.vegMaterial.uniforms.uTreeSpacingM = { value: this.source.vegSpacingM };
+            this.vegMaterial.uniforms.uTreeRangeM = TREE_RANGE_UNIFORM;
         }
         return this.vegMaterial;
+    }
+
+    /** The vegetation's far material: the same, drawn as point sprites (see pointsOver). */
+    private vegPointMaterialFor(): THREE.ShaderMaterial {
+        if (!this.vegPointMaterial) {
+            this.vegPointMaterial = this.source.materials.build({
+                type: SceneMaterialPrimitiveType.TREE_BILLBOARD,
+                category: PaletteCategory.TERRAIN_FOREST,
+                depthWrite: true,
+                map: this.source.textures.tree!,
+            }) as THREE.ShaderMaterial;
+            this.vegPointMaterial.vertexShader = TreeBillboardPointVertProgram;
+            this.vegPointMaterial.fragmentShader = TreeBillboardPointFragProgram;
+            this.vegPointMaterial.uniforms.uTreeSpacingM = { value: this.source.vegSpacingM };
+            this.vegPointMaterial.uniforms.uTreeRangeM = TREE_RANGE_UNIFORM;
+        }
+        return this.vegPointMaterial;
     }
 
     private rockMaterialFor(): THREE.ShaderMaterial {
@@ -252,9 +287,100 @@ export class ScatterCell {
                 map: this.source.textures.stone!,
             }) as THREE.ShaderMaterial;
             this.rockMaterial.uniforms.uTreeSpacingM = { value: this.rockSpacingM };
+            this.rockMaterial.uniforms.uTreeRangeM = TREE_RANGE_UNIFORM;
         }
         return this.rockMaterial;
     }
+}
+
+/**
+ * A tree mesh's far stand-in: the same instances as one point sprite each
+ * (TreeBillboardPointVertProgram), one vertex run per tree instead of four.
+ * Its geometry holds the mesh's own instance attributes - the same objects,
+ * so the same GPU buffers, uploaded once, reordered together
+ * (orderTreesFor) - and draws as many as the mesh would
+ * (geometry.instanceCount). Not in the scene by itself: terrainEntity.ts
+ * shows it in the mesh's place once the mesh's trees are a few pixels tall.
+ */
+function pointsOver(mesh: THREE.InstancedMesh, material: THREE.Material, bounds: THREE.Sphere): THREE.Points {
+    const geometry = new THREE.InstancedBufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+    geometry.setAttribute('instanceMatrix', mesh.instanceMatrix);
+    for (const name of ['instanceShade', 'instanceNormal', 'instanceSpecies', 'instanceHash']) {
+        geometry.setAttribute(name, mesh.geometry.getAttribute(name));
+    }
+    geometry.instanceCount = mesh.count;
+    geometry.boundingSphere = bounds.clone();
+    const points = new THREE.Points(geometry, material);
+    points.frustumCulled = true;
+    points.matrixAutoUpdate = false;
+    points.visible = false;
+    return points;
+}
+
+/**
+ * One draw for a far tile: every point-sprite stand-in of its patches
+ * (`meshes`' pointsOver) copied into one instance buffer, all of them drawn
+ * - the shader thins them (a far patch holds a few thousand at most) - in
+ * place of a draw per patch. Uses the first mesh's point material; null
+ * without any instances.
+ */
+export function mergedTreePoints(meshes: THREE.InstancedMesh[]): THREE.Points | null {
+    const parts = meshes.filter(m => treePointsOf(m) !== undefined && m.userData.treeTotal > 0);
+    if (parts.length === 0) {
+        return null;
+    }
+    const total = parts.reduce((n, m) => n + (m.userData.treeTotal as number), 0);
+    const geometry = new THREE.InstancedBufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+    const sizes: Array<[string, number]> = [
+        ['instanceMatrix', 16], ['instanceShade', 4], ['instanceNormal', 3], ['instanceSpecies', 1], ['instanceHash', 1],
+    ];
+    for (const [name, size] of sizes) {
+        const out = new Float32Array(total * size);
+        let at = 0;
+        for (const m of parts) {
+            const src = (name === 'instanceMatrix' ? m.instanceMatrix : m.geometry.getAttribute(name)).array as Float32Array;
+            const n = (m.userData.treeTotal as number) * size;
+            out.set(src.subarray(0, n), at);
+            at += n;
+        }
+        geometry.setAttribute(name, new THREE.InstancedBufferAttribute(out, size));
+    }
+    geometry.instanceCount = total;
+    const bounds = new THREE.Box3();
+    for (const m of parts) {
+        bounds.union(new THREE.Box3().setFromCenterAndSize(m.boundingSphere!.center,
+            new THREE.Vector3().setScalar(2 * m.boundingSphere!.radius)));
+    }
+    geometry.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const points = new THREE.Points(geometry, treePointsOf(parts[0])!.material);
+    points.frustumCulled = true;
+    points.matrixAutoUpdate = false;
+    return points;
+}
+
+/** A scatter mesh's point-sprite stand-in, if it has one (pointsOver). */
+export function treePointsOf(mesh: THREE.InstancedMesh): THREE.Points | undefined {
+    return mesh.userData.treePoints as THREE.Points | undefined;
+}
+
+/**
+ * Let go of a scatter mesh and its stand-in: their geometry, and their
+ * materials unless `keepMaterials` (a patch's next build reuses them).
+ */
+export function disposeScatterMesh(mesh: THREE.InstancedMesh, keepMaterials = false): void {
+    const points = treePointsOf(mesh);
+    points?.removeFromParent();
+    points?.geometry.dispose();
+    mesh.geometry.dispose();
+    if (!keepMaterials) {
+        (points?.material as THREE.Material | undefined)?.dispose();
+        (mesh.material as THREE.Material).dispose();
+    }
+    // The per-instance buffers (instanceMatrix) are the renderer's to free,
+    // and it does on this event only.
+    mesh.dispose();
 }
 
 /** The tallest a rock is drawn, grown included: under TREE_MIN_SIZE_PX none of a patch's are. */
@@ -320,7 +446,7 @@ export interface ScatterPlan {
 
 /**
  * Plan a tile's scatter at `densityScale` (the user's density setting):
- * which triangles grow what and how many, split into CELLS x CELLS patches
+ * which triangles grow what and how many, split into `cellsPerSide` squared patches
  * by triangle centroid. Builds nothing; see ScatterCell.materialize. Forest
  * and scrub classes scatter at their spacingOf, open ground at
  * CLUTTER_SPACING_M2 boosted by how green it is (see stones.ts), each family
@@ -332,7 +458,9 @@ export function planScatter(
     materials: SceneMaterialManager,
     textures: ScatterTextures,
     onExcluded?: (x: number, z: number, y: number) => boolean,
+    cellsPerSide = LEAF_CELLS,
 ): ScatterPlan {
+    const CELLS = cellsPerSide;
     const triCount = tile.landAttrs.length / 12;
     const weight = new Float64Array(triCount);
     const rockWeight = new Float64Array(triCount);
@@ -407,7 +535,10 @@ export function planScatter(
         sizes[c]++;
     }
     const source: ScatterSource = {
-        tile, materials, textures, onExcluded, vegSpacingM: treeSpacingM(densityScale),
+        // The safety cap thins a dense forest out: the screen-space thinning
+        // has to know the spacing it left, or it thins the far trees out
+        // again for spacing they no longer have.
+        tile, materials, textures, onExcluded, vegSpacingM: treeSpacingM(densityScale) / Math.sqrt(forestScale),
     };
     const vegHeightM = grownSizeM(TREE_HEIGHT_M, TREE_MAX_SCALE);
     const cells: ScatterCell[] = [];

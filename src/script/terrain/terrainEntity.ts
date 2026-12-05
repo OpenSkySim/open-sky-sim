@@ -26,10 +26,12 @@ import { attachToRenderList } from '../render/renderList';
 import { getTreeAtlas } from '../scene/textures/treeAtlas';
 import { getStoneAtlas } from '../scene/textures/stoneAtlas';
 import {
-    TREE_DENSITY_MULTIPLIER_DEFAULT, TREE_SCATTER_CLASSES, orderTreesFor, setTreeRangeM, treeInstancesToDraw, treeReorderWanted, clampTreeDensityMultiplier, withinTreeRange,
+    TREE_DENSITY_MULTIPLIER_DEFAULT, TREE_SCATTER_CLASSES, orderTreesFor, setTreeRangeM, treeInstancesToDraw, treeReorderWanted, clampTreeDensityMultiplier, maxGrazeOf, withinTreeRange,
 } from './treeBillboards';
 import { CLUTTER_ELIGIBLE_CLASSES } from './stones';
-import { ScatterCell, planScatter } from './treeScatter';
+import {
+    ScatterCell, disposeScatterMesh, mergedTreePoints, planScatter, scatterCellsPerSide, treePointsOf,
+} from './treeScatter';
 import { behindHorizon, sphereInFrustum } from './culling';
 import { DemTile, decodePdm } from './demTile';
 import {
@@ -99,7 +101,8 @@ import { publishTerrainStats, trackTerrainMaterial } from './debug';
 import { refreshWeldPositions } from './smoothWeld';
 import { SmoothWelder } from './smoothWelder';
 import { PtmDecoder } from './ptmDecoder';
-import { sphereInTile } from './tileFrameBounds';
+import { nearDistanceInTile, sphereInTile } from './tileFrameBounds';
+import { TREE_QUAD_HEIGHT_M } from '../scene/materials/shaders/treeBillboardVP';
 import { LeafZoomOf, leafZoomOf } from './leafZoom';
 
 /**
@@ -192,6 +195,31 @@ interface TileLodState {
  * Water is unshaded and refreshed once per material per pass, so it takes no
  * part: the under-parent's water is drawn unpushed and the leaf's over it.
  */
+/**
+ * A scatter patch whose trees are under this many pixels tall at its near
+ * edge draws them as point sprites (treeScatter.ts's pointsOver): a quad's
+ * four vertex runs buy nothing a sprite does not show at that size.
+ */
+const TREE_POINTS_UNDER_PX = 8;
+
+/**
+ * Draw `count` of a scatter mesh's instances, as its quads or - for trees
+ * under TREE_POINTS_UNDER_PX tall at a near edge `nearPixelM` metres a
+ * pixel - its point sprites; neither when there are none (a patch thinned
+ * to nothing is still a draw call).
+ */
+function showTreeLod(trees: THREE.InstancedMesh, count: number, nearPixelM: number): void {
+    trees.count = count;
+    const points = treePointsOf(trees);
+    const usePoints = points !== undefined && nearPixelM > 0
+        && TREE_QUAD_HEIGHT_M < TREE_POINTS_UNDER_PX * nearPixelM;
+    trees.visible = count > 0 && !usePoints;
+    if (points) {
+        (points.geometry as THREE.InstancedBufferGeometry).instanceCount = count;
+        points.visible = count > 0 && usePoints;
+    }
+}
+
 const tileBeforeRender: THREE.Mesh['onBeforeRender'] = function (
     this: THREE.Mesh, renderer, scene, camera, geometry, material, group,
 ) {
@@ -555,16 +583,17 @@ export class TerrainEntity implements Entity {
             return;
         }
         const plan = densityScale > 0
-            ? planScatter(tile, densityScale, materials, { tree, stone }, isExcluded)
+            ? planScatter(tile, densityScale, materials, { tree, stone }, isExcluded,
+                scatterCellsPerSide(this.maxZoom - tile.id.z))
             : { cells: [] };
         if (meshes.treesGroup) {
             meshes.group.remove(meshes.treesGroup);
             for (const old of meshes.trees ?? []) {
-                old.geometry.dispose();
-                (old.material as THREE.Material).dispose();
-                old.dispose();
+                disposeScatterMesh(old);
             }
+            meshes.treeFarPoints?.geometry.dispose();
         }
+        meshes.treeFarPoints = undefined;
         meshes.trees = undefined;
         meshes.treesGroup = undefined;
         meshes.treeCells = undefined;
@@ -1813,8 +1842,10 @@ export class TerrainEntity implements Entity {
                 this.syncSeamFill(meshes, true);
                 this.showRivers(meshes, Infinity, 0);
                 for (const trees of meshes.trees ?? []) {
-                    trees.count = treeInstancesToDraw(trees, meshes.group, undefined, 0);
-                    trees.visible = true;
+                    showTreeLod(trees, treeInstancesToDraw(trees, meshes.group, undefined, 0), 0);
+                }
+                if (meshes.treeFarPoints) {
+                    meshes.treeFarPoints.visible = false;
                 }
                 continue;
             }
@@ -1830,9 +1861,8 @@ export class TerrainEntity implements Entity {
             this.showRivers(meshes, nearM, pixelAngle);
             const fillVisible = seamFillVisibleAt(meshes, nearM * pixelAngle);
             for (const trees of meshes.trees ?? []) {
-                trees.count = treeInstancesToDraw(trees, meshes.group, camera.position, pixelAngle);
-                // A patch thinned to nothing is still a draw call.
-                trees.visible = trees.count > 0;
+                showTreeLod(trees, treeInstancesToDraw(trees, meshes.group, camera.position, pixelAngle),
+                    nearDistanceInTile(trees, meshes.group, camera.position) * pixelAngle);
                 // Only what is in view: an order is uploaded, and three culls
                 // a patch outside the frustum without drawing it.
                 if (trees.visible && treeReorderWanted(trees, meshes.group, camera.position, pixelAngle)
@@ -1840,13 +1870,15 @@ export class TerrainEntity implements Entity {
                     this.treeReorders.push({ mesh: trees, group: meshes.group });
                 }
             }
+            this.mergeFarTrees(meshes);
             if (!node.under && meshes.treesGroup) {
                 for (const cell of meshes.treeCells ?? []) {
                     const sphere = this.treeSphere.copy(cell.bounds)
                         .applyMatrix4(meshes.treesGroup.matrix).applyMatrix4(meshes.group.matrix);
                     const cellNearM = Math.max(0, sphere.distanceToPoint(camera.position));
-                    if (withinTreeRange(cellNearM) && cell.needAt(cellNearM, pixelAngle) > cell.coverage) {
-                        this.treeGrowths.push({ cell, meshes, nearM: cellNearM });
+                    const graze = maxGrazeOf(sphere, cellNearM, camera.position);
+                    if (withinTreeRange(cellNearM) && cell.needAt(cellNearM, pixelAngle, graze) > cell.coverage) {
+                        this.treeGrowths.push({ cell, meshes, nearM: cellNearM, graze });
                     }
                 }
             }
@@ -1995,8 +2027,48 @@ export class TerrainEntity implements Entity {
         from.dispose();
     }
 
+    /**
+     * Once every patch of a tile draws its trees as points (showTreeLod), draw
+     * them all in one go instead (mergedTreePoints): a far tile's sixteen
+     * patches were sixteen draw calls for a few thousand specks. Rebuilt
+     * when a patch has grown since; the patches' own stay hidden meanwhile.
+     */
+    private mergeFarTrees(meshes: TileMeshes): void {
+        const trees = meshes.trees ?? [];
+        // No quad drawn and some points: a patch thinned to nothing is not far.
+        const allFar = trees.length > 1 && trees.every(t => !t.visible) && trees.some(t => treePointsOf(t)?.visible);
+        if (!allFar || !meshes.treesGroup) {
+            if (meshes.treeFarPoints) {
+                meshes.treeFarPoints.visible = false;
+            }
+            return;
+        }
+        if (!meshes.treeFarPoints || meshes.treeFarDirty) {
+            if (meshes.treeFarPoints) {
+                meshes.treesGroup.remove(meshes.treeFarPoints);
+                meshes.treeFarPoints.geometry.dispose();
+            }
+            meshes.treeFarPoints = mergedTreePoints(trees) ?? undefined;
+            meshes.treeFarDirty = false;
+            if (meshes.treeFarPoints) {
+                meshes.treeFarPoints.onBeforeRender = tileBeforeRender;
+                meshes.treesGroup.add(meshes.treeFarPoints);
+            }
+        }
+        if (!meshes.treeFarPoints) {
+            return;
+        }
+        meshes.treeFarPoints.visible = true;
+        for (const t of trees) {
+            const points = treePointsOf(t);
+            if (points) {
+                points.visible = false;
+            }
+        }
+    }
+
     /** Scatter patches that need more instances built than they have this frame (see growTrees). */
-    private readonly treeGrowths: Array<{ cell: ScatterCell; meshes: TileMeshes; nearM: number }> = [];
+    private readonly treeGrowths: Array<{ cell: ScatterCell; meshes: TileMeshes; nearM: number; graze: number }> = [];
 
     /**
      * Build the scatter patches that the camera now needs more of
@@ -2013,25 +2085,30 @@ export class TerrainEntity implements Entity {
             if (k > 0 && performance.now() - start >= TREE_GROW_MS) {
                 break;
             }
-            const { cell, meshes, nearM } = queue[k];
+            const { cell, meshes, nearM, graze } = queue[k];
             const group = meshes.treesGroup;
             if (meshes.disposed || !group || !meshes.trees || !meshes.treeCells?.includes(cell)) {
                 continue;
             }
-            const { added, removed } = cell.materialize(cell.targetAt(nearM, pixelAngle));
+            const { added, removed } = cell.materialize(cell.targetAt(nearM, pixelAngle, graze));
+            meshes.treeFarDirty = true;
             for (const old of removed) {
                 group.remove(old);
                 meshes.trees.splice(meshes.trees.indexOf(old), 1);
-                // The material carries over to the patch's new mesh.
-                old.geometry.dispose();
-                old.dispose();
+                // The materials carry over to the patch's new meshes.
+                disposeScatterMesh(old, true);
             }
             for (const trees of added) {
                 trees.onBeforeRender = tileBeforeRender;
                 group.add(trees);
+                const points = treePointsOf(trees);
+                if (points) {
+                    points.onBeforeRender = tileBeforeRender;
+                    group.add(points);
+                }
                 meshes.trees.push(trees);
-                trees.count = treeInstancesToDraw(trees, meshes.group, eye, pixelAngle);
-                trees.visible = trees.count > 0;
+                showTreeLod(trees, treeInstancesToDraw(trees, meshes.group, eye, pixelAngle),
+                    nearDistanceInTile(trees, meshes.group, eye) * pixelAngle);
             }
         }
         queue.length = 0;
@@ -2054,8 +2131,8 @@ export class TerrainEntity implements Entity {
                 break;
             }
             orderTreesFor(mesh, group, eye);
-            mesh.count = treeInstancesToDraw(mesh, group, eye, pixelAngle);
-            mesh.visible = mesh.count > 0;
+            showTreeLod(mesh, treeInstancesToDraw(mesh, group, eye, pixelAngle),
+                nearDistanceInTile(mesh, group, eye) * pixelAngle);
         }
         queue.length = 0;
     }

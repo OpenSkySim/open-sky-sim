@@ -35,7 +35,7 @@ import type { BridgeMeshSet } from './bridgeMeshes';
 import type { BuildingMeshSet } from './buildingMeshes';
 import type { RoadMeshes } from './roadStrokes';
 import type { FarLandMeshes } from './farLandTiles';
-import type { ScatterCell } from './treeScatter';
+import { ScatterCell, disposeScatterMesh } from './treeScatter';
 import { TileKey, tileBounds } from './tiling';
 import { LAND_TONE_BASE, TerrainTone } from './tones';
 
@@ -143,6 +143,13 @@ export interface TileMeshes {
      * the camera needs it; `trees` holds the meshes built so far.
      */
     treeCells?: ScatterCell[];
+    /**
+     * The tile's far trees in one draw (treeScatter.ts's mergedTreePoints),
+     * shown instead of its patches' own once every patch is drawn as points;
+     * `treeFarDirty` once a patch has been built again since.
+     */
+    treeFarPoints?: THREE.Points;
+    treeFarDirty?: boolean;
     /**
      * Set by disposeTileMeshes. Tree attachment resolves asynchronously
      * (waiting on a shared species atlas texture) and must not touch a tile
@@ -622,12 +629,11 @@ export function disposeTileMeshes(m: TileMeshes): void {
         m.cover.dispose();
     }
     for (const trees of m.trees ?? []) {
-        trees.geometry.dispose();
-        (trees.material as THREE.Material).dispose();
-        // The per-instance buffers (instanceMatrix and any instanceColor)
-        // are the renderer's to free, and it does on this event only.
-        trees.dispose();
+        disposeScatterMesh(trees);
     }
+    // Its material is one of the patches'.
+    m.treeFarPoints?.geometry.dispose();
+    m.treeFarPoints = undefined;
     // A sidecar still in flight must not bind to a released tile.
     m.cover = 'none';
     // Tree attachment is the one part of a tile still resolving

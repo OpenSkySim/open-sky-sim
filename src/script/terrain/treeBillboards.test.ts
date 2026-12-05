@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { describe, it } from 'node:test';
 import { TREE_MIN_SPACING_PX } from '../scene/materials/shaders/treeBillboardVP';
 import {
-    TREE_MIN_SIZE_PX, TREE_REORDER_SLACK, orderTreesFor, treeDensityScaleForDistance, treeInstancesToDraw,
+    TREE_MIN_SIZE_PX, TREE_REORDER_SLACK, orderTreesFor, treeRangeKeep, treeInstancesToDraw,
     treeOrderSlack, treeReorderWanted,
 } from './treeBillboards';
 
@@ -53,7 +53,7 @@ function kept(mesh: THREE.InstancedMesh, eye: THREE.Vector3): number[] {
     for (let i = 0; i < mesh.count; i++) {
         p.setFromMatrixPosition(new THREE.Matrix4().fromArray(mesh.instanceMatrix.array, i * 16)).multiplyScalar(SCALE);
         const spacingPx = SPACING_M / (p.distanceTo(eye) * PIXEL_ANGLE);
-        const keep = Math.min(1, treeDensityScaleForDistance(p.distanceTo(eye)),
+        const keep = Math.min(1, treeRangeKeep(p.distanceTo(eye)),
             spacingPx * spacingPx / (TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX));
         if (keep - hash[i] > 0) {
             out.push(i);

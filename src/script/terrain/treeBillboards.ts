@@ -19,8 +19,7 @@
 
 import * as THREE from 'three';
 import {
-    TREE_DENSITY_CUTOFF_M, TREE_DENSITY_FAR_M, TREE_DENSITY_FAR_SCALE, TREE_DENSITY_NEAR_M, TREE_MAX_GROW,
-    TREE_MIN_SPACING_PX,
+    TREE_MAX_GROW, TREE_MIN_GRAZE, TREE_MIN_SPACING_PX, TREE_RANGE_FADE,
 } from '../scene/materials/shaders/treeBillboardVP';
 import { nearDistanceInTile, sphereInTile } from './tileFrameBounds';
 
@@ -95,19 +94,16 @@ export function hash01(n: number): number {
     return s - Math.floor(s);
 }
 
-/** The share of trees the distance thinning keeps this far from the camera (see TREE_DENSITY_NEAR_M) - 1 = all, down to TREE_DENSITY_FAR_SCALE. */
-export function treeDensityScaleForDistance(distanceM: number): number {
-    if (distanceM <= TREE_DENSITY_NEAR_M) {
+/**
+ * The share of trees the trees view range keeps this far from the camera
+ * (see TREE_RANGE_FADE): all of them until the last stretch of the range,
+ * none past it. The shader's rule, on the CPU.
+ */
+export function treeRangeKeep(distanceM: number): number {
+    if (treeRangeM === Infinity) {
         return 1;
     }
-    if (distanceM >= TREE_DENSITY_CUTOFF_M) {
-        return 0;
-    }
-    if (distanceM >= TREE_DENSITY_FAR_M) {
-        return TREE_DENSITY_FAR_SCALE;
-    }
-    const t = (distanceM - TREE_DENSITY_NEAR_M) / (TREE_DENSITY_FAR_M - TREE_DENSITY_NEAR_M);
-    return 1 + (TREE_DENSITY_FAR_SCALE - 1) * t;
+    return Math.min(1, Math.max(0, (treeRangeM - distanceM) / (TREE_RANGE_FADE * treeRangeM)));
 }
 
 /** User-adjustable overall density multiplier, see TerrainEntityOptions.treeDensity. 0 turns trees off entirely. */
@@ -263,7 +259,7 @@ export function orderTreesFor(mesh: THREE.InstancedMesh, tileGroup: THREE.Object
     const local = eyeInTileFrame(tileGroup, eye, new THREE.Vector3());
     const matrices = mesh.instanceMatrix.array as Float32Array;
     const hashes = hashAttr.array as Float32Array;
-    const scores = new Float64Array(total);
+    const scores = new Float32Array(total);
     let nearM = Infinity;
     for (let i = 0; i < total; i++) {
         point.set(matrices[i * 16 + 12], matrices[i * 16 + 13], matrices[i * 16 + 14]).applyMatrix4(toTile);
@@ -271,11 +267,7 @@ export function orderTreesFor(mesh: THREE.InstancedMesh, tileGroup: THREE.Object
         nearM = Math.min(nearM, Math.sqrt(d2));
         scores[i] = hashes[i] * d2;
     }
-    const by = new Uint32Array(total);
-    for (let i = 0; i < total; i++) {
-        by[i] = i;
-    }
-    by.sort((a, b) => scores[a] - scores[b]);
+    const by = sortedByScore(scores);
     permuteInstances(mesh.instanceMatrix, by, 16);
     for (const name of ['instanceShade', 'instanceNormal', 'instanceSpecies', 'instanceHash']) {
         const attr = geometry.getAttribute(name) as THREE.InstancedBufferAttribute | undefined;
@@ -289,6 +281,29 @@ export function orderTreesFor(mesh: THREE.InstancedMesh, tileGroup: THREE.Object
     }
     const order: TreeOrder = { eye: local, metresPerUnit: tileGroup.matrix.getMaxScaleOnAxis(), nearM, scores: sorted };
     mesh.userData.treeOrder = order;
+}
+
+/**
+ * The indices of `scores` (non-negative) in ascending order of score. Each
+ * score's float bits (ordered like the scores themselves, for non-negative
+ * floats) and its index packed into one exact double, sorted natively: a
+ * comparator sort over a patch's thousands of instances took a few
+ * milliseconds a patch.
+ */
+export function sortedByScore(scores: Float32Array): Uint32Array {
+    const n = scores.length;
+    const bits = new Uint32Array(scores.buffer, scores.byteOffset, n);
+    const keys = new Float64Array(n);
+    // 2^21 indices; bits * 2^21 + index stays under 2^53.
+    for (let i = 0; i < n; i++) {
+        keys[i] = bits[i] * 2097152 + i;
+    }
+    keys.sort();
+    const by = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+        by[i] = keys[i] % 2097152;
+    }
+    return by;
 }
 
 function permuteInstances(attr: THREE.BufferAttribute, by: Uint32Array, size: number): void {
@@ -354,9 +369,17 @@ function countUnder(scores: Float32Array, bound: number): number {
  */
 let treeRangeM = Infinity;
 
-/** The player's trees view range: a patch whose near edge is further out draws none. Infinity is off. */
+/**
+ * The trees view range for every tree material's uTreeRangeM: one shared
+ * uniform object, so a range change reaches every patch at once. 0 is
+ * unlimited.
+ */
+export const TREE_RANGE_UNIFORM = { value: 0 };
+
+/** The player's trees view range: trees thin out to none over its last stretch (TREE_RANGE_FADE). Infinity is off. */
 export function setTreeRangeM(m: number): void {
     treeRangeM = m;
+    TREE_RANGE_UNIFORM.value = Number.isFinite(m) ? m : 0;
 }
 
 /** Whether a patch whose near edge is `nearM` off is inside the player's trees view range. */
@@ -389,7 +412,8 @@ export function treeInstancesToDraw(
         // A hair over, for the float rounding between here and the shader.
         return countUnder(order.scores, threshold * threshold * slack * 1.001);
     }
-    const keep = treeKeepAt(nearDistanceInTile(mesh, tileGroup, eye), spacingM, pixelAngle);
+    const keep = treeKeepAt(nearDistanceInTile(mesh, tileGroup, eye), spacingM, pixelAngle,
+        maxGrazeInTile(mesh, tileGroup, eye));
     // Unordered, the instances sit in hash order (see treeScatter.ts), so
     // the ones the shader keeps anywhere in the patch are those under its
     // keep at the near edge.
@@ -402,17 +426,40 @@ export function treeInstancesToDraw(
 /**
  * The share of a scatter the shader keeps `distanceM` from the camera, both
  * thinnings at once (see treeBillboardVP.ts): the screen-space one for
- * instances `spacingM` apart, and the distance one. A tree is kept while its
- * hash is under this.
+ * instances `spacingM` apart seen at an elevation whose sine is `graze`
+ * (TREE_MIN_GRAZE), and the view range. A tree is kept while its hash is
+ * under this.
  */
-export function treeKeepAt(distanceM: number, spacingM: number, pixelAngle: number): number {
-    const distKeep = treeDensityScaleForDistance(distanceM);
+export function treeKeepAt(distanceM: number, spacingM: number, pixelAngle: number, graze = 1): number {
+    const distKeep = treeRangeKeep(distanceM);
     const pixelM = distanceM * pixelAngle;
     if (pixelM <= 0 || spacingM <= 0) {
         return distKeep;
     }
     const spacingPx = spacingM / pixelM;
-    return Math.min(1, distKeep, (spacingPx * spacingPx) / (TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX));
+    const g = Math.min(1, Math.max(TREE_MIN_GRAZE, graze));
+    return Math.min(1, distKeep, (spacingPx * spacingPx) * g / (TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX));
+}
+
+const grazeSphere = new THREE.Sphere();
+
+/**
+ * The largest sine of the elevation (TREE_MIN_GRAZE) at which `eye` can see
+ * anything in `sphere` (scene frame) whose near edge is `nearM` off: the
+ * height between the eye and the sphere's farther vertical extreme over
+ * the near distance. 1 from inside it.
+ */
+export function maxGrazeOf(sphere: THREE.Sphere, nearM: number, eye: THREE.Vector3): number {
+    if (nearM <= 0) {
+        return 1;
+    }
+    const dy = Math.max(Math.abs(eye.y - (sphere.center.y - sphere.radius)), Math.abs(eye.y - (sphere.center.y + sphere.radius)));
+    return Math.min(1, dy / nearM);
+}
+
+function maxGrazeInTile(mesh: THREE.InstancedMesh, tileGroup: THREE.Object3D, eye: THREE.Vector3): number {
+    const sphere = sphereInTile(mesh, tileGroup, grazeSphere);
+    return maxGrazeOf(sphere, Math.max(0, sphere.distanceToPoint(eye)), eye);
 }
 
 /**
