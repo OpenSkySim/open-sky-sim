@@ -481,6 +481,33 @@ def build():
         wheel(coll, 'MainWheel_' + side, ms, 1.25 * sg, mz, mr, 0.32)
         box(coll, 'MainStrut_' + side, (X(ms - 0.54), 0.87 * sg, interp(bot, X(ms - 0.54)) + 0.1),
             (X(ms), 1.10 * sg, mz), 0.12, 'gear')
+
+    # main gear doors: one per side, hinged along the nacelle underside just inboard of the leg,
+    # hanging straight down. The hinge edge follows the loft's own underside, so the door sits flush.
+    def under_z(x, y):
+        h = body_ring(x)
+        i0 = max(range(len(h)), key=lambda i: h[i][0])           # widest point: start of the lower half
+        low = sorted(h[i0:], key=lambda p: p[0])                 # (y, z) from the keel out
+        return interp(low, y)
+
+    DOOR_Y, DOOR_DEPTH, DOOR_T = 0.72, 0.38, 0.03
+    door_s = [ms - 0.95 + 1.1 * i / 6 for i in range(7)]
+    for side, sg in (('L', 1), ('R', -1)):
+        bm = bmesh.new()
+        rows = []
+        for dy in (-DOOR_T / 2, DOOR_T / 2):
+            y = DOOR_Y + dy
+            top = [bm.verts.new((X(s), y * sg, under_z(X(s), y) + 0.01)) for s in door_s]
+            bot_ = [bm.verts.new((v.co.x, v.co.y, v.co.z - DOOR_DEPTH)) for v in top]
+            rows.append((top, bot_))
+        (ta, ba), (tb, bb) = rows
+        for i in range(len(door_s) - 1):
+            for q in ([ta[i], ta[i + 1], ba[i + 1], ba[i]], [tb[i], bb[i], bb[i + 1], tb[i + 1]],
+                      [ta[i], tb[i], tb[i + 1], ta[i + 1]], [ba[i], ba[i + 1], bb[i + 1], bb[i]]):
+                bm.faces.new(q)
+        bm.faces.new([ta[0], ba[0], bb[0], tb[0]])
+        bm.faces.new([ta[-1], tb[-1], bb[-1], ba[-1]])
+        new_object(coll, 'MainGearDoor_' + side, bm, ('body',))
     return coll
 
 
