@@ -109,9 +109,11 @@ export interface ParkedAircraftSlot {
 const SU33_IDS = ['su33d'] as const;
 const YAK44_IDS = ['lp_yak44'] as const;
 const KA29_IDS = ['lp_ka29'] as const;
+/** The two-seat Su-25UTG (builtinPacks.ts, assets/packs/su25utg.aircraft.pack). */
+const SU25UTG_IDS = ['su25utg'] as const;
 
 /**
- * Three Su-33s, two Yak-44s and two Ka-29s, clear of the turntables (z -43, 53.75), the
+ * Three Su-33s, two Yak-44s, two Ka-29s and a Su-25UTG, clear of the turntables (z -43, 53.75), the
  * lift doors and the curtain bays. The hangar runs x -7.7..18.3, z -55..98.
  * The two forward Su-33s stand out at the sides, leaving the centreline clear
  * from the third one's spot to the forward turntable: that is the hangar
@@ -126,9 +128,11 @@ export const KUZ_PARKED_AIRCRAFT: readonly ParkedAircraftSlot[] = [
     { ids: YAK44_IDS, x: 5.3, z: 30, heading: 0, chaseDistance: 12 },
     // On the aft turntable, all its wheels on it (x, z: until its gear is in).
     { ids: YAK44_IDS, x: 5.3, z: 53.75, heading: 0, chaseDistance: 18, turntable: 1 },
-    // Aft of it, side by side, blades folded back past the tail; the camera clears them (aft wall z 98).
-    { ids: KA29_IDS, x: -1.0, z: 78, heading: 0, chaseDistance: 15 },
-    { ids: KA29_IDS, x: 11.6, z: 78, heading: 0, chaseDistance: 15 },
+    // Aft of it, out at the walls, blades folded back past the tail; the camera clears them (aft wall z 98).
+    { ids: KA29_IDS, x: -4.6, z: 78, heading: 0, chaseDistance: 15 },
+    { ids: KA29_IDS, x: 15.2, z: 78, heading: 0, chaseDistance: 15 },
+    // Between them on the centreline, outer wings folded (9.5 m wide, 15.2 m long: nose z 72, tail z 87).
+    { ids: SU25UTG_IDS, x: 5.3, z: 80, heading: 0, chaseDistance: 10 },
 ];
 /** The slot the hangar spawn's aircraft starts from (left empty while it is out). */
 export const KUZ_HANGAR_SPAWN_SLOT = 2;
