@@ -81,12 +81,14 @@ describe('progressive scatter', () => {
     it('builds a prefix: the same instances, in the same order, however far it is built', () => {
         const plan = planScatter(tile({ cls: 1 }, { cls: 3 }, { cls: 1 }), 20, materials, textures);
         for (const cell of plan.cells) {
-            const part = cell.materialize(0.3).added;
+            cell.materialize(0.3);
+            const part = cell.meshes();
             const parts = part.map(m => ({
-                matrices: Array.from(m.instanceMatrix.array),
-                hash: Array.from(m.geometry.getAttribute('instanceHash').array),
+                matrices: Array.from(m.instanceMatrix.array.slice(0, m.count * 16)),
+                hash: Array.from(m.geometry.getAttribute('instanceHash').array.slice(0, m.count)),
             }));
-            const whole = cell.materialize(1).added;
+            cell.materialize(1);
+            const whole = cell.meshes();
             assert.equal(whole.length, part.length);
             whole.forEach((m, k) => {
                 const n = parts[k].hash.length;
@@ -95,6 +97,26 @@ describe('progressive scatter', () => {
                 assert.deepEqual(Array.from(m.instanceMatrix.array.slice(0, n * 16)), parts[k].matrices);
             });
         }
+    });
+
+    it('grows in place, uploading only the new instances, and stops at a deadline', () => {
+        const [cell] = planScatter(tile({ cls: 1 }), 20, materials, textures).cells;
+        const [first] = cell.materialize(0.1).added;
+        const before = first.count;
+        // Room to spare: the next growth fits and keeps the mesh.
+        const grown = cell.materialize(0.12);
+        assert.equal(grown.added.length, 0);
+        assert.equal(cell.veg, first);
+        assert.ok(first.count > before);
+        assert.deepEqual(first.instanceMatrix.updateRanges, [{ start: before * 16, count: (first.count - before) * 16 }]);
+        // Out of room: a new mesh over bigger buffers, the old one let go of.
+        const { added, removed } = cell.materialize(1);
+        assert.deepEqual(removed, [first]);
+        assert.equal(added[0].count, cell.count);
+        // A deadline already past still makes some progress, and stops.
+        const [other] = planScatter(tile({ cls: 1 }), 20, materials, textures).cells;
+        other.materialize(1, 0);
+        assert.ok(other.coverage > 0 && other.coverage < 1, `${other.coverage}`);
     });
 
     it('gives hashes in ascending order, spread over [0, 1)', () => {

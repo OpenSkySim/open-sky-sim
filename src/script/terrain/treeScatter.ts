@@ -12,7 +12,10 @@
  * Here a patch's instances are generated in hash order instead, so any
  * prefix of them is an evenly thinned scatter of the whole patch, and only
  * the prefix the nearest point of the patch can keep is ever built
- * (materializeCell). Each patch keeps a table of its eligible triangles'
+ * (ScatterCell.materialize). Growing a patch adds only the instances past
+ * the prefix it has, into buffers with room to spare, and uploads only
+ * those: a patch costs its final count once, however often it grows, and
+ * a growth can stop at a deadline and carry on next frame. Each patch keeps a table of its eligible triangles'
  * cumulative expected counts; instance i lands at the point a base-2
  * radical inverse of i (rotated per patch) picks along that table, so every
  * power-of-two prefix spreads over the triangles in proportion to their
@@ -88,6 +91,10 @@ export class ScatterCell {
     veg: THREE.InstancedMesh | undefined;
     /** The rocks built so far, if any. */
     rocks: THREE.InstancedMesh | undefined;
+    /** Instances generated so far (excluded ones included): the next to generate. */
+    private built = 0;
+    private vegArrays: InstanceArrays | undefined;
+    private rockArrays: InstanceArrays | undefined;
     private vegMaterial: THREE.ShaderMaterial | undefined;
     private vegPointMaterial: THREE.ShaderMaterial | undefined;
     private rockMaterial: THREE.ShaderMaterial | undefined;
@@ -140,23 +147,34 @@ export class ScatterCell {
     }
 
     /**
-     * Build the patch's first `coverage` share of instances, replacing what
-     * it had: returns the meshes it now has and the ones it let go of (their
-     * geometry is the caller's to dispose once out of the scene; the
-     * materials carry over).
+     * Grow the patch to its first `coverage` share of instances (never
+     * shrinks), stopping early once `deadlineMs` (performance.now()) has
+     * passed: coverage says how far it got. New instances go after the ones
+     * built, uploaded on their own; returns the meshes made new - when a
+     * buffer ran out of room - and those they replace (their geometry is the
+     * caller's to dispose once out of the scene; the materials carry over).
      */
-    materialize(coverage: number): { added: THREE.InstancedMesh[]; removed: THREE.InstancedMesh[] } {
+    materialize(coverage: number, deadlineMs = Infinity): { added: THREE.InstancedMesh[]; removed: THREE.InstancedMesh[] } {
         const n = Math.min(this.count, Math.ceil(coverage * this.count));
+        if (n <= this.built) {
+            return { added: [], removed: [] };
+        }
         const { tile, onExcluded } = this.source;
         const total = this.cdf.length > 0 ? this.cdf[this.cdf.length - 1] : 0;
-        const veg = new InstanceArrays(n);
-        const rocks = new InstanceArrays(n);
+        const veg = this.vegArrays ??= new InstanceArrays(this.count);
+        const rocks = this.rockArrays ??= new InstanceArrays(this.count);
+        const vegFrom = veg.length;
+        const rocksFrom = rocks.length;
         const pos = tile.landPositions;
         const attrs = tile.landAttrs;
         const q = tile.quantScale;
         const wantVeg = this.source.textures.tree !== undefined;
         const wantRocks = this.source.textures.stone !== undefined;
-        for (let i = 0; i < n; i++) {
+        let i = this.built;
+        for (; i < n; i++) {
+            if (((i - this.built) & 255) === 255 && performance.now() >= deadlineMs) {
+                break;
+            }
             const u = fract(radicalInverse(i) + this.offset) * total;
             const k = upperBound(this.cdf, u);
             const lo = k > 0 ? this.cdf[k - 1] : 0;
@@ -225,20 +243,37 @@ export class ScatterCell {
                     (0.35 + shade * 0.35) * 0.9, hash);
             }
         }
-        this.coverage = n / Math.max(this.count, 1);
-        const removed = [this.veg, this.rocks].filter((m): m is THREE.InstancedMesh => m !== undefined);
-        this.veg = veg.length > 0 ? veg.build(buildTreeQuadGeometry(), this.vegMaterialFor(), this.bounds) : undefined;
-        if (this.veg) {
-            this.veg.userData.treeSpacingM = this.source.vegSpacingM;
-            this.veg.userData.treePoints = pointsOver(this.veg, this.vegPointMaterialFor(), this.bounds);
+        this.built = i;
+        this.coverage = i / Math.max(this.count, 1);
+        const added: THREE.InstancedMesh[] = [];
+        const removed: THREE.InstancedMesh[] = [];
+        const vegMesh = veg.publish(this.veg, vegFrom, () => buildTreeQuadGeometry(), () => this.vegMaterialFor(), this.bounds);
+        if (vegMesh !== this.veg) {
+            if (this.veg) removed.push(this.veg);
+            this.veg = vegMesh;
+            if (vegMesh) {
+                vegMesh.userData.treeSpacingM = this.source.vegSpacingM;
+                vegMesh.userData.treePoints = pointsOver(vegMesh, this.vegPointMaterialFor(), this.bounds);
+                added.push(vegMesh);
+            }
         }
-        this.rocks = rocks.length > 0 ? rocks.build(buildStoneQuadGeometry(), this.rockMaterialFor(), this.bounds) : undefined;
-        if (this.rocks) {
-            this.rocks.userData.treeSpacingM = this.rockSpacingM;
-            this.rocks.userData.treeSizeM = ROCK_SIZE_M;
+        const rockMesh = rocks.publish(this.rocks, rocksFrom, () => buildStoneQuadGeometry(), () => this.rockMaterialFor(),
+            this.bounds);
+        if (rockMesh !== this.rocks) {
+            if (this.rocks) removed.push(this.rocks);
+            this.rocks = rockMesh;
+            if (rockMesh) {
+                rockMesh.userData.treeSpacingM = this.rockSpacingM;
+                rockMesh.userData.treeSizeM = ROCK_SIZE_M;
+                added.push(rockMesh);
+            }
         }
-        const added = [this.veg, this.rocks].filter((m): m is THREE.InstancedMesh => m !== undefined);
         return { added, removed };
+    }
+
+    /** The meshes the patch has built, vegetation then rocks. */
+    meshes(): THREE.InstancedMesh[] {
+        return [this.veg, this.rocks].filter((m): m is THREE.InstancedMesh => m !== undefined);
     }
 
     private vegMaterialFor(): THREE.ShaderMaterial {
@@ -386,27 +421,36 @@ export function disposeScatterMesh(mesh: THREE.InstancedMesh, keepMaterials = fa
 /** The tallest a rock is drawn, grown included: under TREE_MIN_SIZE_PX none of a patch's are. */
 const ROCK_SIZE_M = grownSizeM(STONE_HEIGHT_M, STONE_SCALE_MIN + STONE_SCALE_JITTER);
 
-/** Per-instance buffers being filled, `capacity` at most. */
+/** Instance attributes and the floats each holds per instance. */
+const INSTANCE_ATTRIBUTES: ReadonlyArray<[string, number]> = [
+    ['instanceMatrix', 16], ['instanceShade', 4], ['instanceNormal', 3], ['instanceSpecies', 1], ['instanceHash', 1],
+];
+/** The fewest instances a patch's buffers are made for. */
+const MIN_CAPACITY = 64;
+
+/**
+ * A patch's per-instance buffers, filled in hash order, with room to spare:
+ * the arrays its mesh draws from (the mesh's own, reordered with it -
+ * orderTreesFor), doubled - and the mesh remade - when they run out.
+ */
 class InstanceArrays {
     length = 0;
-    private readonly matrices: Float32Array;
-    private readonly kind: Float32Array;
-    private readonly normal: Float32Array;
-    private readonly shade: Float32Array;
-    private readonly hash: Float32Array;
+    private capacity = 0;
+    private matrices = new Float32Array(0);
+    private kind = new Float32Array(0);
+    private normal = new Float32Array(0);
+    private shade = new Float32Array(0);
+    private hash = new Float32Array(0);
 
-    constructor(capacity: number) {
-        this.matrices = new Float32Array(capacity * 16);
-        this.kind = new Float32Array(capacity);
-        this.normal = new Float32Array(capacity * 3);
-        this.shade = new Float32Array(capacity * 4);
-        this.hash = new Float32Array(capacity);
-    }
+    constructor(private readonly maxCapacity: number) {}
 
     push(
         x: number, y: number, z: number, scale: number, kind: number, nx: number, ny: number, nz: number,
         r: number, g: number, b: number, a: number, hash: number,
     ): void {
+        if (this.length === this.capacity) {
+            this.reserve(Math.min(Math.max(this.maxCapacity, this.length + 1), Math.max(MIN_CAPACITY, this.capacity * 2)));
+        }
         const s = this.length++;
         writeScaleTranslate(this.matrices, s, scale, x, y, z);
         this.kind[s] = kind;
@@ -420,22 +464,68 @@ class InstanceArrays {
         this.hash[s] = hash;
     }
 
-    /** An InstancedMesh of what was pushed, in push (hash) order. */
-    build(geometry: THREE.BufferGeometry, material: THREE.Material, bounds: THREE.Sphere): THREE.InstancedMesh {
+    /** Room for `capacity` instances, the ones there kept (in their current order). */
+    private reserve(capacity: number): void {
+        const grow = (old: Float32Array, size: number): Float32Array<ArrayBuffer> => {
+            const out = new Float32Array(capacity * size);
+            out.set(old.subarray(0, this.length * size));
+            return out;
+        };
+        this.matrices = grow(this.matrices, 16);
+        this.kind = grow(this.kind, 1);
+        this.normal = grow(this.normal, 3);
+        this.shade = grow(this.shade, 4);
+        this.hash = grow(this.hash, 1);
+        this.capacity = capacity;
+    }
+
+    /**
+     * The mesh that draws these instances: `mesh`, with instances `from` on
+     * uploaded, while it still draws from these arrays; else a new one over
+     * them (carrying `mesh`'s order); undefined while there are none.
+     */
+    publish(
+        mesh: THREE.InstancedMesh | undefined, from: number, geometry: () => THREE.BufferGeometry,
+        material: () => THREE.Material, bounds: THREE.Sphere,
+    ): THREE.InstancedMesh | undefined {
         const n = this.length;
-        const mesh = instancedMeshOver(geometry, material, this.matrices.slice(0, n * 16));
-        geometry.setAttribute('instanceShade', new THREE.InstancedBufferAttribute(this.shade.slice(0, n * 4), 4));
-        geometry.setAttribute('instanceNormal', new THREE.InstancedBufferAttribute(this.normal.slice(0, n * 3), 3));
-        geometry.setAttribute('instanceSpecies', new THREE.InstancedBufferAttribute(this.kind.slice(0, n), 1));
-        geometry.setAttribute('instanceHash', new THREE.InstancedBufferAttribute(this.hash.slice(0, n), 1));
-        mesh.instanceMatrix.needsUpdate = true;
+        if (n === 0) {
+            return mesh;
+        }
+        if (mesh && mesh.instanceMatrix.array === this.matrices) {
+            if (n > from) {
+                for (const [name, size] of INSTANCE_ATTRIBUTES) {
+                    const attr = (name === 'instanceMatrix'
+                        ? mesh.instanceMatrix : mesh.geometry.getAttribute(name)) as THREE.BufferAttribute;
+                    // Only the new ones: a reorder pending in the same frame
+                    // adds a range of its own (permuteInstances).
+                    attr.addUpdateRange(from * size, (n - from) * size);
+                    attr.needsUpdate = true;
+                }
+                mesh.userData.treeTotal = n;
+                mesh.count = n;
+            }
+            return mesh;
+        }
+        const g = geometry();
+        const out = instancedMeshOver(g, material(), this.matrices);
+        g.setAttribute('instanceShade', new THREE.InstancedBufferAttribute(this.shade, 4));
+        g.setAttribute('instanceNormal', new THREE.InstancedBufferAttribute(this.normal, 3));
+        g.setAttribute('instanceSpecies', new THREE.InstancedBufferAttribute(this.kind, 1));
+        g.setAttribute('instanceHash', new THREE.InstancedBufferAttribute(this.hash, 1));
+        out.instanceMatrix.needsUpdate = true;
         // The patch's bounds, not the instances': the same however far it is
         // built, so culling and the thinning's near edge do not shift as it grows.
-        mesh.boundingSphere = bounds.clone();
-        mesh.frustumCulled = true;
-        mesh.matrixAutoUpdate = false;
-        mesh.userData.treeTotal = n;
-        return mesh;
+        out.boundingSphere = bounds.clone();
+        out.frustumCulled = true;
+        out.matrixAutoUpdate = false;
+        out.count = n;
+        out.userData.treeTotal = n;
+        if (mesh?.userData.treeOrder !== undefined) {
+            // The copied prefix is in that order still.
+            out.userData.treeOrder = mesh.userData.treeOrder;
+        }
+        return out;
     }
 }
 

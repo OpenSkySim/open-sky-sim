@@ -166,7 +166,7 @@ const PAD_RELEVANCE_M = 400_000;
  */
 const TREE_INITIAL_ATTACHES_PER_FRAME = 1;
 
-/** Main-thread time a frame may spend building scatter patches (growTrees), ms; at least one is built a frame. */
+/** Main-thread time a frame may spend growing scatter patches (growTrees), ms; a patch stops part way at it. */
 const TREE_GROW_MS = 2;
 /** Main-thread time a frame may spend ordering tree patches (orderTreesFor), ms. */
 const TREE_REORDER_MS = 1;
@@ -2072,17 +2072,17 @@ export class TerrainEntity implements Entity {
 
     /**
      * Build the scatter patches that the camera now needs more of
-     * (ScatterCell.materialize), nearest first, within TREE_GROW_MS - at
-     * least one a frame; the rest ask again next frame. A patch is built a
-     * margin ahead of the camera (GROW_REACH), so it grows a few times as
-     * the camera closes in, not every frame.
+     * (ScatterCell.materialize), nearest first, within TREE_GROW_MS: a
+     * patch stops where the time runs out and it and the rest ask again next
+     * frame. A patch is built a margin ahead of the camera (GROW_REACH), so
+     * it grows a few times as the camera closes in, not every frame.
      */
     private growTrees(eye: THREE.Vector3, pixelAngle: number): void {
         const queue = this.treeGrowths;
         queue.sort((a, b) => a.nearM - b.nearM);
-        const start = performance.now();
+        const deadline = performance.now() + TREE_GROW_MS;
         for (let k = 0; k < queue.length; k++) {
-            if (k > 0 && performance.now() - start >= TREE_GROW_MS) {
+            if (k > 0 && performance.now() >= deadline) {
                 break;
             }
             const { cell, meshes, nearM, graze } = queue[k];
@@ -2090,11 +2090,14 @@ export class TerrainEntity implements Entity {
             if (meshes.disposed || !group || !meshes.trees || !meshes.treeCells?.includes(cell)) {
                 continue;
             }
-            const { added, removed } = cell.materialize(cell.targetAt(nearM, pixelAngle, graze));
+            const { added, removed } = cell.materialize(cell.targetAt(nearM, pixelAngle, graze), deadline);
             meshes.treeFarDirty = true;
             for (const old of removed) {
                 group.remove(old);
-                meshes.trees.splice(meshes.trees.indexOf(old), 1);
+                const at = meshes.trees.indexOf(old);
+                if (at >= 0) {
+                    meshes.trees.splice(at, 1);
+                }
                 // The materials carry over to the patch's new meshes.
                 disposeScatterMesh(old, true);
             }
@@ -2107,6 +2110,9 @@ export class TerrainEntity implements Entity {
                     group.add(points);
                 }
                 meshes.trees.push(trees);
+            }
+            // New meshes and ones grown in place alike draw their new count.
+            for (const trees of cell.meshes()) {
                 showTreeLod(trees, treeInstancesToDraw(trees, meshes.group, eye, pixelAngle),
                     nearDistanceInTile(trees, meshes.group, eye) * pixelAngle);
             }

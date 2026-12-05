@@ -216,7 +216,7 @@ function keepAllWithinM(spacingM: number, pixelAngle: number): number {
  * tree's distance then and keepAllWithinM - moved. A tree that was nearer
  * than that scores under the threshold anyway; one farther off is at least
  * near - moved away now, so if it is kept now, it scored under the
- * threshold times this when the order was made. Infinite without an order,
+ * threshold times this when the order was made. Infinite without an order, for a mesh grown since,
  * or once the eye has gone as far as `near`.
  */
 export function treeOrderSlack(
@@ -225,6 +225,10 @@ export function treeOrderSlack(
     const order = mesh.userData.treeOrder as TreeOrder | undefined;
     const spacingM: number = mesh.userData.treeSpacingM ?? 0;
     if (order === undefined || spacingM <= 0 || pixelAngle <= 0) {
+        return Infinity;
+    }
+    if (order.scores.length < (mesh.userData.treeTotal ?? mesh.count)) {
+        // Grown since it was ordered: the new instances are not in the order.
         return Infinity;
     }
     const moved = eyeInTileFrame(tileGroup, eye, eyeInTile).distanceTo(order.eye) * order.metresPerUnit;
@@ -308,7 +312,7 @@ export function sortedByScore(scores: Float32Array): Uint32Array {
 
 function permuteInstances(attr: THREE.BufferAttribute, by: Uint32Array, size: number): void {
     const src = attr.array as Float32Array;
-    const out = new Float32Array(src.length);
+    const out = new Float32Array(by.length * size);
     for (let i = 0; i < by.length; i++) {
         const from = by[i] * size;
         for (let k = 0; k < size; k++) {
@@ -316,6 +320,10 @@ function permuteInstances(attr: THREE.BufferAttribute, by: Uint32Array, size: nu
         }
     }
     src.set(out);
+    // The buffer may have room past these (see treeScatter.ts), and growth
+    // may have asked for ranges of its own this frame: upload all of these.
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0, out.length);
     attr.needsUpdate = true;
 }
 
