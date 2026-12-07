@@ -1,0 +1,171 @@
+"""AIM-132 ASRAAM, low-poly, in the AIM-120 builder style.
+Sizes: 2.90 m, body 166 mm (published); stations and fins from the user's four-view render.
+
+Run headless:
+    blender -b -P build_asraam.py -- [ASRAAM] [out.glb] [out.png]
+
+Frame: X forward (nose tip at X = L/2), Y left, Z up. s = metres aft of the nose tip.
+"""
+import math
+import sys
+
+import bmesh
+import bpy
+from mathutils import Vector
+
+L = 2.90
+R = 0.083
+SIDES = 8
+T = 0.006
+
+# From the user's AIM-132 four-view render (side view, 1448 px = 2.90 m). The side views are at
+# 45 deg roll, so a fin's true height = drawn height above the axis / 0.707 - R.
+NOSE = [(0.0, 0.0), (0.006, 0.02), (0.04, 0.035), (0.10, 0.05), (0.20, 0.065), (0.32, 0.078), (0.43, 0.083)]
+LINES = [0.43]
+BANDS = [(1.016, 1.052, 4), (1.298, 1.332, 5)]   # yellow warhead, brown motor
+EDGES = [(s, 3) for s in LINES] + [(s + 0.006, 0) for s in LINES] + [(a, z) for a, b, z in BANDS] + [(b, 0) for a, b, z in BANDS]
+BODY = NOSE + [(s, R) for s, z in EDGES] + [(2.84, R), (2.90, 0.072)]
+BODY.sort()
+ZONES = sorted([(0.0, 1), (0.04, 0), (2.88, 2)] + EDGES)
+# 0 light blue-grey body, 1 dark seeker window, 2 dark nozzle, 3 joint lines, 4 yellow, 5 brown, 6 fins, 7 nozzle inside
+COLOURS = ['#c6d0e2', '#2a2d30', '#3a3a3c', '#9aa4b6', '#f4d41a', '#4a3222', '#a9b2c0', '#7a3f2a']
+
+# tail control fins only: swept LE, square tip, straight TE
+TAIL = [(2.574, 0.0), (2.714, 0.0), (2.714, 0.148), (2.648, 0.148)]
+VARIANTS = {'ASRAAM': (TAIL,)}
+FINS = (TAIL,)
+NOZZLE = [(2.90, 0.060, 2), (2.79, 0.028, 7)]
+
+
+def X(s):
+    return L / 2 - s
+
+
+def section(bm, s, a):
+    """Square ring at station s; edges (vertices) at 45 deg, where the fins sit."""
+    if a == 0.0:
+        return [bm.verts.new((X(s), 0.0, 0.0))]
+    return [bm.verts.new((X(s), a * math.cos(math.pi / 4 + k * math.pi / 4),
+                          a * math.sin(math.pi / 4 + k * math.pi / 4)))
+            for k in range(SIDES)]
+
+
+def body(bm):
+    rings = [section(bm, s, a) for s, a in BODY]
+    last = len(rings) - 2
+    for i, (r0, r1) in enumerate(zip(rings, rings[1:])):
+        slot = [z for s0, z in ZONES if s0 <= BODY[i][0] + 1e-9][-1]
+        for k in range(SIDES):
+            if len(r0) == 1:
+                f = bm.faces.new([r0[0], r1[(k + 1) % SIDES], r1[k]][::-1])
+            else:
+                f = bm.faces.new([r0[k], r1[k], r1[(k + 1) % SIDES], r0[(k + 1) % SIDES]])
+            f.material_index = slot
+    # nozzle cut open: a thin rim, then a cone narrowing into the body to a closed throat
+    prev = rings[-1]
+    for s0, a, slot in NOZZLE:
+        ring = section(bm, s0, a)
+        for k in range(SIDES):
+            bm.faces.new([prev[k], ring[k], ring[(k + 1) % SIDES], prev[(k + 1) % SIDES]]).material_index = slot
+        prev = ring
+    bm.faces.new(list(reversed(prev))).material_index = 7   # throat
+
+
+def radius(s):
+    for (s0, a0), (s1, a1) in zip(BODY, BODY[1:]):
+        if s0 <= s <= s1:
+            return a0 + (a1 - a0) * (s - s0) / (s1 - s0)
+    return R
+
+
+def fin(bm, plan, ang, flat=False):
+    """Fin on the tube edge at angle ang (radians, around X): a plate T thick, or with flat a
+    face of no thickness (a front and a back face on the same plane)."""
+    n = Vector((0.0, math.cos(ang), math.sin(ang)))      # outward
+    t = Vector((0.0, -math.sin(ang), math.cos(ang)))     # thickness direction
+    if flat:   # front and back face on the same plane: viewers that cull back faces show both
+        pts = [Vector((X(s), 0, 0)) + n * (R + h) for s, h in plan]
+        front = bm.faces.new([bm.verts.new(p) for p in pts])
+        back = bm.faces.new([bm.verts.new(p) for p in reversed(pts)])
+        return front, back
+    sides = []
+    for off in (-T / 2, T / 2):
+        sides.append([bm.verts.new(Vector((X(s), 0, 0)) + n * (R - 0.002 + h) + t * off)
+                      for s, h in plan])
+    a, b = sides
+    m = len(plan)
+    bm.faces.new(list(reversed(a)))
+    bm.faces.new(b)
+    for i in range(m):
+        j = (i + 1) % m
+        bm.faces.new([a[i], a[j], b[j], b[i]])
+
+
+def build(v='ASRAAM'):
+    fins = VARIANTS[v]
+    old = bpy.data.collections.get(v)
+    if old:
+        for o in list(old.objects):
+            bpy.data.objects.remove(o, do_unlink=True)
+        bpy.data.collections.remove(old)
+    col = bpy.data.collections.new(v)
+    bpy.context.scene.collection.children.link(col)
+
+    bm = bmesh.new()
+    body(bm)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)   # closed body and panels only: it would flip a lone face
+    for k in range(4):
+        for plan in fins:
+            for f in fin(bm, plan, math.pi / 4 + k * math.pi / 2, flat=True):
+                f.material_index = 6
+    me = bpy.data.meshes.new(v)
+    bm.to_mesh(me)
+    bm.free()
+    for p in me.polygons:
+        p.use_smooth = False
+
+    for name in COLOURS:
+        rgba = tuple(int(name[i:i + 2], 16) / 255 for i in (1, 3, 5)) + (1.0,)
+        mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+        mat.diffuse_color = rgba
+        bsdf = mat.node_tree.nodes.get('Principled BSDF') if mat.node_tree else None
+        if bsdf:   # glTF export reads the node colour
+            bsdf.inputs['Base Color'].default_value = rgba
+        me.materials.append(mat)
+    ob = bpy.data.objects.new(v, me)
+    col.objects.link(ob)
+    return ob
+
+
+def _headless(ob, glb, png):
+    for o in list(bpy.context.scene.objects):
+        if o is not ob:
+            bpy.data.objects.remove(o, do_unlink=True)
+    bpy.ops.object.select_all(action='DESELECT')
+    ob.select_set(True)
+    if glb:
+        bpy.ops.export_scene.gltf(filepath=glb, use_selection=True)
+    if png:
+        sc = bpy.context.scene
+        cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
+        sc.collection.objects.link(cam)
+        cam.location = (4.0, 7.5, 4.0)
+        cam.rotation_euler = (Vector((0, 0, 0)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
+        cam.data.lens = 50
+        sc.camera = cam
+        sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN'))
+        sun.rotation_euler = (0.6, 0.3, 0.8)
+        sc.collection.objects.link(sun)
+        sc.render.engine = 'BLENDER_WORKBENCH'
+        sc.display.shading.light = 'STUDIO'
+        sc.display.shading.show_object_outline = True
+        sc.render.resolution_x, sc.render.resolution_y = 1400, 700
+        sc.render.filepath = png
+        bpy.ops.render.render(write_still=True)
+
+
+if __name__ == '__main__':
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    obj = build(argv.pop(0) if argv and argv[0] in VARIANTS else 'ASRAAM')
+    if bpy.app.background and argv:
+        _headless(obj, argv[0] if argv[0] != '-' else None, argv[1] if len(argv) > 1 else None)
