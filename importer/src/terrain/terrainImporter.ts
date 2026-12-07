@@ -10,7 +10,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { AreaImportService } from './areaImportService';
 import { ConfirmDeleteArea, ConfirmDeleteAreaData } from './confirmDeleteArea';
-import { describeBox, gb, threadLine } from './importMath';
+import { describeBox, gb, rate, threadLine, waitingShare } from './importMath';
 import { TerrainMap } from './terrainMap';
 
 /**
@@ -60,6 +60,14 @@ import { TerrainMap } from './terrainMap';
                             <span class="whitespace-nowrap text-right font-mono">CPU {{ (m.cpu * 100).toFixed(0) }} %</span>
                             <mat-progress-bar mode="determinate" [value]="(100 * m.memUsed) / m.memTotal" [attr.aria-label]="m.name + ' memory'" />
                             <span class="whitespace-nowrap text-right font-mono">{{ gb(m.memUsed) }} / {{ gb(m.memTotal) }}</span>
+                            @let wait = waitingShare(m);
+                            @if (wait !== undefined) {
+                                <mat-progress-bar mode="determinate" [value]="wait * 100" [attr.aria-label]="m.name + ' threads waiting on I/O'" />
+                                <span class="whitespace-nowrap text-right font-mono" title="Share of the busy threads' time spent waiting (downloads, disk) instead of computing: 1 - cores in use / busy threads">I/O wait ~{{ (wait * 100).toFixed(0) }} %</span>
+                            }
+                            @if (m.netIn !== undefined && m.netOut !== undefined) {
+                                <span class="col-span-2 whitespace-nowrap text-right font-mono">Net ↓ {{ rate(m.netIn) }} ↑ {{ rate(m.netOut) }}</span>
+                            }
                         </div>
                         @if (m.slots?.length) {
                             <ol class="m-0 max-h-40 list-none overflow-auto p-0 font-mono text-xs" [attr.aria-label]="m.name + ' threads'">
@@ -160,6 +168,8 @@ export class TerrainImporter {
     /** Deleting the last area would leave nothing to fly over. */
     readonly gb = gb;
     readonly threadLine = threadLine;
+    readonly waitingShare = waitingShare;
+    readonly rate = rate;
     readonly canDelete = computed(() => this.service.areas().length > 1);
     readonly unfinished = computed(() => this.service.areas().filter(a => a.unfinished));
 

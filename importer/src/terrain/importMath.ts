@@ -39,8 +39,31 @@ export interface Machine {
     cpu: number;
     memUsed: number;
     memTotal: number;
+    /** Network bytes per second in and out; absent from a machine that cannot read them (or an older satellite). */
+    netIn?: number;
+    netOut?: number;
     /** What each compute thread is doing (tools/satellite/machineStats.ts ThreadActivity). */
     slots?: MachineThread[];
+}
+
+/**
+ * How much of its busy threads' time a machine spends waiting rather than
+ * computing - on downloads mostly, or the disk: 1 - cores in use / busy
+ * threads. A thread that computes keeps a core busy; one that waits on I/O
+ * does not. Undefined with no busy thread to judge by. An estimate: other
+ * programs' load counts as the threads' work.
+ */
+export function waitingShare(m: Pick<Machine, 'cpu' | 'cores' | 'slots'>): number | undefined {
+    const busy = (m.slots ?? []).filter(s => s.phase !== 'idle').length;
+    if (busy === 0) {
+        return undefined;
+    }
+    return Math.min(1, Math.max(0, 1 - (m.cpu * m.cores) / busy));
+}
+
+/** A network rate: bytes per second as kB/s or MB/s. */
+export function rate(bytesPerS: number): string {
+    return bytesPerS < 1e6 ? `${(bytesPerS / 1e3).toFixed(0)} kB/s` : `${(bytesPerS / 1e6).toFixed(1)} MB/s`;
 }
 
 export interface MachineThread {

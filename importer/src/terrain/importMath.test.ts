@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
     BAKE_ZOOM, bakeTiles, blockedReason, crossesAntimeridian, latToWorld, lonToWorld, TILE_PX, worldToLat,
-    worldToLon, wrapLon, threadLine,
+    worldToLon, wrapLon, threadLine, waitingShare, rate,
 } from './importMath';
 
 describe('Web Mercator', () => {
@@ -72,4 +72,19 @@ it('a thread reads like a row of the satellite status block', () => {
     assert.equal(threadLine({ what: 'bridges', key: '9/467/176', phase: 'computing', ms: 83_400 }), 'bridges   9/467/176      computing 1m 23s');
     assert.equal(threadLine({ what: 'mesh', key: '12/1/2', phase: 'fetching', ms: 4_000 }), 'mesh      12/1/2         fetching  4s');
     assert.equal(threadLine({ what: 'chunk', key: '6/33/30', phase: 'computing', ms: 3_725_000 }), 'chunk     6/33/30        computing 1h 02m');
+});
+
+it('the I/O wait is the share of the busy threads not keeping a core busy', () => {
+    const t = (phase: 'idle' | 'computing') => ({ what: 'roof shapes', key: '12/1/2', phase, ms: 0 });
+    // 6 busy threads on 22 cores at 5 %: 1.1 cores in use, the threads wait 82 % of the time.
+    assert.ok(Math.abs(waitingShare({ cpu: 0.05, cores: 22, slots: [...Array(6)].map(() => t('computing')) })! - (1 - 1.1 / 6)) < 1e-9);
+    assert.equal(waitingShare({ cpu: 1, cores: 8, slots: [t('computing'), t('computing')] }), 0, 'all computing, or more');
+    assert.equal(waitingShare({ cpu: 0.5, cores: 8, slots: [t('idle')] }), undefined, 'no busy thread');
+    assert.equal(waitingShare({ cpu: 0.5, cores: 8 }), undefined);
+});
+
+it('a network rate reads in kB/s or MB/s', () => {
+    assert.equal(rate(0), '0 kB/s');
+    assert.equal(rate(45_600), '46 kB/s');
+    assert.equal(rate(12_340_000), '12.3 MB/s');
 });
