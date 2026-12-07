@@ -27,7 +27,7 @@
         "bake:buildings": "node tools/run-python.mjs tools/bake_osm_buildings.py",
         "bake:buildings-pbh": "node --import tsx tools/bake_planet_buildings.ts",
         "bake:roof-colours": "node --import tsx tools/py_leaf_pool.ts --stage roofs",
-        "bake:roof-shapes": "node tools/run-python.mjs tools/measure_roof_shapes.py",
+        "bake:roof-shapes": "node --import tsx tools/py_leaf_pool.ts --stage shapes",
         "bake:lod2": "node tools/run-python.mjs tools/import_lod2.py",
         "eval:buildings": "node --import tsx tools/eval_buildings.ts",
         "bake:lidar": "node --import tsx tools/py_leaf_pool.ts --stage lidar",
