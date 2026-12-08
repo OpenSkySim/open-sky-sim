@@ -345,7 +345,9 @@ export class ModelManager {
                             mesh.geometry = ModelManager.withSmoothNormals(mesh.geometry);
                             ModelManager.applyShading(mesh, this.smoothShading);
                         }
-                        if (isAircraftModel && !isFlat && rawColor && ModelManager.isLowpolyHull(obj)) {
+                        if (isAircraftModel && !isFlat && rawColor && ModelManager.isLowpolyHull(obj)
+                            // Single-face parts: their back is their other side, a dark copy would z-fight.
+                            && !matName.endsWith('_2s')) {
                             // A lowpoly hull has no inner skin: seen through the glazing, its
                             // inside is the same faces drawn from behind, in a dark interior colour.
                             (obj.material as THREE.ShaderMaterial).side = THREE.FrontSide;
@@ -493,7 +495,9 @@ export class ModelManager {
     }
 
     private static rawColorFor(name: string): string | undefined {
-        return /^#[0-9a-fA-F]{6}$/.test(name) ? name : undefined;
+        // '#rrggbb_2s': a single-face part (a lowpoly missile fin), same colour, drawn from both sides.
+        const m = /^(#[0-9a-fA-F]{6})(?:_2s)?$/.exec(name);
+        return m ? m[1] : undefined;
     }
 
     /**
