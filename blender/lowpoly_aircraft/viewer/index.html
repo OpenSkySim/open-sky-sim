@@ -481,6 +481,9 @@ const loader = new GLTFLoader();
 let current = null;   // { root, surfaces, mixers, actions, duration, size }
 
 function materialFor(name) {
+  // '<name>_2s': a single-face part (a missile fin) drawn from both sides, coloured as <name>.
+  const twoSided = /_2s$/.test(name);
+  if (twoSided) name = name.slice(0, -3);
   let color = PALETTE[name];
   if (color === undefined && /^#[0-9a-f]{6}$/i.test(name)) color = parseInt(name.slice(1), 16);
   if (color === undefined) color = PALETTE.VEHICLE_PLANE_GREY;
@@ -489,7 +492,7 @@ function materialFor(name) {
   // Glass is see-through (the game dithers it), so the cockpit inside shows; back faces are
   // culled as in the game, so the cockpit tub (facing inwards) does not hide what is in it.
   return new THREE.MeshStandardMaterial({ color, roughness: glass ? 0.15 : 0.6, metalness: glass ? 0.3 : 0.1,
-                                          side: glass ? THREE.DoubleSide : THREE.FrontSide, transparent: glass, opacity: glass ? 0.45 : 1,
+                                          side: glass || twoSided ? THREE.DoubleSide : THREE.FrontSide, transparent: glass, opacity: glass ? 0.45 : 1,
                                           depthWrite: !glass });
 }
 
@@ -510,7 +513,9 @@ function restyle(obj) {
     o.material = materialFor(o.material?.name || '');
     // The hull has no inner skin: as in the game, its inside (seen through the glazing) is the same
     // faces drawn from behind in a dark interior colour.
-    if (/^0_Body|_CabinDoor/.test(o.name || (o.parent && o.parent.name) || '') && !o.children.some(c => c.userData.inside)) {
+    // (Not under two-sided parts: their back is their other side, and a dark copy would z-fight with it.)
+    if (/^0_Body|_CabinDoor/.test(o.name || (o.parent && o.parent.name) || '') && !/_2s$/.test(o.userData.mat)
+        && !o.children.some(c => c.userData.inside)) {
       const inside = new THREE.Mesh(o.geometry, new THREE.MeshBasicMaterial({ color: 0x262626, side: THREE.BackSide }));
       inside.name = 'HullInside';
       inside.userData.inside = true;

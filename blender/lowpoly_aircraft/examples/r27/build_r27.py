@@ -155,8 +155,10 @@ def panels(bm, L, body, span, ang):
 def flat_fin(bm, L, body, plan, ang, colour=FIN):
     n = Vector((0.0, math.cos(ang), math.sin(ang)))
     pts = [Vector((L / 2 - s, 0, 0)) + n * (radius_at(body, s) + h) for s, h in plan]
-    for q in (pts, list(reversed(pts))):
-        bm.faces.new([bm.verts.new(p) for p in q]).material_index = COLOURS.index(colour)
+    lay = bm.faces.layers.int.get('fin2s') or bm.faces.layers.int.new('fin2s')
+    f = bm.faces.new([bm.verts.new(p) for p in pts])   # a single face, double-sided via _two_sided
+    f.material_index = COLOURS.index(colour)
+    f[lay] = 1
 
 
 def material(name):
@@ -168,6 +170,26 @@ def material(name):
         bsdf.inputs['Base Color'].default_value = rgba
     return mat
 
+
+def _two_sided(me):
+    """Faces flagged 'fin2s' (single-face fins) get a copy of their material named <colour>_2s with
+    back-face culling off, which glTF exports as doubleSided; the hangar draws those from both sides."""
+    a = me.attributes.get('fin2s')
+    if a is None:
+        return
+    remap = {}
+    for p in me.polygons:
+        if a.data[p.index].value:
+            i = p.material_index
+            if i not in remap:
+                base = me.materials[i]
+                m = bpy.data.materials.get(base.name + '_2s') or base.copy()
+                m.name = base.name + '_2s'
+                m.use_backface_culling = False
+                me.materials.append(m)
+                remap[i] = len(me.materials) - 1
+            p.material_index = remap[i]
+    me.attributes.remove(me.attributes['fin2s'])
 
 def build(vid):
     L, seeker, extended = VARIANTS[vid]
@@ -188,6 +210,7 @@ def build(vid):
         p.use_smooth = False
     for name in COLOURS:
         me.materials.append(material(name))
+    _two_sided(me)
     ob = bpy.data.objects.new(vid, me)
     bpy.context.scene.collection.objects.link(ob)
     return ob

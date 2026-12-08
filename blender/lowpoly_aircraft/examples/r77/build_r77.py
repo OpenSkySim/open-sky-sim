@@ -77,11 +77,12 @@ def fin(bm, plan, ang, flat=False):
     face of no thickness (a front and a back face on the same plane)."""
     n = Vector((0.0, math.cos(ang), math.sin(ang)))      # outward
     t = Vector((0.0, -math.sin(ang), math.cos(ang)))     # thickness direction
-    if flat:   # front and back face on the same plane: viewers that cull back faces show both
+    if flat:   # a single face, flagged so build() gives it a double-sided material (_two_sided)
         pts = [Vector((X(s), 0, 0)) + n * (radius(s) + h) for s, h in plan]
-        front = bm.faces.new([bm.verts.new(p) for p in pts])
-        back = bm.faces.new([bm.verts.new(p) for p in reversed(pts)])
-        return front, back
+        lay = bm.faces.layers.int.get('fin2s') or bm.faces.layers.int.new('fin2s')
+        f = bm.faces.new([bm.verts.new(p) for p in pts])
+        f[lay] = 1
+        return (f,)
     sides = []
     for off in (-T / 2, T / 2):
         sides.append([bm.verts.new(Vector((X(s), 0, 0)) + n * (radius(s) - 0.002 + h) + t * off)
@@ -125,6 +126,27 @@ def grid(bm, ang):
             k += CELL
 
 
+
+def _two_sided(me):
+    """Faces flagged 'fin2s' (single-face fins) get a copy of their material named <colour>_2s with
+    back-face culling off, which glTF exports as doubleSided; the hangar draws those from both sides."""
+    a = me.attributes.get('fin2s')
+    if a is None:
+        return
+    remap = {}
+    for p in me.polygons:
+        if a.data[p.index].value:
+            i = p.material_index
+            if i not in remap:
+                base = me.materials[i]
+                m = bpy.data.materials.get(base.name + '_2s') or base.copy()
+                m.name = base.name + '_2s'
+                m.use_backface_culling = False
+                me.materials.append(m)
+                remap[i] = len(me.materials) - 1
+            p.material_index = remap[i]
+    me.attributes.remove(me.attributes['fin2s'])
+
 def build():
     old = bpy.data.collections.get('R77')
     if old:
@@ -154,6 +176,7 @@ def build():
         if bsdf:   # glTF export reads the node colour
             bsdf.inputs['Base Color'].default_value = rgba
         me.materials.append(mat)
+    _two_sided(me)
     ob = bpy.data.objects.new('R77', me)
     col.objects.link(ob)
     return ob
