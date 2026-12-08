@@ -128,6 +128,8 @@ import { AppNavigator, startAppRouter } from '../ui/appRouter';
 import { SpawnDestination, airfieldEntryOf, savePendingDestination, takePendingDestination } from './spawnSearch';
 import type { TerrainArea } from '../terrain/manifest';
 import { restoreMainCameraParameters } from './stateUtils';
+import { LoadoutPreview } from './loadoutPreview';
+import { pylonsOf } from '../weapons/pylons';
 import { SpawnMenuEntity } from '../scene/entities/overlay/spawnMenu';
 import {
     fadeOutBootProgress, setBootProgress, setBootStreaming, startStreamHoldBar,
@@ -944,6 +946,10 @@ export class Game {
     private mapViewKept: MapView | undefined;
     private missionEditor: MissionEditor | undefined;
     private missionPanelHost: HTMLElement | undefined;
+    /** The editor's loadout view (loadoutPreview.ts), built with the editor. */
+    private loadoutPreview: LoadoutPreview | undefined;
+    /** The flight it was last asked to show; a new value (any edit) shows it again. */
+    private loadoutPreviewOf: Flight | undefined;
     /** What the map was opened over, put back when it closes; undefined for a page loaded as the map. */
     private mapReturn: { state: GameState; view: PlayerViewState; route?: CameraRoute } | undefined;
     /** Settings the map overrides without saving, as they were before it opened. */
@@ -2695,8 +2701,13 @@ export class Game {
         } else if (this.state === GameState.SPAWN_MENU || this.state === GameState.FIXED_CAMERA) {
             if (this.state === GameState.FIXED_CAMERA) {
                 if (this.mapView) {
-                    this.placeMapCamera();
-                    this.fitMapDetail();
+                    this.syncLoadoutPreview();
+                    if (this.loadoutPreview?.active) {
+                        this.placeLoadoutPreviewCamera();
+                    } else {
+                        this.placeMapCamera();
+                        this.fitMapDetail();
+                    }
                 } else {
                     this.moveFixedCamera(delta);
                 }
@@ -3895,7 +3906,10 @@ export class Game {
             this.applyCameraBlend();
             this.playerCamera.update();
             this.applyAltitudeCameraFar();
-            if (this.mapView) {
+            if (this.loadoutPreview?.active) {
+                this.loadoutPreview.placeLabels(this.playerCamera.main);
+            }
+            if (this.mapDrawn) {
                 // Straight down from high up, the sky and the weather are
                 // between the camera and the map, and stay off. The shell
                 // stays on, but only for the globe map where nothing was baked.
@@ -3914,7 +3928,7 @@ export class Game {
                 }
                 this.applySpaceClearColor(this.exteriorRenderLayersHd);
                 this.renderer.render(this.scene, this.exteriorRenderLayersHd);
-                this.mapView.updateOverlay();
+                this.mapView!.updateOverlay();
                 this.missionOverlay?.update();
                 return;
             }
@@ -3978,7 +3992,7 @@ export class Game {
     private applyAltitudeCameraFar(): void {
         const altitude = this.playerCamera.main.position.y;
         // The map's camera can be higher than a flight's far plane reaches.
-        const far = this.mapView ? Math.max(cameraFarForAltitudeM(altitude), altitude * 1.5)
+        const far = this.mapDrawn ? Math.max(cameraFarForAltitudeM(altitude), altitude * 1.5)
             : cameraFarForAltitudeM(altitude);
         if (Math.abs(this.playerCamera.main.far - far) > 1) {
             this.playerCamera.main.far = far;
@@ -4040,14 +4054,14 @@ export class Game {
         }
         // The player's Blue Marble range: the shell paints the map past it,
         // and no tile wholly beyond it is drawn. Not in the map view.
-        const mapFromM = this.mapView ? Infinity : viewBandsM(this.configService.viewRanges.getActive()).blueMarbleFromM;
+        const mapFromM = this.mapDrawn ? Infinity : viewBandsM(this.configService.viewRanges.getActive()).blueMarbleFromM;
         setTerrainRangeCapM(mapFromM);
         // The map draws the shell at any height, for the globe map outside
         // the baked areas (uMapMode), and without the air.
-        const weight = this.mapView ? 1
+        const weight = this.mapDrawn ? 1
             : THREE.MathUtils.smoothstep(altitude, ATMOSPHERE_SHELL_FADE_IN_M, SPACE_SKY_ALTITUDE_M);
         // Below the shell it still paints the map's land past the areas' edges.
-        const lowFill = !this.mapView && this.areaList.length > 0;
+        const lowFill = !this.mapDrawn && this.areaList.length > 0;
         const show = (weight > 0 || lowFill || mapFromM < Infinity) && this.view !== PlayerViewState.SHOWCASE;
         SPACE_FOG.scale = show ? 1 - weight : 1;
         this.atmosphereShell.enabled = show;
@@ -4136,7 +4150,7 @@ export class Game {
     /** Black clear behind terrain above the atmosphere threshold, and in the map. */
     private applySpaceClearColor(layers: RenderLayer[]): void {
         // The map is drawn on black, like space, whatever its height.
-        const inSpace = this.mapView !== undefined || (this.skyEntity !== undefined
+        const inSpace = this.mapDrawn || (this.skyEntity !== undefined
             && !this.skyEntity.enabled
             && this.view !== PlayerViewState.SHOWCASE);
         for (let i = 0; i < layers.length; i++) {
@@ -4546,7 +4560,7 @@ export class Game {
                 // camera's, and no menu on Escape.
                 const close = (event.code === 'F12' || event.code === 'F10')
                     && !event.shiftKey;
-                if (this.mapView.handleKey(event) || close || event.code === 'Escape') {
+                if ((this.mapDrawn && this.mapView.handleKey(event)) || close || event.code === 'Escape') {
                     event.preventDefault();
                     event.stopPropagation();
                 }
@@ -4936,7 +4950,9 @@ export class Game {
         if (!this.missionEditor) {
             // The waypoint editor: its panel in the left pane, its routes over the map.
             const editor = this.missionEditor = new MissionEditor({
-                aircraft: this.aircraftRegistry.list().map(d => ({ id: d.id, name: d.name })),
+                aircraft: this.aircraftRegistry.list().map(d => ({
+                    id: d.id, name: d.name, model: d.modelName, livery: d.liveryName, pylons: pylonsOf(d),
+                })),
                 defaultAircraftId: this.currentDef.id,
                 area: this.playArea.area.name,
                 centre: () => ({ ...this.mapCentre }),
@@ -4948,6 +4964,9 @@ export class Game {
                     this.navigateApp(missionUrl(id));
                 },
             });
+            this.loadoutPreview = new LoadoutPreview(
+                this.models, document.getElementById('container')!, (x, z) => this.drawnGroundHeightAt(x, z));
+            this.scene.add(this.loadoutPreview);
             editor.units.set(this.configService.unitSystem.getActive());
             this.configService.unitSystem.addChangeListener(units => editor.units.set(units));
             this.missionOverlay = new MissionOverlay(
@@ -4961,12 +4980,91 @@ export class Game {
         }
     }
 
+    /** The map is what the page shows: open, and not standing aside for the loadout view. */
+    private get mapDrawn(): boolean {
+        return this.mapView !== undefined && !this.loadoutPreview?.active;
+    }
+
+    /**
+     * Follow the editor's loadout tab: show the selected flight's aircraft at
+     * its start in place of the map while it is open, the map again after.
+     */
+    private syncLoadoutPreview(): void {
+        const preview = this.loadoutPreview;
+        const editor = this.missionEditor;
+        if (!preview || !editor) {
+            return;
+        }
+        preview.selectedPylon = editor.selectedPylon();
+        const f = editor.previewFlight();
+        if (f === this.loadoutPreviewOf) {
+            return;
+        }
+        this.loadoutPreviewOf = f;
+        if (!f) {
+            this.setLoadoutPreviewLook(false);
+            preview.hide();
+            return;
+        }
+        const def = this.aircraftRegistry.get(f.aircraftId) ?? this.currentDef;
+        void (async () => {
+            await this.preloadAircraftModels(def);
+            const pose = await this.missionPose(f.start, def, 0);
+            // Superseded by a later edit, or the tab or map closed meanwhile.
+            if (this.loadoutPreviewOf !== f || !this.mapView) {
+                return;
+            }
+            if (!pose) {
+                editor.status.set(`No runway ${f.start.kind === 'runway' ? f.start.designator : ''} here to stand the aircraft on.`);
+                return;
+            }
+            preview.show(def, { position: pose.position, heading: pose.heading }, f.loadout);
+            this.setLoadoutPreviewLook(true);
+        })();
+    }
+
+    /** True while the scene is drawn as the game draws it, for the loadout view. */
+    private loadoutPreviewLook = false;
+
+    /**
+     * The game's own look for the loadout view, or the map's back: what
+     * {@link enterMapView} turns off for the map, put back while it shows.
+     */
+    private setLoadoutPreviewLook(on: boolean): void {
+        if (on === this.loadoutPreviewLook) {
+            return;
+        }
+        this.loadoutPreviewLook = on;
+        const camera = this.playerCamera.main;
+        this.mapView?.setSuspended(on);
+        this.missionOverlay?.setShown(!on && this.mapView !== undefined);
+        setCoverUnderlay(!on);
+        setMapLod(!on);
+        setMapDetailScale(on ? 1 : this.mapDetailScale);
+        setLeafCoverFromM(on ? undefined : 1e9);
+        this.materials.setFog(on ? this.configService.techProfiles.getActive().fogQuality : FogQuality.NONE);
+        if (on) {
+            ATMOSPHERE_SHELL_UNIFORMS.uMapMode.value = 0;
+            this.fixedCameraUpdater.setStraightDown(undefined);
+            restoreMainCameraParameters(camera);
+        }
+    }
+
+    /** The loadout view's camera (the canvas is the pane right of the editor, as for the map). */
+    private placeLoadoutPreviewCamera(): void {
+        const pose = this.loadoutPreview!.cameraPose(this._fixedCameraPos);
+        this.fixedCameraUpdater.setPose(pose.position, pose.headingDeg, pose.pitchDeg);
+    }
+
     /** Undo {@link enterMapView}; the caller decides what the game does next. */
     private exitMapView(): void {
         const map = this.mapView;
         if (!map) {
             return;
         }
+        this.loadoutPreview?.hide();
+        this.setLoadoutPreviewLook(false);
+        this.loadoutPreviewOf = undefined;
         this.mapView = undefined;
         map.close();
         this.missionOverlay?.setShown(false);
@@ -5167,6 +5265,7 @@ export class Game {
         this.missionTakeoffs = [];
         this.missionPlayer = undefined;
         this.player.waypointCue = undefined;
+        this.player.setLoadout(this.currentDef, undefined);
         this.mission = undefined;
         this.missionId = undefined;
     }
@@ -5244,6 +5343,11 @@ export class Game {
             }
             const route = await this.missionRoute(f);
             if (f.control === 'player') {
+                // Flown in the game's aircraft: the stores go on when that is the flight's airframe (any livery).
+                const chosen = this.aircraftRegistry.get(f.aircraftId);
+                const sameAirframe = chosen !== undefined
+                    && (chosen.modelName ?? chosen.name) === (def.modelName ?? def.name);
+                this.player.setLoadout(def, sameAirframe ? f.loadout : undefined);
                 this.player.reset(pose.position, pose.heading, {
                     velocity: pose.velocity, throttle: pose.throttle ?? 0, airborne: pose.airborne ?? false,
                 });
@@ -5276,6 +5380,7 @@ export class Game {
                 this.scene.add(ai);
                 this.missionAircraft.push(ai);
             }
+            ai.setLoadout(def, f.loadout);
             // loadAircraft's config swap clears the sim's collision mesh, and a
             // new slot never had a barricade hull: push both, as for the player.
             this.pushAircraftMeshes(simId, def);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { StoresRack } from '../../weapons/storesRack';
 import { PILOT_MODEL_URL, pilotSeatsForBody } from './pilotFit';
 import { FrameShift } from '../../terrain/geodesy';
 import { Palette } from '../../config/palettes/palette';
@@ -169,8 +170,17 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
         this.fx.ensureBound(this.modelBody.model);
     }
 
+    /** A mission flight's stores (missionEditor loadout), hung on `def`'s pylons. */
+    private stores: StoresRack | undefined;
+
+    /** Hang a loadout (store id by pylon id) on `def`, the airframe it is flying; undefined takes it off. */
+    setLoadout(def: FlyableAircraftDef, loadout: Readonly<Record<string, string>> | undefined): void {
+        (this.stores ??= new StoresRack(this.models)).set(def, loadout);
+    }
+
     /** Swap visual + FM to match the player's aircraft (same def, AI input). */
     loadAircraft(def: FlyableAircraftDef): void {
+        this.stores?.set(def, undefined);
         this.buildFromDef(def);
         this.flightModel.setAircraft(flightConfigWithArrestorHook(def));
         this.fx.ensureBound(this.modelBody.model);
@@ -577,6 +587,10 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
                 this.displayPosition, this.displayQuaternion, this.scale,
                 targetWidth, camera, palette,
                 SceneLayers.EntityFlats, SceneLayers.EntityVolumes, lists, lod);
+            if (lod === 0) {
+                this.stores?.render(this.displayPosition, this.displayQuaternion, this.scale,
+                    targetWidth, camera, lists, palette);
+            }
         }
 
         this.fx.addAfterburnerToRenderList(lists);

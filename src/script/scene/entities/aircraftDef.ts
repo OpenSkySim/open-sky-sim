@@ -76,6 +76,8 @@ interface AircraftAttachmentConfig {
     position: [number, number, number];
     /** Local +Z forward axis in body frame. */
     forward: [number, number, number];
+    /** The airframe's own empty, not one its mod's shared prefab carries for another (importer). */
+    own?: boolean;
 }
 
 /** Optional visual effects; omit fields to use auto-derived defaults. */

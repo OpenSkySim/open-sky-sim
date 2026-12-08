@@ -119,6 +119,8 @@ module.exports = (_env, argv) => ({
                 { from: 'assets/earth', to: 'assets/earth', noErrorOnMissing: true },
                 // Aircraft packs that ship with the game (src/script/state/builtinPacks.ts).
                 { from: 'assets/packs', to: 'assets/packs', noErrorOnMissing: true },
+                // Pylon stores (weapons/stores.ts).
+                { from: 'assets/stores', to: 'assets/stores', noErrorOnMissing: true },
                 // TERRAIN_DIR ships another tree under the same URL, e.g. one
                 // area cut out by tools/extract_area_tree.py.
                 ...(argv && argv.mode === 'production' && !process.env.TERRAIN_URL

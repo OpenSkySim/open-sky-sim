@@ -345,7 +345,7 @@ interface AircraftManifest {
     swingWings?: SwingWingsConfig | null;
     tailhook?: AircraftTailhookConfig | null;
     fx?: { wingtips?: [[number, number, number], [number, number, number]] | null; nozzles?: [number, number, number][] | null; nozzleRadius?: number | null };
-    attachments?: { name: string; position: [number, number, number]; forward: [number, number, number] }[] | null;
+    attachments?: { name: string; position: [number, number, number]; forward: [number, number, number]; own?: boolean }[] | null;
     cockpitOffset?: [number, number, number];
     pilotSeats?: [number, number, number][] | null;
     spawn?: { offset?: number; rotation?: number; dotColors?: [number, number, number] };

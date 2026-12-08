@@ -4,11 +4,20 @@ import { defaultAiPersonality } from '../ai/tunable/aiPersonality';
 import { MAX_FLIGHTS } from './flightPlan';
 import { MissionEditor, MissionEditorHost, RunwayEnd, parseTypedNumber } from './missionEditor';
 
+const PYLONS = [
+    { id: 'p1', label: '1 · left', position: [3, -0.3, 0] as [number, number, number] },
+    { id: 'p2', label: '2 · right', position: [-3, -0.3, 0] as [number, number, number] },
+];
+
 const RUNWAY: RunwayEnd = { airfield: 'EDDB', designator: '25L', lat: 52.36, lon: 13.51 };
 
 function editor(): MissionEditor {
     const host: MissionEditorHost = {
-        aircraft: [{ id: 'f16', name: 'F-16' }],
+        aircraft: [
+            { id: 'f16', name: 'F-16', pylons: [] },
+            { id: 'su25', name: 'Su-25 (Grey)', model: 'Su-25', livery: 'Grey', pylons: PYLONS },
+            { id: 'su25b', name: 'Su-25 (Blue)', model: 'Su-25', livery: 'Blue', pylons: PYLONS },
+        ],
         defaultAircraftId: 'f16',
         area: 'DACH',
         centre: () => ({ lat: 52.4, lon: 13.06 }),
@@ -20,6 +29,49 @@ function editor(): MissionEditor {
 }
 
 describe('MissionEditor', () => {
+    it('lists one entry per airframe and its liveries as skins', () => {
+        const e = editor();
+        assert.deepEqual(e.airframes().map(a => a.id), ['f16', 'su25']);
+        assert.deepEqual(e.liveriesOf('su25b').map(a => a.id), ['su25', 'su25b']);
+    });
+
+    it('keeps the loadout across skins of an airframe and drops it for another airframe', () => {
+        const e = editor();
+        e.addFlight();
+        e.setAircraft(0, 'su25');
+        e.setStore(0, 'p1', 'r60');
+        e.setAircraft(0, 'su25b');
+        assert.deepEqual(e.mission().flights[0].loadout, { p1: 'r60' });
+        e.setAircraft(0, 'f16');
+        assert.equal(e.mission().flights[0].loadout, undefined);
+    });
+
+    it('fills, empties and cleans pylons', () => {
+        const e = editor();
+        e.addFlight();
+        e.setAircraft(0, 'su25');
+        e.fillLoadout(0, 'r73');
+        assert.deepEqual(e.mission().flights[0].loadout, { p1: 'r73', p2: 'r73' });
+        e.setStore(0, 'p1', undefined);
+        assert.deepEqual(e.mission().flights[0].loadout, { p2: 'r73' });
+        e.setStore(0, 'p2', undefined);
+        assert.equal(e.mission().flights[0].loadout, undefined);
+        e.fillLoadout(0, 'r73');
+        e.fillLoadout(0, undefined);
+        assert.equal(e.mission().flights[0].loadout, undefined);
+        assert.deepEqual(e.errors(), []);
+    });
+
+    it('previews the selected flight only while its loadout tab is open', () => {
+        const e = editor();
+        e.addFlight();
+        assert.equal(e.previewFlight(), undefined);
+        e.tab.set('loadout');
+        assert.equal(e.previewFlight(), e.mission().flights[0]);
+        e.setStore(0, 'p1', 'r60');
+        assert.equal(e.previewFlight()?.loadout?.p1, 'r60');
+    });
+
     it('makes the first flight the player and the next ones AI', () => {
         const e = editor();
         e.addFlight();

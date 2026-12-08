@@ -5,10 +5,12 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSliderModule } from '@angular/material/slider';
+import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AI_PERSONALITY_PRESETS } from '../../ai/tunable/aiPersonality';
 import { AI_PERSONALITY_SLIDERS, AI_PILOT_MODEL_OPTIONS, AiPersonalitySlider } from '../ai/aiPilotChoices';
 import { AltitudeRef, Flight, FlightControl, FlightEndpoint, FlightSide, MAX_ALT_M, MAX_FLIGHTS, MAX_SPEED_MPS } from '../../mission/flightPlan';
+import { STORES } from '../../weapons/stores';
 import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumber, speedUnit } from '../../mission/missionEditor';
 
 /**
@@ -20,7 +22,7 @@ import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumb
 @Component({
     selector: 'rfs-mission-panel',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatButtonModule, MatButtonToggleModule, MatFormFieldModule, MatInputModule, MatSelectModule, MatSliderModule, MatTooltipModule],
+    imports: [MatButtonModule, MatButtonToggleModule, MatFormFieldModule, MatInputModule, MatSelectModule, MatSliderModule, MatTabsModule, MatTooltipModule],
     // Fills the map's left pane (mapView.ts --map-split), scrolling on its own.
     host: { class: 'fixed inset-y-0 left-0 block w-[var(--map-split)] overflow-y-auto text-white/90' },
     template: `
@@ -66,7 +68,7 @@ import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumb
     }
 
     <nav class="flex flex-wrap items-center gap-1" aria-label="Breadcrumb">
-        <button mat-button type="button" [disabled]="view() === 'flights'" (click)="level.set('flights')">Flights</button>
+        <button mat-button type="button" [disabled]="view() === 'flights'" (click)="level.set('flights'); e.tab.set('waypoints')">Flights</button>
         @if (view() !== 'flights') {
             <span class="opacity-50">›</span>
             <button mat-button type="button" disabled>{{ flight()!.name }}</button>
@@ -98,9 +100,11 @@ import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumb
             </mat-form-field>
             <mat-form-field class="w-full" subscriptSizing="dynamic">
                 <mat-label>Aircraft</mat-label>
-                <mat-select [value]="f.aircraftId" (selectionChange)="e.updateFlight(i, { aircraftId: $event.value })">
-                    @for (a of e.host.aircraft; track a.id) {
-                        <mat-option [value]="a.id">{{ a.name }}</mat-option>
+                @let current = e.aircraftOf(f.aircraftId);
+                <mat-select [value]="current ? (current.model ?? current.name) : f.aircraftId">
+                    @for (a of e.airframes(); track a.id) {
+                        <mat-option [value]="a.model ?? a.name"
+                            (onSelectionChange)="$event.isUserInput && $event.source.selected && pickAirframe(i, a.id)">{{ a.model ?? a.name }}</mat-option>
                     }
                 </mat-select>
             </mat-form-field>
@@ -150,7 +154,10 @@ import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumb
                 }
             }
 
-            <h3 class="m-0 mt-2 text-sm font-medium opacity-80">Waypoints</h3>
+            <mat-tab-group mat-stretch-tabs="false" animationDuration="0ms" [selectedIndex]="e.tab() === 'loadout' ? 1 : 0"
+                (selectedIndexChange)="e.tab.set($event === 1 ? 'loadout' : 'waypoints')">
+            <mat-tab label="Waypoints">
+            <div class="flex flex-col gap-3 pt-3">
             @let last = f.waypoints.length - 1;
             <fieldset class="flex flex-col gap-2 rounded border border-white/20 p-2 pt-1"
                 [class.bg-cyan-400/15]="e.selectedPoint() === 'start'" [style.border-color]="e.selectedPoint() === 'start' ? selectedColour : null" (click)="e.selectPoint(i, 'start')">
@@ -275,6 +282,64 @@ import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumb
                     </div>
                 </fieldset>
             }
+            </div>
+            </mat-tab>
+
+            <mat-tab label="Weapons / skin">
+            <div class="flex flex-col gap-3 pt-3">
+                @let liveries = e.liveriesOf(f.aircraftId);
+                @if (liveries.length > 1) {
+                    <mat-form-field class="w-full" subscriptSizing="dynamic">
+                        <mat-label>Skin</mat-label>
+                        <mat-select [value]="f.aircraftId" (selectionChange)="e.setAircraft(i, $event.value)">
+                            @for (a of liveries; track a.id) {
+                                <mat-option [value]="a.id">{{ a.livery ?? a.name }}</mat-option>
+                            }
+                        </mat-select>
+                    </mat-form-field>
+                } @else {
+                    <p class="m-0 text-xs opacity-70">This aircraft has one skin.</p>
+                }
+                @if (f.control === 'player') {
+                    <p class="m-0 text-xs opacity-70">The player's flight is flown in the aircraft picked in the game; its skin and stores apply when that is this airframe.</p>
+                }
+
+                @let pylons = e.aircraftOf(f.aircraftId)?.pylons ?? [];
+                @if (pylons.length === 0) {
+                    <p class="m-0 text-xs opacity-70">This aircraft has no pylons.</p>
+                } @else {
+                    <div class="flex items-center gap-2">
+                        <h3 class="m-0 flex-1 text-sm font-medium opacity-80">Pylons</h3>
+                        <mat-form-field class="w-44" subscriptSizing="dynamic">
+                            <mat-label>Fill all</mat-label>
+                            <mat-select #fill (selectionChange)="e.fillLoadout(i, $event.value); fill.value = undefined">
+                                @for (s of stores; track s.id) {
+                                    <mat-option [value]="s.id">{{ s.name }}</mat-option>
+                                }
+                            </mat-select>
+                        </mat-form-field>
+                        <button mat-stroked-button type="button" [disabled]="!f.loadout" (click)="e.fillLoadout(i, undefined)">Clean</button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        @for (p of pylons; track p.id) {
+                            <mat-form-field subscriptSizing="dynamic" (click)="e.selectedPylon.set(p.id)"
+                                class="rounded" [class.bg-cyan-400/15]="e.selectedPylon() === p.id">
+                                <mat-label>{{ p.label }}</mat-label>
+                                <mat-select [value]="f.loadout?.[p.id] ?? ''" (openedChange)="$event && e.selectedPylon.set(p.id)"
+                                    (selectionChange)="e.setStore(i, p.id, $event.value || undefined)">
+                                    <mat-option value="">Empty</mat-option>
+                                    @for (s of stores; track s.id) {
+                                        <mat-option [value]="s.id">{{ s.name }}</mat-option>
+                                    }
+                                </mat-select>
+                            </mat-form-field>
+                        }
+                    </div>
+                    <p class="m-0 text-xs opacity-60">Stores are carried for show: the sim fires guns only.</p>
+                }
+            </div>
+            </mat-tab>
+            </mat-tab-group>
     }
 </div>
 `,
@@ -297,6 +362,7 @@ export class MissionPanel {
     readonly pilotModels = AI_PILOT_MODEL_OPTIONS;
     readonly presets = AI_PERSONALITY_PRESETS;
     readonly sliders = AI_PERSONALITY_SLIDERS;
+    readonly stores = STORES;
     /** Breadcrumb level: the flight list, or one flight with its waypoints. */
     readonly level = signal<'flights' | 'flight'>('flights');
     readonly flight = computed(() => this.editor().mission().flights[this.editor().selected()]);
@@ -328,8 +394,18 @@ export class MissionPanel {
         this.level.set('flight');
     }
 
+    /** Another airframe, in its first livery; the airframe flown already keeps its livery. */
+    pickAirframe(i: number, id: string): void {
+        const e = this.editor();
+        const f = e.mission().flights[i];
+        if (f && !e.liveriesOf(f.aircraftId).some(a => a.id === id)) {
+            e.setAircraft(i, id);
+        }
+    }
+
     aircraftName(id: string): string {
-        return this.editor().host.aircraft.find(a => a.id === id)?.name ?? id;
+        const a = this.editor().aircraftOf(id);
+        return a ? (a.livery ? `${a.model ?? a.name} (${a.livery})` : a.model ?? a.name) : id;
     }
 
     /**

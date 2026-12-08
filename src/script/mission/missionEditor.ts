@@ -7,6 +7,23 @@ import * as store from './missionStore';
 import { AiPersonality, clampAiPersonality } from '../ai/tunable/aiPersonality';
 import { missionUrl } from '../state/appRoute';
 import { UnitSystems } from '../state/gameDefs';
+import { Pylon } from '../weapons/pylons';
+
+/** The flight panel's tabs: its route over the map, or what it carries over a view of the aircraft. */
+export type FlightTab = 'waypoints' | 'loadout';
+
+/** An aircraft the editor offers: one livery of an airframe. */
+export interface EditorAircraft {
+    /** FlyableAircraftDef id. */
+    id: string;
+    name: string;
+    /** The airframe's name, the same for all its liveries; absent: `name`. */
+    model?: string;
+    /** This livery's name; absent: the airframe has one. */
+    livery?: string;
+    /** Its pylons (weapons/pylons.ts), the same for every livery. */
+    pylons: readonly Pylon[];
+}
 
 /** What a click on the map does: add a waypoint to the selected flight, or set its start or landing. */
 export type PickMode = 'waypoint' | 'start' | 'land';
@@ -49,7 +66,7 @@ export interface RunwayEnd {
 /** What the editor needs from the game page it runs in. */
 export interface MissionEditorHost {
     /** Aircraft that can be picked, by FlyableAircraftDef id. */
-    aircraft: ReadonlyArray<{ id: string; name: string }>;
+    aircraft: ReadonlyArray<EditorAircraft>;
     /** The one flown when nothing else is chosen. */
     defaultAircraftId: string;
     /** The terrain area the page shows. */
@@ -84,6 +101,16 @@ export class MissionEditor {
     readonly errors = computed(() => validateMission(this.mission()));
     /** The settings' unit system, which altitudes and speeds are shown and typed in. */
     readonly units = signal(UnitSystems.METRIC);
+    /** The selected flight's tab in the panel. */
+    readonly tab = signal<FlightTab>('waypoints');
+    /** The pylon picked in the loadout tab, marked in the preview. */
+    readonly selectedPylon = signal<string | undefined>(undefined);
+    /**
+     * The flight the game shows standing at its start instead of the map:
+     * the selected one while its loadout tab is open.
+     */
+    readonly previewFlight = computed<Flight | undefined>(() =>
+        this.tab() === 'loadout' ? this.mission().flights[this.selected()] : undefined);
 
     /** A new point's altitude and speed: round numbers in the units shown. */
     private get defaultAltM(): number {
@@ -138,7 +165,81 @@ export class MissionEditor {
         if (i !== this.selected()) {
             this.selected.set(i);
             this.selectedPoint.set(undefined);
+            this.selectedPylon.set(undefined);
         }
+    }
+
+    /** The aircraft entry of a def id, if the host offers it. */
+    aircraftOf(id: string): EditorAircraft | undefined {
+        return this.host.aircraft.find(a => a.id === id);
+    }
+
+    /** The liveries of the airframe `id` is one of (just it, when it has one). */
+    liveriesOf(id: string): EditorAircraft[] {
+        const a = this.aircraftOf(id);
+        return a ? this.host.aircraft.filter(o => (o.model ?? o.name) === (a.model ?? a.name)) : [];
+    }
+
+    /** One entry per airframe, its first livery, in the host's order. */
+    airframes(): EditorAircraft[] {
+        const seen = new Set<string>();
+        return this.host.aircraft.filter(a => {
+            const key = a.model ?? a.name;
+            if (seen.has(key)) {
+                return false;
+            }
+            seen.add(key);
+            return true;
+        });
+    }
+
+    /**
+     * Flight i flies `aircraftId`. Another livery of the same airframe keeps
+     * the loadout; another airframe drops it, its pylons being other ones.
+     */
+    setAircraft(i: number, aircraftId: string): void {
+        const before = this.aircraftOf(this.mission().flights[i]?.aircraftId ?? '');
+        const after = this.aircraftOf(aircraftId);
+        const same = before && after && (before.model ?? before.name) === (after.model ?? after.name);
+        this.edit(m => {
+            m.flights[i].aircraftId = aircraftId;
+            if (!same) {
+                delete m.flights[i].loadout;
+            }
+        });
+        if (!same) {
+            this.selectedPylon.set(undefined);
+        }
+    }
+
+    /** Hang `storeId` on flight i's pylon, or empty it with undefined. */
+    setStore(i: number, pylonId: string, storeId: string | undefined): void {
+        this.edit(m => {
+            const f = m.flights[i];
+            const l = { ...f.loadout };
+            if (storeId) {
+                l[pylonId] = storeId;
+            } else {
+                delete l[pylonId];
+            }
+            if (Object.keys(l).length > 0) {
+                f.loadout = l;
+            } else {
+                delete f.loadout;
+            }
+        });
+    }
+
+    /** Every pylon of flight i's aircraft carries `storeId`; undefined: none carries anything. */
+    fillLoadout(i: number, storeId: string | undefined): void {
+        const pylons = this.aircraftOf(this.mission().flights[i]?.aircraftId ?? '')?.pylons ?? [];
+        this.edit(m => {
+            if (storeId && pylons.length > 0) {
+                m.flights[i].loadout = Object.fromEntries(pylons.map(p => [p.id, storeId]));
+            } else {
+                delete m.flights[i].loadout;
+            }
+        });
     }
 
     selectPoint(i: number, j: SelectedPoint | undefined): void {

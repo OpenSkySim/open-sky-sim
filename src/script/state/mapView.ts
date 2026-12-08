@@ -167,6 +167,30 @@ export class MapView {
         (globalThis as Record<string, unknown>).__mapView = this;
     }
 
+    /**
+     * Open but standing aside: the page shows something else (the mission
+     * editor's loadout view), the map's own elements are hidden and it takes
+     * no input until this is cleared.
+     */
+    private suspended = false;
+
+    setSuspended(on: boolean): void {
+        if (on === this.suspended) {
+            return;
+        }
+        this.suspended = on;
+        if (!this.shown) {
+            return;
+        }
+        for (const p of this.parts) {
+            p.style.display = on ? 'none' : '';
+        }
+        this.marker.classList.toggle('hidden', on || !this.aircraft);
+        if (!on) {
+            this.viewVersion++;
+        }
+    }
+
     get isOpen(): boolean {
         return this.shown;
     }
@@ -194,6 +218,7 @@ export class MapView {
     /** Hide it and give the page back to the game; its state is read again on the next open. */
     close(): void {
         this.shown = false;
+        this.suspended = false;
         window.clearTimeout(this.urlTimer);
         document.body.classList.remove('map-view');
         for (const p of this.parts) {
@@ -251,6 +276,9 @@ export class MapView {
 
     /** True when the key was the map's; the caller then stops it going further. */
     handleKey(event: KeyboardEvent): boolean {
+        if (this.suspended) {
+            return false;
+        }
         const c = this.host.container;
         const step = Math.min(c.clientWidth, c.clientHeight) * KEY_PAN_FRACTION;
         switch (event.code) {
@@ -368,7 +396,7 @@ export class MapView {
             }
         });
         c.addEventListener('pointerdown', e => {
-            if (!this.shown) {
+            if (!this.shown || this.suspended) {
                 return;
             }
             c.setPointerCapture(e.pointerId);
@@ -380,7 +408,7 @@ export class MapView {
             }
         });
         c.addEventListener('pointermove', e => {
-            if (!this.shown) {
+            if (!this.shown || this.suspended) {
                 return;
             }
             this.showCursor(...local(e));
@@ -417,7 +445,7 @@ export class MapView {
         c.addEventListener('pointerup', release);
         c.addEventListener('pointercancel', release);
         c.addEventListener('wheel', e => {
-            if (!this.shown) {
+            if (!this.shown || this.suspended) {
                 return;
             }
             e.preventDefault();
@@ -426,7 +454,7 @@ export class MapView {
             this.zoomAt(Math.pow(WHEEL_ZOOM_PER_100PX, -dy / 100), ...local(e));
         }, { passive: false });
         c.addEventListener('dblclick', e => {
-            if (!this.shown) {
+            if (!this.shown || this.suspended) {
                 return;
             }
             const at = this.onGroundDoubleClick && this.geodeticAtPage(e.clientX, e.clientY);

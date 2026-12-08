@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { StoresRack } from '../../weapons/storesRack';
 import { PILOT_MODEL_URL, pilotSeatsForBody } from './pilotFit';
 import { FrameShift } from '../../terrain/geodesy';
 import { AudioClip } from '../../audio/audioSystem';
@@ -441,8 +442,17 @@ export class PlayerEntity implements Entity {
         });
     }
 
+    /** A mission flight's stores (missionEditor loadout), hung on `def`'s pylons. */
+    private stores: StoresRack | undefined;
+
+    /** Hang a loadout (store id by pylon id) on `def`, the airframe it is flying; undefined takes it off. */
+    setLoadout(def: FlyableAircraftDef, loadout: Readonly<Record<string, string>> | undefined): void {
+        (this.stores ??= new StoresRack(this.models)).set(def, loadout);
+    }
+
     /** Swap the visual aircraft at runtime (flight model swapped separately). */
     loadAircraft(def: FlyableAircraftDef): void {
+        this.stores?.set(def, undefined);
         this.buildFromDef(def);
         this.fx.ensureBound(this.modelBody.model);
     }
@@ -1046,6 +1056,10 @@ export class PlayerEntity implements Entity {
                     this.displayPosition, this.displayQuaternion, this.obj.scale,
                     targetWidth, camera, palette,
                     SceneLayers.EntityFlats, SceneLayers.EntityVolumes, lists, lod);
+                if (lod === 0) {
+                    this.stores?.render(this.displayPosition, this.displayQuaternion, this.obj.scale,
+                        targetWidth, camera, lists, palette);
+                }
             }
 
             this.fx.addAfterburnerToRenderList(lists);

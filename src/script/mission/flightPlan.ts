@@ -85,6 +85,11 @@ export interface Flight {
     waypoints: Waypoint[];
     /** Omitted: the flight holds at its last waypoint. */
     land?: FlightEndpoint;
+    /**
+     * What hangs on each pylon: store id (weapons/stores.ts) by pylon id
+     * (weapons/pylons.ts). Omitted or a pylon left out: nothing on it.
+     */
+    loadout?: Record<string, string>;
 }
 
 export interface Mission {
@@ -124,6 +129,28 @@ export function normalizeHeadingDeg(deg: number): number {
 }
 
 /** Errors in `m`, empty when it is a mission this build can fly. */
+/** Most pylons any airframe has; a loadout with more entries is not one of ours. */
+export const MAX_PYLONS = 32;
+const LOADOUT_KEY_RE = /^[a-z0-9_-]{1,32}$/i;
+
+function checkLoadout(l: unknown, at: string, fail: (where: string, what: string) => void): void {
+    if (!isObject(l)) {
+        fail(at, 'not an object');
+        return;
+    }
+    const entries = Object.entries(l);
+    if (entries.length > MAX_PYLONS) {
+        fail(at, `more than ${MAX_PYLONS} pylons`);
+    }
+    for (const [pylon, store] of entries) {
+        if (!LOADOUT_KEY_RE.test(pylon)) {
+            fail(`${at}.${pylon}`, 'not a pylon id');
+        } else if (typeof store !== 'string' || !LOADOUT_KEY_RE.test(store)) {
+            fail(`${at}.${pylon}`, 'not a store id');
+        }
+    }
+}
+
 export function validateMission(m: unknown): string[] {
     const errors: string[] = [];
     const fail = (where: string, what: string): void => {
@@ -173,6 +200,9 @@ export function validateMission(m: unknown): string[] {
             checkPilot(f.pilot, `${at}.pilot`, fail);
         }
         checkEndpoint(f.start, `${at}.start`, fail);
+        if (f.loadout !== undefined) {
+            checkLoadout(f.loadout, `${at}.loadout`, fail);
+        }
         if (f.land !== undefined) {
             checkEndpoint(f.land, `${at}.land`, fail);
         }
