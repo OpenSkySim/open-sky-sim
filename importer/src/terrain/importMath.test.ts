@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
     BAKE_ZOOM, bakeTiles, blockedReason, crossesAntimeridian, latToWorld, lonToWorld, TILE_PX, worldToLat,
-    worldToLon, wrapLon, threadLine, waitingShare, rate,
+    worldToLon, wrapLon, threadLine, waitingShare, rate, leafBox, fitZoom, gameMapUrl,
 } from './importMath';
 
 describe('Web Mercator', () => {
@@ -87,4 +87,27 @@ it('a network rate reads in kB/s or MB/s', () => {
     assert.equal(rate(0), '0 kB/s');
     assert.equal(rate(45_600), '46 kB/s');
     assert.equal(rate(12_340_000), '12.3 MB/s');
+});
+
+describe('the import progress views', () => {
+    it('a leaf is a plate carree square of 180 / 2^z degrees', () => {
+        const b = leafBox(4400, 852, 12);
+        const span = 180 / 4096;
+        assert.ok(Math.abs(b.west - (4400 * span - 180)) < 1e-9 && Math.abs(b.east - b.west - span) < 1e-12);
+        assert.ok(Math.abs(b.north - (90 - 852 * span)) < 1e-9 && Math.abs(b.north - b.south - span) < 1e-12);
+    });
+    it('fits a box into the view at the deepest zoom that holds it', () => {
+        const berlin = { west: 12.2168, south: 51.1963, east: 14.7217, north: 52.6905 };
+        const z = fitZoom(berlin, 800, 600);
+        const w = (zz: number) => lonToWorld(berlin.east, zz) - lonToWorld(berlin.west, zz);
+        assert.ok(w(z) <= 720 && w(z + 1) > 720 || latToWorld(berlin.south, z + 1) - latToWorld(berlin.north, z + 1) > 540);
+        assert.equal(fitZoom({ west: -170, south: -80, east: 170, north: 80 }, 100, 100), 2, 'never out past MIN_ZOOM');
+    });
+    it('opens the game map on the box, its width filling the frame', () => {
+        const url = gameMapUrl('http://localhost:8020', { west: 13, south: 52, east: 14, north: 53 }, 1000);
+        assert.ok(url.startsWith('http://localhost:8020/index.html?map=1&mpp='));
+        assert.ok(url.includes('&split=0&@52.500000,13.500000,10000a,0h,0t'));
+        const mpp = Number(/mpp=([\d.e+]+)/.exec(url)![1]);
+        assert.ok(Math.abs(mpp - 111_320 * Math.cos(52.5 * Math.PI / 180) / 1000) < 0.5);
+    });
 });

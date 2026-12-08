@@ -10,7 +10,8 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { AreaImportService } from './areaImportService';
 import { ConfirmDeleteArea, ConfirmDeleteAreaData } from './confirmDeleteArea';
-import { describeBox, gb, rate, threadLine, waitingShare } from './importMath';
+import { GameMap } from './gameMap';
+import { STAGE_COLOURS, describeBox, gb, rate, threadLine, waitingShare } from './importMath';
 import { TerrainMap } from './terrainMap';
 
 /**
@@ -22,7 +23,7 @@ import { TerrainMap } from './terrainMap';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         MatButtonModule, MatChipsModule, MatFormFieldModule, MatInputModule,
-        MatProgressBarModule, ClipboardModule, TerrainMap,
+        MatProgressBarModule, ClipboardModule, TerrainMap, GameMap,
     ],
     host: { class: 'flex min-h-0 flex-1 flex-col' },
     template: `
@@ -40,13 +41,40 @@ import { TerrainMap } from './terrainMap';
              The h-full chain stretches Material's wrappers to the space left; the text
              areas' own size and font are inline, as Material's rules outrank utilities. -->
         <div class="flex min-h-0 flex-1 gap-3">
-            <mat-form-field appearance="outline" subscriptSizing="dynamic"
-                class="min-h-0 min-w-0 flex-[2] [&_.mat-mdc-form-field-flex]:h-full [&_.mat-mdc-form-field-infix]:h-full [&_.mat-mdc-text-field-wrapper]:h-full">
-                <mat-label>Log</mat-label>
-                <textarea #log matInput readonly aria-label="Import log"
-                    style="height: 100%; resize: none; font: 12px/1.4 ui-monospace, Consolas, monospace"
-                    [value]="service.log()" (scroll)="onLogScroll($event)"></textarea>
-            </mat-form-field>
+            <div class="flex min-h-0 min-w-0 flex-[2] flex-col gap-2">
+                <div class="flex gap-1" role="tablist" aria-label="Import view">
+                    @for (p of panels; track p.id) {
+                        <button type="button" role="tab" [attr.aria-selected]="panel() === p.id" mat-button
+                            [style.background]="panel() === p.id ? 'var(--mat-sys-secondary-container)' : null"
+                            (click)="panel.set(p.id)">{{ p.label }}</button>
+                    }
+                </div>
+                @switch (panel()) {
+                    @case ('log') {
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic"
+                            class="min-h-0 min-w-0 flex-1 [&_.mat-mdc-form-field-flex]:h-full [&_.mat-mdc-form-field-infix]:h-full [&_.mat-mdc-text-field-wrapper]:h-full">
+                            <mat-label>Log</mat-label>
+                            <textarea #log matInput readonly aria-label="Import log"
+                                style="height: 100%; resize: none; font: 12px/1.4 ui-monospace, Consolas, monospace"
+                                [value]="service.log()" (scroll)="onLogScroll($event)"></textarea>
+                        </mat-form-field>
+                    }
+                    @case ('progress') {
+                        <rfs-terrain-map [fitFocus]="true" />
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" aria-label="Stage colours">
+                            @for (name of stageNames(); track name; let i = $index) {
+                                <span class="flex items-center gap-1">
+                                    <span class="inline-block size-3 rounded-sm border border-white/30" [style.background]="stageColours[i]"></span>{{ name }}
+                                </span>
+                            }
+                            <span class="opacity-70">· the last stage each z12 leaf has; leaves without buildings end at graded</span>
+                        </div>
+                    }
+                    @case ('game') {
+                        <rfs-game-map />
+                    }
+                }
+            </div>
 
             <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
                 <section aria-label="Performance" class="flex flex-col gap-2">
@@ -162,6 +190,14 @@ export class TerrainImporter {
     /** The copy button says so once it has. */
     private readonly satLogRef = viewChild<ElementRef<HTMLTextAreaElement>>('satLog');
     readonly copied = signal(false);
+    /** What fills the log's place while a job runs: its log, the progress map or the game's map. */
+    readonly panel = signal<'log' | 'progress' | 'game'>('log');
+    readonly panels = [
+        { id: 'log', label: 'Log' }, { id: 'progress', label: 'Progress map' }, { id: 'game', label: 'Game map' },
+    ] as const;
+    readonly stageColours = STAGE_COLOURS;
+    readonly stageNames = computed(() => this.service.tileStages()?.stages
+        ?? ['heights', 'map data', 'mesh', 'roads', 'graded', 'buildings']);
     /** Whether the log was scrolled to its end when last scrolled. */
     private followTail = true;
 

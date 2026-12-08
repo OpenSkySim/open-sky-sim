@@ -173,3 +173,51 @@ export function describeBox(b: Box): string {
         + `${b.east.toFixed(4)},${b.north.toFixed(4)}`;
     return `${where}  —  ${km.w.toFixed(0)} x ${km.h.toFixed(0)} km, ~${bakeTiles(b)} terrain tiles`;
 }
+
+/** How far each z12 leaf of a box got (tools/importer_server.ts /api/tile-stages, tools/tileStages.ts). */
+export interface TileStages {
+    z: number;
+    /** The stages in import order: heights, map data, mesh, roads, graded, buildings. */
+    stages: string[];
+    /** [x, y, index into stages] of every leaf past the first stage. */
+    tiles: Array<[number, number, number]>;
+}
+
+/** Each stage's colour on the progress map, in order: cool while the data comes in, green once built. */
+export const STAGE_COLOURS = [
+    'rgba(150, 150, 150, 0.45)', 'rgba(170, 120, 255, 0.45)', 'rgba(255, 200, 60, 0.45)',
+    'rgba(255, 140, 40, 0.5)', 'rgba(80, 200, 255, 0.5)', 'rgba(60, 220, 120, 0.55)',
+];
+
+/** A bake leaf's lon/lat box: plate carrée, 180 / 2^z degrees a side, x from -180, y from +90. */
+export function leafBox(x: number, y: number, z: number): Box {
+    const span = 180 / (1 << z);
+    const west = x * span - 180;
+    const north = 90 - y * span;
+    return { west, east: west + span, north, south: north - span };
+}
+
+/** The deepest zoom, within MIN_ZOOM..MAX_ZOOM, at which `box` fits a w x h view with a margin. */
+export function fitZoom(box: Box, w: number, h: number): number {
+    for (let z = MAX_ZOOM; z > MIN_ZOOM; z--) {
+        const bw = lonToWorld(box.east, z) - lonToWorld(box.west, z);
+        const bh = latToWorld(box.south, z) - latToWorld(box.north, z);
+        if (bw <= w * 0.9 && bh <= h * 0.9) {
+            return z;
+        }
+    }
+    return MIN_ZOOM;
+}
+
+/**
+ * The game's map page (src/script/state/mapView.ts mapViewUrl) on the game
+ * server at `base`, centred on `box` and zoomed so its width fills `widthPx`,
+ * without the map's empty left pane.
+ */
+export function gameMapUrl(base: string, box: Box, widthPx: number): string {
+    const lat = (box.south + box.north) / 2;
+    const lon = (box.west + box.east) / 2;
+    const widthM = (box.east - box.west) * 111_320 * Math.cos(lat * Math.PI / 180);
+    const mpp = Math.max(0.5, widthM / Math.max(1, widthPx));
+    return `${base}/index.html?map=1&mpp=${mpp.toPrecision(4)}&split=0&@${lat.toFixed(6)},${lon.toFixed(6)},10000a,0h,0t`;
+}

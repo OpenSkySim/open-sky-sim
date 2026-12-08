@@ -1,9 +1,9 @@
 import {
-    AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, OnDestroy, effect, inject, viewChild,
+    AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, OnDestroy, effect, inject, input, viewChild,
 } from '@angular/core';
 import { AreaImportService } from './areaImportService';
 import {
-    Box, MAX_ZOOM, MIN_ZOOM, TILE_PX, crossesAntimeridian, latToWorld, lonToWorld,
+    Box, MAX_ZOOM, MIN_ZOOM, STAGE_COLOURS, TILE_PX, crossesAntimeridian, fitZoom, latToWorld, leafBox, lonToWorld,
     worldToLat, worldToLon, wrapLon,
 } from './importMath';
 
@@ -39,12 +39,15 @@ export class TerrainMap implements AfterViewInit, OnDestroy {
     private observer: ResizeObserver | undefined;
     private dragging: { mode: 'pan' | 'box'; x: number; y: number } | undefined;
     private dragTo: { x: number; y: number } | undefined;
+    /** Open on the box the running job works on (service.focus), as the progress map does. */
+    readonly fitFocus = input(false);
 
     constructor() {
         effect(() => {
             this.service.areas();
             this.service.extracts();
             this.service.selection();
+            this.service.tileStages();
             this.draw();
         });
     }
@@ -59,6 +62,14 @@ export class TerrainMap implements AfterViewInit, OnDestroy {
         });
         this.observer.observe(canvas);
         this.resize();
+        const focus = this.service.focus();
+        if (this.fitFocus() && focus) {
+            const { w, h } = this.viewSize();
+            const view = this.service.view;
+            view.centreLon = (focus.west + focus.east) / 2;
+            view.centreLat = (focus.south + focus.north) / 2;
+            view.zoom = fitZoom(focus, w, h);
+        }
         this.draw();
     }
 
@@ -256,6 +267,21 @@ export class TerrainMap implements AfterViewInit, OnDestroy {
                 if (img) {
                     ctx.drawImage(img, tx * TILE_PX - o.x, ty * TILE_PX - o.y, TILE_PX, TILE_PX);
                 }
+            }
+        }
+
+        // How far each leaf of the running job got, one colour per stage.
+        const stages = this.service.tileStages();
+        if (stages) {
+            for (const [x, y, st] of stages.tiles) {
+                const b = leafBox(x, y, stages.z);
+                const a = this.lonLatToScreen(b.west, b.north);
+                const c = this.lonLatToScreen(b.east, b.south);
+                if (c.x < 0 || c.y < 0 || a.x > w || a.y > h) {
+                    continue;
+                }
+                ctx.fillStyle = STAGE_COLOURS[st] ?? STAGE_COLOURS[0];
+                ctx.fillRect(a.x, a.y, Math.max(1, c.x - a.x), Math.max(1, c.y - a.y));
             }
         }
 

@@ -33,6 +33,14 @@ const WHEEL_ZOOM_PER_100PX = Math.exp(0.15);
 /** A key press moves the view by this much of its shorter side. */
 const KEY_PAN_FRACTION = 0.25;
 const URL_WRITE_DELAY_MS = 400;
+/**
+ * The map in another page's frame (the terrain importer's game map): it may
+ * fill the frame (no empty left pane), and tells the page its address after
+ * each move, so a reload there - for tiles baked since - keeps the view.
+ */
+const EMBEDDED = typeof window !== 'undefined' && window.parent !== window;
+/** The message the embedding page gets: `{ type: MAP_VIEW_MESSAGE, url }`. */
+export const MAP_VIEW_MESSAGE = 'rfs-map-view';
 /** Tilt from straight down, degrees: 0 is the map, the top a view toward the horizon. */
 const MAX_TILT_DEG = 75;
 /** Degrees of tilt per pixel dragged with both buttons down. */
@@ -278,7 +286,7 @@ export class MapView {
 
     /** Neither side narrower than 15 %; the renderer and game resize from the container on 'resize'. */
     private setSplit(v: number): void {
-        this.split = Math.max(0.15, Math.min(0.85, v));
+        this.split = Math.max(EMBEDDED ? 0 : 0.15, Math.min(0.85, v));
         document.body.style.setProperty('--map-split', `${this.split * 100}%`);
         window.dispatchEvent(new Event('resize'));
     }
@@ -339,6 +347,9 @@ export class MapView {
             search = withParam(search, 'tilt', this.tiltDeg.toFixed(1));
             search = withParam(search, 'split', this.split.toFixed(2));
             history.replaceState(history.state, '', `${location.pathname}${search}${location.hash}`);
+            if (EMBEDDED) {
+                window.parent.postMessage({ type: MAP_VIEW_MESSAGE, url: location.href }, '*');
+            }
         }, URL_WRITE_DELAY_MS);
     }
 
