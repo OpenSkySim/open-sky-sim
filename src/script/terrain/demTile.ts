@@ -1,6 +1,7 @@
 /** PDM1 height-tile decode + sampling. */
 
 import { unzlibSync } from 'fflate';
+import { decodePdm2, isPdm2 } from './pdmFilter';
 
 const PDM_MAGIC = 0x314D4450; // 'PDM1' little-endian
 const PDM_NODATA = 0xFFFF;
@@ -19,7 +20,8 @@ export interface DemTile {
 
 /**
  * Decode a zlib-compressed PDM1 blob into a DemTile.
- * Accepts either the raw compressed bytes or an already-inflated payload.
+ * Accepts either the raw compressed bytes or an already-inflated payload,
+ * PDM1 or the hosted PDM2 (see pdmFilter.ts).
  */
 export function decodePdm(bytes: ArrayBuffer | Uint8Array): DemTile {
     const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -27,6 +29,10 @@ export function decodePdm(bytes: ArrayBuffer | Uint8Array): DemTile {
     if (raw.byteLength >= 4
         && raw[0] === 0x50 && raw[1] === 0x44 && raw[2] === 0x4d && raw[3] === 0x31) {
         payload = raw;
+    } else if (isPdm2(raw)) {
+        // The hosted form (tools/pack_terrain_br.mjs), Brotli already undone
+        // by the browser through Content-Encoding: br.
+        payload = decodePdm2(raw);
     } else {
         payload = unzlibSync(raw);
     }
