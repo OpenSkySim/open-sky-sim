@@ -27,6 +27,7 @@ import * as THREE from 'three';
 import { EnuBasis, ecefToEnu, geodeticToEcef } from './geodesy';
 import { TerrainManifest, TextureStreamManifest, textureTileUrl } from './manifest';
 import { PTX_FLAG_WATER, PTX_NO_DATA, PtxTile, decodePtx } from './ptx';
+import { decodePtx2, isPtx2 } from './ptxFilter';
 import { TileIndex } from './tileIndex';
 import { TileMeshes } from './tileMesh';
 import { LAND_TONE_BASE, TerrainTone } from './tones';
@@ -278,7 +279,8 @@ export class CoverTextures {
         this.store = spec === undefined ? undefined : new TileStore<PtxTile>({
             baseUrl: opts.baseUrl,
             url: (id) => textureTileUrl(opts.manifest, id.z, id.x, id.y, opts.baseUrl),
-            decode: (buf) => decodePtx(buf),
+            // The hosted copy ships PTX2 (ptxFilter.ts): a WebP to decode first.
+            decode: (buf) => (isPtx2(buf) ? decodePtx2(new Uint8Array(buf)).then(decodePtx) : decodePtx(buf)),
             sizeOf: (t) => t.texels.byteLength,
             maxBytes: COVER_TEXTURE_CACHE_BYTES,
             exists: (id) => this.has(id),

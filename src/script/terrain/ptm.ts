@@ -74,6 +74,7 @@
  * cut follows the terrain: sea stays coarse, relief refines.
  */
 
+import { decodePtm2, isPtm2 } from './meshFilter';
 import { CLASS_COUNT, TerrainTone } from './tones';
 
 export const PTM_MAGIC = 0x314d5450; // 'PTM1' little-endian
@@ -643,6 +644,12 @@ function checkPtmHeader(bytes: Uint8Array): void {
  */
 export function decodePtm(bytes: ArrayBuffer | Uint8Array): PtmTile {
     let raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    // The hosted copy ships PTM2 (meshFilter.ts): back to PTM1 first. That is
+    // the one per-vertex pass this format allows, and it runs where decodePtm
+    // does - on the decode workers (ptmDecoder.ts).
+    if (isPtm2(raw)) {
+        raw = decodePtm2(raw);
+    }
     // Typed-array views need their offsets aligned relative to the buffer
     // start, so a misaligned slice has to be copied once.
     if (raw.byteOffset % 4 !== 0) {

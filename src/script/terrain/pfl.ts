@@ -22,6 +22,8 @@
  *  region widths u16 x3/tri, border map u32 x2/pair, each section 4-aligned.
  */
 
+import { decodePfl2, isPfl2 } from './meshFilter';
+
 export const PFL_MAGIC = 0x314c4650; // 'PFL1' little-endian
 export const PFL_VERSION = 1;
 const HEADER_BYTES = 32;
@@ -101,6 +103,10 @@ export function encodePfl(tile: PflTile): Uint8Array {
 
 export function decodePfl(bytes: ArrayBuffer | Uint8Array): PflTile {
     let raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    // The hosted copy ships PFL2 (meshFilter.ts): back to PFL1 first.
+    if (isPfl2(raw)) {
+        raw = decodePfl2(raw);
+    }
     if (raw.byteOffset % 4 !== 0) {
         raw = new Uint8Array(raw);
     }
