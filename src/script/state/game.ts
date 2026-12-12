@@ -4150,7 +4150,7 @@ export class Game {
     /** Black clear behind terrain above the atmosphere threshold, and in the map. */
     private applySpaceClearColor(layers: RenderLayer[]): void {
         // The map is drawn on black, like space, whatever its height.
-        const inSpace = this.mapDrawn || (this.skyEntity !== undefined
+        const inSpace = this.mapDrawn || this.loadoutPreview?.active === true || (this.skyEntity !== undefined
             && !this.skyEntity.enabled
             && this.view !== PlayerViewState.SHOWCASE);
         for (let i = 0; i < layers.length; i++) {
@@ -4965,7 +4965,7 @@ export class Game {
                 },
             });
             this.loadoutPreview = new LoadoutPreview(
-                this.models, document.getElementById('container')!, (x, z) => this.drawnGroundHeightAt(x, z));
+                this.models, document.getElementById('container')!);
             this.scene.add(this.loadoutPreview);
             editor.units.set(this.configService.unitSystem.getActive());
             this.configService.unitSystem.addChangeListener(units => editor.units.set(units));
@@ -4996,6 +4996,7 @@ export class Game {
             return;
         }
         preview.selectedPylon = editor.selectedPylon();
+        preview.selectTwin = editor.symmetric();
         const f = editor.previewFlight();
         if (f === this.loadoutPreviewOf) {
             return;
@@ -5043,6 +5044,9 @@ export class Game {
         setMapDetailScale(on ? 1 : this.mapDetailScale);
         setLeafCoverFromM(on ? undefined : 1e9);
         this.materials.setFog(on ? this.configService.techProfiles.getActive().fogQuality : FogQuality.NONE);
+        // Only the aircraft, on black: no terrain, sky or weather round it.
+        const preview = this.loadoutPreview;
+        this.scene.setRenderFilter(on && preview ? entity => entity === preview : undefined);
         if (on) {
             ATMOSPHERE_SHELL_UNIFORMS.uMapMode.value = 0;
             this.fixedCameraUpdater.setStraightDown(undefined);
@@ -5052,7 +5056,7 @@ export class Game {
 
     /** The loadout view's camera (the canvas is the pane right of the editor, as for the map). */
     private placeLoadoutPreviewCamera(): void {
-        const pose = this.loadoutPreview!.cameraPose(this._fixedCameraPos);
+        const pose = this.loadoutPreview!.cameraPose(this._fixedCameraPos, this.playerCamera.main);
         this.fixedCameraUpdater.setPose(pose.position, pose.headingDeg, pose.pitchDeg);
     }
 

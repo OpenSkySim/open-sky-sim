@@ -32,6 +32,8 @@ export const KUZ_HANGAR_FLOOR_Y = 4.2;
 const DRAW_RANGE_M = 3000;
 /** Gear clip position for extended (aiAircraft.ts: t = 1). */
 const GEAR_DOWN = 1;
+/** Gear clip position for retracted, the bay doors shut. */
+const GEAR_UP = 0;
 
 /** The hangar's turntables (build_kuz_hangar.py TURNTABLES_Z, on the centreline): forward, aft. */
 export const KUZ_TURNTABLES: readonly { x: number; z: number }[] = [{ x: 5.3, z: -43 }, { x: 5.3, z: 53.75 }];
@@ -184,7 +186,8 @@ export class StaticAircraft {
     private readonly _v = new THREE.Vector3();
     private readonly _q = new THREE.Quaternion();
 
-    constructor(models: ModelManager, readonly def: FlyableAircraftDef) {
+    /** `gearDown` false: wheels in, as in flight (a gear model without a clip is then left off). */
+    constructor(models: ModelManager, readonly def: FlyableAircraftDef, gearDown = true) {
         this.rest = def.flight ? fm2GroundRestHeight(def.flight) : PLANE_DISTANCE_TO_GROUND;
         this.wheels = fittedGearPoints(def.id) ?? (def.flight ?? defaultFm2Config).gear.points;
         this.body = new LODHelper(models.getModel(def.body));
@@ -201,11 +204,14 @@ export class StaticAircraft {
         if (def.gear) {
             models.getModel(def.gear, (_, model) => {
                 const gear = new LODHelper(model);
-                if (def.gearAnimated ?? true) {
+                const animated = def.gearAnimated ?? true;
+                if (animated) {
                     gear.setPlaybackDuration(1);
-                    gear.setPlaybackPosition(GEAR_DOWN);
+                    gear.setPlaybackPosition(gearDown ? GEAR_DOWN : GEAR_UP);
                 }
-                this.gear = gear;
+                if (gearDown || animated) {
+                    this.gear = gear;
+                }
                 // A type nobody has flown yet still has the default legs: read its own.
                 if (fittedGearPoints(def.id) === undefined) {
                     const triangles = bakeCollisionMeshFromModel(model, undefined, 1)?.triangles;
@@ -225,16 +231,18 @@ export class StaticAircraft {
         });
     }
 
-    /** Draw it with its origin at `position`; the shadow lies at `shadowPosition`. */
+    /** Draw it with its origin at `position`; the shadow lies at `shadowPosition` (undefined: none). */
     render(
-        position: THREE.Vector3, quaternion: THREE.Quaternion, shadowPosition: THREE.Vector3,
+        position: THREE.Vector3, quaternion: THREE.Quaternion, shadowPosition: THREE.Vector3 | undefined,
         targetWidth: number, camera: THREE.Camera, lists: Map<string, THREE.Scene>, palette: Palette,
     ): void {
-        const shadow = this.fold >= 0.5 ? this.shadowFolded : this.shadowSpread;
-        shadow?.addToRenderList(
-            shadowPosition, quaternion, ONE,
-            targetWidth, camera, palette,
-            SceneLayers.EntityFX, SceneLayers.EntityFX, lists);
+        if (shadowPosition) {
+            const shadow = this.fold >= 0.5 ? this.shadowFolded : this.shadowSpread;
+            shadow?.addToRenderList(
+                shadowPosition, quaternion, ONE,
+                targetWidth, camera, palette,
+                SceneLayers.EntityFX, SceneLayers.EntityFX, lists);
+        }
 
         const lodCount = this.body.model.lod.length;
         const lod = lodCount === 0 ? 0 : Math.min(

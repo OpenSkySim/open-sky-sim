@@ -5,8 +5,9 @@ import { MAX_FLIGHTS } from './flightPlan';
 import { MissionEditor, MissionEditorHost, RunwayEnd, parseTypedNumber } from './missionEditor';
 
 const PYLONS = [
-    { id: 'p1', label: '1 · left', position: [3, -0.3, 0] as [number, number, number] },
-    { id: 'p2', label: '2 · right', position: [-3, -0.3, 0] as [number, number, number] },
+    { id: 'p1', label: '1 · left', position: [3, -0.3, 0] as [number, number, number], mirror: 'p3' },
+    { id: 'p2', label: '2 · centre', position: [0, -0.5, 0] as [number, number, number] },
+    { id: 'p3', label: '3 · right', position: [-3, -0.3, 0] as [number, number, number], mirror: 'p1' },
 ];
 
 const RUNWAY: RunwayEnd = { airfield: 'EDDB', designator: '25L', lat: 52.36, lon: 13.51 };
@@ -39,6 +40,7 @@ describe('MissionEditor', () => {
         const e = editor();
         e.addFlight();
         e.setAircraft(0, 'su25');
+        e.symmetric.set(false);
         e.setStore(0, 'p1', 'r60');
         e.setAircraft(0, 'su25b');
         assert.deepEqual(e.mission().flights[0].loadout, { p1: 'r60' });
@@ -46,20 +48,30 @@ describe('MissionEditor', () => {
         assert.equal(e.mission().flights[0].loadout, undefined);
     });
 
-    it('fills, empties and cleans pylons', () => {
+    it('empties pylons one by one, dropping the loadout with the last', () => {
         const e = editor();
         e.addFlight();
         e.setAircraft(0, 'su25');
-        e.fillLoadout(0, 'r73');
-        assert.deepEqual(e.mission().flights[0].loadout, { p1: 'r73', p2: 'r73' });
+        e.symmetric.set(false);
+        e.setStore(0, 'p1', 'r73');
+        e.setStore(0, 'p2', 'r73');
         e.setStore(0, 'p1', undefined);
         assert.deepEqual(e.mission().flights[0].loadout, { p2: 'r73' });
         e.setStore(0, 'p2', undefined);
         assert.equal(e.mission().flights[0].loadout, undefined);
-        e.fillLoadout(0, 'r73');
-        e.fillLoadout(0, undefined);
-        assert.equal(e.mission().flights[0].loadout, undefined);
         assert.deepEqual(e.errors(), []);
+    });
+
+    it("puts a store on the pylon's twin too while symmetric, not on a centreline pylon's", () => {
+        const e = editor();
+        e.addFlight();
+        e.setAircraft(0, 'su25');
+        assert.equal(e.symmetric(), true);
+        e.setStore(0, 'p3', 'r27r');
+        e.setStore(0, 'p2', 'r60');
+        assert.deepEqual(e.mission().flights[0].loadout, { p1: 'r27r', p2: 'r60', p3: 'r27r' });
+        e.setStore(0, 'p1', undefined);
+        assert.deepEqual(e.mission().flights[0].loadout, { p2: 'r60' });
     });
 
     it('previews the selected flight only while its loadout tab is open', () => {

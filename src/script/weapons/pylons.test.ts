@@ -19,6 +19,8 @@ describe('pylonsOf', () => {
         assert.deepEqual(pylons.map(p => p.id), ['p1', 'p2', 'p3']);
         assert.deepEqual(pylons.map(p => p.label), ['1 · left', '2 · centre', '3 · right']);
         assert.deepEqual(pylons[0].position, [6, -0.02, -2.8]);
+        // Station4 at -3 m has no twin near +3 m, and the centreline one has none.
+        assert.deepEqual(pylons.map(p => p.mirror), [undefined, undefined, undefined]);
     });
 
     it("takes only the airframe's own stations when the importer marked them", () => {
@@ -30,6 +32,7 @@ describe('pylonsOf', () => {
             ],
         });
         assert.deepEqual(pylons.map(p => p.position[0]), [5.5, -5.5]);
+        assert.deepEqual(pylons.map(p => p.mirror), ['p2', 'p1']);
     });
 
     it('has none without attachments', () => {

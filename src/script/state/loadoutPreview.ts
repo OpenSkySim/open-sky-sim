@@ -13,11 +13,18 @@ import { StoresRack } from '../weapons/storesRack';
 
 /** Drag: degrees of orbit per pixel. */
 const ORBIT_DEG_PER_PX = 0.3;
-const PITCH_MIN_DEG = -80;
+const PITCH_MIN_DEG = -85;
 /** Not below the runway. */
-const PITCH_MAX_DEG = 5;
+const PITCH_MAX_DEG = 85;
 /** Wheel: zoom factor per 100 px. */
 const WHEEL_ZOOM_PER_100PX = 1.15;
+/**
+ * Start below and ahead of the nose, looking up and back at it: about two
+ * thirds underside, one third front, the nose at the top of the screen.
+ */
+const START_PITCH_DEG = 60;
+/** Round each pylon point, for the store under it and its number (m). */
+const PYLON_MARGIN_M = 0.8;
 
 export interface PreviewPose {
     /** Aircraft origin, scene metres. */
@@ -44,23 +51,28 @@ export class LoadoutPreview implements Entity {
     private pylons: Pylon[] = [];
     private readonly position = new THREE.Vector3();
     private readonly quaternion = new THREE.Quaternion();
-    private readonly shadowPosition = new THREE.Vector3();
     private readonly target = new THREE.Vector3();
     private readonly _v = new THREE.Vector3();
     /** Camera bearing round the aircraft, relative to its nose (deg), its pitch (deg) and distance (m). */
     private orbitDeg = 0;
-    private pitchDeg = -15;
-    private distanceM = 25;
+    private pitchDeg = START_PITCH_DEG;
+    /** Wheel zoom on top of the distance that frames the pylons; 1 frames them. */
+    private zoom = 1;
+    /** Where the camera looks: the middle of the pylons, body frame. */
+    private readonly centre = new THREE.Vector3();
+    /** Radius round {@link centre} that must stay in view (m). */
+    private reachM = 8;
     /** The aircraft's scene heading (rad). */
     private heading = 0;
     private readonly labels = new Map<string, HTMLElement>();
     private readonly labelHost: HTMLElement;
     selectedPylon: string | undefined;
+    /** Light the selected pylon's twin too (symmetric loadouts). */
+    selectTwin = false;
 
     constructor(
         private readonly models: ModelManager,
         private readonly container: HTMLElement,
-        private readonly groundHeightAt: (x: number, z: number) => number,
     ) {
         this.rack = new StoresRack(models);
         this.labelHost = document.body.appendChild(document.createElement('div'));
@@ -75,16 +87,18 @@ export class LoadoutPreview implements Entity {
 
     /**
      * Stand `def` at `pose` with `loadout` on it. A new aircraft type or
-     * place puts the camera back in front of it, three-quarters from the left.
+     * place puts the camera back to its start: below and ahead, every pylon in view.
      */
     show(def: FlyableAircraftDef, pose: PreviewPose, loadout: Readonly<Record<string, string>> | undefined): void {
         const moved = !this.enabled || this.aircraft?.def.id !== def.id
             || this.position.distanceToSquared(pose.position) > 1 || this.heading !== pose.heading;
         if (this.aircraft?.def !== def) {
-            this.aircraft = new StaticAircraft(this.models, def);
+            // Gear up, as it carries its stores in flight.
+            this.aircraft = new StaticAircraft(this.models, def, false);
             // Wings spread, as it flies.
             this.aircraft.fold = 0;
             this.pylons = pylonsOf(def);
+            this.frame(def);
             this.labelHost.replaceChildren();
             this.labels.clear();
             for (const p of this.pylons) {
@@ -100,11 +114,9 @@ export class LoadoutPreview implements Entity {
         this.quaternion.setFromAxisAngle(UP, pose.heading);
         this.heading = pose.heading;
         if (moved) {
-            this.orbitDeg = 40;
-            this.pitchDeg = -12;
-            // Far enough to frame the span or the length, whichever is longer.
-            const size = this.models.getModel(def.body).maxSize || 15;
-            this.distanceM = THREE.MathUtils.clamp(size * 2.2, 10, 80);
+            this.orbitDeg = 0;
+            this.pitchDeg = START_PITCH_DEG;
+            this.zoom = 1;
         }
         this.enabled = true;
         this.labelHost.style.display = '';
@@ -115,10 +127,35 @@ export class LoadoutPreview implements Entity {
         this.labelHost.style.display = 'none';
     }
 
-    /** Where the camera is and which way it looks: degrees clockwise from north, pitch up positive. */
-    cameraPose(out: THREE.Vector3): { position: THREE.Vector3; headingDeg: number; pitchDeg: number } {
-        const size = this.aircraft ? this.models.getModel(this.aircraft.def.body).maxSize || 15 : 15;
-        this.target.copy(this.position).addScaledVector(UP, size * 0.05);
+    /** The pylons' middle and reach; an airframe without pylons is framed whole. */
+    private frame(def: FlyableAircraftDef): void {
+        if (this.pylons.length === 0) {
+            this.centre.set(0, 0, 0);
+            this.reachM = (this.models.getModel(def.body).maxSize || 15) / 2;
+            return;
+        }
+        this.centre.set(0, 0, 0);
+        for (const p of this.pylons) {
+            this.centre.add(this._v.fromArray(p.position));
+        }
+        this.centre.divideScalar(this.pylons.length);
+        let reach = 0;
+        for (const p of this.pylons) {
+            reach = Math.max(reach, this._v.fromArray(p.position).distanceTo(this.centre));
+        }
+        this.reachM = reach + PYLON_MARGIN_M;
+    }
+
+    /**
+     * Where the camera is and which way it looks: degrees clockwise from
+     * north, pitch up positive. Far enough back that every pylon is in
+     * `camera`'s view, times the wheel zoom.
+     */
+    cameraPose(out: THREE.Vector3, camera: THREE.PerspectiveCamera): { position: THREE.Vector3; headingDeg: number; pitchDeg: number } {
+        this.target.copy(this.centre).applyQuaternion(this.quaternion).add(this.position);
+        const halfV = THREE.MathUtils.degToRad(camera.fov) / 2;
+        const half = Math.min(halfV, Math.atan(Math.tan(halfV) * camera.aspect));
+        const distanceM = this.reachM / Math.sin(half) * this.zoom;
         // The nose's compass bearing: scene heading PI is north, clockwise is minus.
         const noseDeg = 180 - THREE.MathUtils.radToDeg(this.heading);
         // Standing at orbitDeg off the nose, looking back at it.
@@ -126,12 +163,9 @@ export class LoadoutPreview implements Entity {
         const h = THREE.MathUtils.degToRad(lookDeg);
         const p = THREE.MathUtils.degToRad(this.pitchDeg);
         const dir = this._v.set(Math.sin(h) * Math.cos(p), Math.sin(p), -Math.cos(h) * Math.cos(p));
-        out.copy(this.target).addScaledVector(dir, -this.distanceM);
-        // Never under the ground (a parked aircraft seen from below the runway).
-        const floor = this.groundHeightAt(out.x, out.z) + 1.5;
-        if (out.y < floor) {
-            out.y = floor;
-        }
+        // Nothing else is drawn (game.ts filters the scene to it), so the
+        // camera may go under the runway.
+        out.copy(this.target).addScaledVector(dir, -distanceM);
         return { position: out, headingDeg: lookDeg, pitchDeg: this.pitchDeg };
     }
 
@@ -152,8 +186,8 @@ export class LoadoutPreview implements Entity {
         if (!a) {
             return;
         }
-        this.shadowPosition.set(this.position.x, this.groundHeightAt(this.position.x, this.position.z) + 0.05, this.position.z);
-        a.render(this.position, this.quaternion, this.shadowPosition, targetWidth, camera, lists, palette);
+        // On black, with no ground to cast a shadow on.
+        a.render(this.position, this.quaternion, undefined, targetWidth, camera, lists, palette);
         this.rack.render(this.position, this.quaternion, undefined, targetWidth, camera, lists, palette);
     }
 
@@ -172,7 +206,8 @@ export class LoadoutPreview implements Entity {
             el.style.display = shown ? '' : 'none';
             el.style.left = `${rect.left + (this._v.x + 1) / 2 * rect.width}px`;
             el.style.top = `${rect.top + (1 - this._v.y) / 2 * rect.height - 4}px`;
-            const lit = p.id === this.selectedPylon;
+            const lit = p.id === this.selectedPylon
+                || (this.selectTwin && p.mirror !== undefined && p.mirror === this.selectedPylon);
             el.style.background = lit ? '#4dd0e1' : 'rgba(0,0,0,0.6)';
             el.style.color = lit ? '#000' : '#fff';
         }
@@ -206,7 +241,7 @@ export class LoadoutPreview implements Entity {
             }
             e.preventDefault();
             const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 500 : 1);
-            this.distanceM = THREE.MathUtils.clamp(this.distanceM * Math.pow(WHEEL_ZOOM_PER_100PX, dy / 100), 4, 150);
+            this.zoom = THREE.MathUtils.clamp(this.zoom * Math.pow(WHEEL_ZOOM_PER_100PX, dy / 100), 0.3, 4);
         }, { passive: false });
     }
 }

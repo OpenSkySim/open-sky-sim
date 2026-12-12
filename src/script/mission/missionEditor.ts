@@ -103,6 +103,8 @@ export class MissionEditor {
     readonly units = signal(UnitSystems.METRIC);
     /** The selected flight's tab in the panel. */
     readonly tab = signal<FlightTab>('waypoints');
+    /** Store picks also go on the pylon's twin on the other wing. */
+    readonly symmetric = signal(true);
     /** The pylon picked in the loadout tab, marked in the preview. */
     readonly selectedPylon = signal<string | undefined>(undefined);
     /**
@@ -212,32 +214,27 @@ export class MissionEditor {
         }
     }
 
-    /** Hang `storeId` on flight i's pylon, or empty it with undefined. */
+    /**
+     * Hang `storeId` on flight i's pylon, or empty it with undefined; while
+     * {@link symmetric}, its twin on the other wing too.
+     */
     setStore(i: number, pylonId: string, storeId: string | undefined): void {
+        const pylons = this.aircraftOf(this.mission().flights[i]?.aircraftId ?? '')?.pylons ?? [];
+        const twin = this.symmetric() ? pylons.find(p => p.id === pylonId)?.mirror : undefined;
         this.edit(m => {
             const f = m.flights[i];
             const l = { ...f.loadout };
-            if (storeId) {
-                l[pylonId] = storeId;
-            } else {
-                delete l[pylonId];
+            for (const id of twin ? [pylonId, twin] : [pylonId]) {
+                if (storeId) {
+                    l[id] = storeId;
+                } else {
+                    delete l[id];
+                }
             }
             if (Object.keys(l).length > 0) {
                 f.loadout = l;
             } else {
                 delete f.loadout;
-            }
-        });
-    }
-
-    /** Every pylon of flight i's aircraft carries `storeId`; undefined: none carries anything. */
-    fillLoadout(i: number, storeId: string | undefined): void {
-        const pylons = this.aircraftOf(this.mission().flights[i]?.aircraftId ?? '')?.pylons ?? [];
-        this.edit(m => {
-            if (storeId && pylons.length > 0) {
-                m.flights[i].loadout = Object.fromEntries(pylons.map(p => [p.id, storeId]));
-            } else {
-                delete m.flights[i].loadout;
             }
         });
     }

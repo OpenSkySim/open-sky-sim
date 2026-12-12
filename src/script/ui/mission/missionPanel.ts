@@ -4,12 +4,14 @@ import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSliderModule } from '@angular/material/slider';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AI_PERSONALITY_PRESETS } from '../../ai/tunable/aiPersonality';
 import { AI_PERSONALITY_SLIDERS, AI_PILOT_MODEL_OPTIONS, AiPersonalitySlider } from '../ai/aiPilotChoices';
 import { AltitudeRef, Flight, FlightControl, FlightEndpoint, FlightSide, MAX_ALT_M, MAX_FLIGHTS, MAX_SPEED_MPS } from '../../mission/flightPlan';
+import { Pylon } from '../../weapons/pylons';
 import { STORES } from '../../weapons/stores';
 import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumber, speedUnit } from '../../mission/missionEditor';
 
@@ -22,7 +24,7 @@ import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumb
 @Component({
     selector: 'rfs-mission-panel',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatButtonModule, MatButtonToggleModule, MatFormFieldModule, MatInputModule, MatSelectModule, MatSliderModule, MatTabsModule, MatTooltipModule],
+    imports: [MatButtonModule, MatButtonToggleModule, MatFormFieldModule, MatInputModule, MatSelectModule, MatSlideToggleModule, MatSliderModule, MatTabsModule, MatTooltipModule],
     // Fills the map's left pane (mapView.ts --map-split), scrolling on its own.
     host: { class: 'fixed inset-y-0 left-0 block w-[var(--map-split)] overflow-y-auto text-white/90' },
     template: `
@@ -310,18 +312,11 @@ import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumb
                 } @else {
                     <div class="flex items-center gap-2">
                         <h3 class="m-0 flex-1 text-sm font-medium opacity-80">Pylons</h3>
-                        <mat-form-field class="w-44" subscriptSizing="dynamic">
-                            <mat-label>Fill all</mat-label>
-                            <mat-select #fill (selectionChange)="e.fillLoadout(i, $event.value); fill.value = undefined">
-                                @for (s of stores; track s.id) {
-                                    <mat-option [value]="s.id">{{ s.name }}</mat-option>
-                                }
-                            </mat-select>
-                        </mat-form-field>
-                        <button mat-stroked-button type="button" [disabled]="!f.loadout" (click)="e.fillLoadout(i, undefined)">Clean</button>
+                        <mat-slide-toggle [checked]="e.symmetric()" (change)="e.symmetric.set($event.checked)"
+                            matTooltip="A store picked for a pylon also goes on its twin on the other wing." matTooltipShowDelay="300">Symmetric</mat-slide-toggle>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
-                        @for (p of pylons; track p.id) {
+                        @for (p of pylonFields(pylons); track p.id) {
                             <mat-form-field subscriptSizing="dynamic" (click)="e.selectedPylon.set(p.id)"
                                 class="rounded" [class.bg-cyan-400/15]="e.selectedPylon() === p.id">
                                 <mat-label>{{ p.label }}</mat-label>
@@ -335,7 +330,6 @@ import { MissionEditor, RunwayEnd, SELECTED_COLOUR, altitudeUnit, parseTypedNumb
                             </mat-form-field>
                         }
                     </div>
-                    <p class="m-0 text-xs opacity-60">Stores are carried for show: the sim fires guns only.</p>
                 }
             </div>
             </mat-tab>
@@ -392,6 +386,33 @@ export class MissionPanel {
     open(i: number): void {
         this.editor().selectFlight(i);
         this.level.set('flight');
+    }
+
+    /**
+     * One field per pylon; while symmetric, one per pair of twins instead
+     * (`1 + 10`), the store picked in it going on both.
+     */
+    pylonFields(pylons: readonly Pylon[]): Pylon[] {
+        if (!this.editor().symmetric()) {
+            return [...pylons];
+        }
+        const byId = new Map(pylons.map(p => [p.id, p]));
+        const shown = new Set<string>();
+        const fields: Pylon[] = [];
+        for (const p of pylons) {
+            if (shown.has(p.id)) {
+                continue;
+            }
+            shown.add(p.id);
+            const twin = p.mirror ? byId.get(p.mirror) : undefined;
+            if (twin && !shown.has(twin.id)) {
+                shown.add(twin.id);
+                fields.push({ ...p, label: `${p.id.slice(1)} + ${twin.id.slice(1)}` });
+            } else {
+                fields.push(p);
+            }
+        }
+        return fields;
     }
 
     /** Another airframe, in its first livery; the airframe flown already keeps its livery. */

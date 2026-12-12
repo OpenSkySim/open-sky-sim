@@ -11,6 +11,8 @@
 const SAME_POINT_M = 0.05;
 /** Within this of the centreline (m), a pylon is on the fuselage. */
 const CENTRE_M = 0.3;
+/** A pylon this close to another's mirror image (m) is its twin on the other wing. */
+const MIRROR_M = 0.5;
 
 export interface Pylon {
     /** `p1`..`pN`, left to right. */
@@ -19,6 +21,8 @@ export interface Pylon {
     label: string;
     /** Body frame (m): +Z forward, +Y up, +X left. */
     position: [number, number, number];
+    /** The pylon across the centreline from it; absent for a centreline pylon or one with no twin. */
+    mirror?: string;
 }
 
 export interface PylonSource {
@@ -40,9 +44,31 @@ export function pylonsOf(def: PylonSource): Pylon[] {
     }
     // Left to right; front to back where two share a span station.
     points.sort((a, b) => (b[0] - a[0]) || (b[2] - a[2]));
-    return points.map((position, i) => {
+    const pylons: Pylon[] = points.map((position, i) => {
         const x = position[0];
         const side = x > CENTRE_M ? 'left' : x < -CENTRE_M ? 'right' : 'centre';
         return { id: `p${i + 1}`, label: `${i + 1} · ${side}`, position };
     });
+    // Twins: the nearest pylon to each one's mirror image, if near enough.
+    for (const p of pylons) {
+        if (Math.abs(p.position[0]) <= CENTRE_M) {
+            continue;
+        }
+        let best: Pylon | undefined;
+        let bestD = MIRROR_M;
+        for (const q of pylons) {
+            if (q === p || Math.sign(q.position[0]) === Math.sign(p.position[0])) {
+                continue;
+            }
+            const d = Math.hypot(q.position[0] + p.position[0], q.position[1] - p.position[1], q.position[2] - p.position[2]);
+            if (d < bestD) {
+                best = q;
+                bestD = d;
+            }
+        }
+        if (best) {
+            p.mirror = best.id;
+        }
+    }
+    return pylons;
 }
