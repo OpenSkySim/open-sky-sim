@@ -6,6 +6,25 @@ const fs = require('fs');
 const path = require('path');
 const { ThirdPartyLicencesPlugin } = require('./scripts/third-party-licences');
 
+/**
+ * A terrain tree folded into tile bundles (tools/bundle_tiles.ts) cannot be
+ * served as it is: the game fetches each tile by its own URL. Refuse it rather
+ * than ship a tree that loads as sea. A packed copy is always plain files.
+ */
+function unbundledTerrainDir(dir) {
+    if (fs.existsSync(dir)) {
+        for (const z of fs.readdirSync(dir)) {
+            const level = path.join(dir, z);
+            if (/^\d+$/.test(z) && fs.statSync(level).isDirectory()
+                && fs.readdirSync(level).some(n => n.endsWith('.tbz'))) {
+                throw new Error(`${dir} holds tile bundles (.tbz); ship a packed copy instead: `
+                    + 'node tools/pack_terrain_br.mjs --out DIR, then TERRAIN_DIR=DIR');
+            }
+        }
+    }
+    return dir;
+}
+
 // Angular's npm packages ship partially compiled; the linker finishes them at
 // build time so the bundle needs no runtime JIT compiler.
 const angularLinker = require('@angular/compiler-cli/linker/babel');
@@ -124,7 +143,7 @@ module.exports = (_env, argv) => ({
                 // TERRAIN_DIR ships another tree under the same URL, e.g. one
                 // area cut out by tools/extract_area_tree.py.
                 ...(argv && argv.mode === 'production' && !process.env.TERRAIN_URL
-                    ? [{ from: process.env.TERRAIN_DIR || 'assets/terrain', to: 'assets/terrain', noErrorOnMissing: true }]
+                    ? [{ from: unbundledTerrainDir(process.env.TERRAIN_DIR || 'assets/terrain'), to: 'assets/terrain', noErrorOnMissing: true }]
                     : []),
             ]
         })

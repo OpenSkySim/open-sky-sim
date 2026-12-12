@@ -1,0 +1,26 @@
+id: tile-reads-through-tilefs
+language: TypeScript
+severity: error
+message: Plain fs read in bake code; tiles may be folded into bundles, use tfs (tools/bake/tileFs.ts).
+note: |
+  tools/bundle_tiles.ts folds every tile folder {z}/{x}/ into {z}/{x}.tbz. A tile
+  read, existence check, stat, listing, copy or delete through plain fs then misses
+  every bundled tile without an error. tfs has the same functions and passes
+  non-tile paths straight to fs, so use it for those too. Writes stay on fs.
+  For a path that can never be a tile, add `// ast-grep-ignore: tile-reads-through-tilefs`.
+files:
+  - tools/bake/**/*.ts
+  - tools/bake_*.ts
+  - tools/satellite/satellite.ts
+  - tools/tileStages.ts
+ignores:
+  - tools/bake/tileFs.ts
+  - tools/**/*.test.ts
+rule:
+  any:
+    - pattern: fs.readFileSync($$$)
+    - pattern: fs.existsSync($$$)
+    - pattern: fs.statSync($$$)
+    - pattern: fs.readdirSync($$$)
+    - pattern: fs.copyFileSync($$$)
+    - pattern: fs.unlinkSync($$$)
