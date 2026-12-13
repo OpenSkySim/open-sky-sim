@@ -8,11 +8,37 @@ import { Model, ModelManager } from '../models/models';
 import { Scene, SceneLayers } from '../scene';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
 import {
-    PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_MODEL_URL,
+    PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_BARE_MODEL_URL,
+    PILOT_WALK_MODEL_URL,
     PILOT_WALK_SPEED_MPS, PilotGait,
 } from './pilotWalk';
 
 const UP = new THREE.Vector3(0, 1, 0);
+
+/** A loaded figure's suit, skinnable, and the parts that are its bones. */
+interface FigureSkin {
+    body: PilotBodySkin;
+    bones: THREE.Object3D[];
+}
+/**
+ * Per model, made once: the suit's geometry is bent in place, so a figure
+ * shown again (the helmet back on) must not be made skinnable from a bent copy.
+ */
+const skins = new WeakMap<Model, FigureSkin | null>();
+
+function skinFigure(url: string, meshes: THREE.Object3D[], clips: THREE.AnimationClip[]): FigureSkin | null {
+    const node = (o: THREE.Object3D) => (o.userData.animNode as string | undefined) ?? o.name;
+    const body = meshes.find(o => node(o) === PILOT_BODY_NODE) as THREE.Mesh | undefined;
+    const rest = clips.find(c => c.name === PILOT_CLIP_REST);
+    const bones = PILOT_BONES.map(name => meshes.find(o => node(o) === name));
+    const bind = rest ? PILOT_BONES.map(name => clipNodeMatrix(rest, name)) : [];
+    if (!body || bones.some(b => !b) || bind.length !== PILOT_BONES.length || bind.some(m => !m)) {
+        console.error('pilot walker: no skinnable Body in', url);
+        return null;
+    }
+    body.geometry = skinnableBodyGeometry(body.geometry);
+    return { body: new PilotBodySkin(body.geometry, bind as THREE.Matrix4[]), bones: bones as THREE.Object3D[] };
+}
 
 /**
  * The pilot on foot, drawn: the walking figure (pilotWalk.ts) at a ground
@@ -44,36 +70,53 @@ export class PilotWalkerEntity implements Entity {
     private readonly boneMatrices = PILOT_BONES.map(() => new THREE.Matrix4());
     private readonly quaternion = new THREE.Quaternion();
     private readonly scale = new THREE.Vector3(1, 1, 1);
+    private _helmet: boolean;
+    /** The model asked for last: a model loading for an earlier choice is dropped when it comes. */
+    private url = '';
 
-    constructor(private readonly models: ModelManager) {
+    constructor(private readonly models: ModelManager, helmet = true) {
+        this._helmet = helmet;
+        this.load();
+    }
+
+    /** Helmet and mask on, or the bare-headed figure: the same parts and clips, so the gait carries on. */
+    set helmet(helmet: boolean) {
+        if (helmet === this._helmet) return;
+        this._helmet = helmet;
+        this.load();
+    }
+
+    get helmet(): boolean {
+        return this._helmet;
+    }
+
+    private load(): void {
+        const url = this._helmet ? PILOT_WALK_MODEL_URL : PILOT_WALK_BARE_MODEL_URL;
+        this.url = url;
         // The listener runs at once when the model is already cached.
-        models.getModel(PILOT_WALK_MODEL_URL, (_url, model) => {
+        this.models.getModel(url, (_url, model) => {
+            if (url !== this.url) return;
+            const models = this.models;
+            // The figure shown until now goes back to the sun's light, as it was loaded.
+            if (this.model && this.model !== model && this._indoors) models.setInterior(this.model, false);
             const lod = new LODHelper(model, undefined, { namedClips: true });
             this.lod = lod;
             this.model = model;
             if (this._indoors) models.setInterior(model, true);
-            this.gait = new PilotGait({
+            // Both figures have the same clips: the gait (its phase) carries on across a change.
+            this.gait ??= new PilotGait({
                 idle: lod.clipDuration(PILOT_CLIP_IDLE),
                 walk: lod.clipDuration(PILOT_CLIP_WALK),
                 run: lod.clipDuration(PILOT_CLIP_RUN),
             });
-            this.attachBody(model.lod[0]?.volumes ?? [], model.animations);
+            let skin = skins.get(model);
+            if (skin === undefined) {
+                skin = skinFigure(url, model.lod[0]?.volumes ?? [], model.animations);
+                skins.set(model, skin);
+            }
+            this.body = skin?.body;
+            this.bones = skin?.bones ?? [];
         });
-    }
-
-    private attachBody(meshes: THREE.Object3D[], clips: THREE.AnimationClip[]): void {
-        const node = (o: THREE.Object3D) => (o.userData.animNode as string | undefined) ?? o.name;
-        const body = meshes.find(o => node(o) === PILOT_BODY_NODE) as THREE.Mesh | undefined;
-        const rest = clips.find(c => c.name === PILOT_CLIP_REST);
-        const bones = PILOT_BONES.map(name => meshes.find(o => node(o) === name));
-        const bind = rest ? PILOT_BONES.map(name => clipNodeMatrix(rest, name)) : [];
-        if (!body || bones.some(b => !b) || bind.length !== PILOT_BONES.length || bind.some(m => !m)) {
-            console.error('pilot walker: no skinnable Body in', PILOT_WALK_MODEL_URL);
-            return;
-        }
-        body.geometry = skinnableBodyGeometry(body.geometry);
-        this.body = new PilotBodySkin(body.geometry, bind as THREE.Matrix4[]);
-        this.bones = bones as THREE.Object3D[];
     }
 
     /**

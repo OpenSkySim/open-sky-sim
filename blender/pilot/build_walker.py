@@ -5,6 +5,13 @@ Run from the repository root, then export with export_pilot_walk.py:
     blender -b blender/pilot/pilot.blend -P blender/pilot/build_walker.py
     blender -b blender/pilot/pilot_walk.blend -P blender/pilot/export_pilot_walk.py
 
+The bare-headed variant (no helmet or mask: a head of its own, walker_head.py)
+is built with "-- bare" into pilot_walk_bare.blend, exported the same way to
+assets/pilot_walk_bare.glb:
+
+    blender -b blender/pilot/pilot.blend -P blender/pilot/build_walker.py -- bare
+    blender -b blender/pilot/pilot_walk_bare.blend -P blender/pilot/export_pilot_walk.py
+
 The walking pilot wears the seated pilot's head and boots (Helmet, Face,
 MaskHose, PaddingGlovesBoots), stood up, and a suit and gloves of its own
 (walker_body.py): the suit one closed, symmetric low-poly mesh, modelled
@@ -50,9 +57,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from walker_body import (  # noqa: E402
     ARMPIT, ARM, CROTCH_CENTRE, CROTCH_SIDE, DELTOID, LEG, ROLE_LAYER, SHOULDER, SHOULDER_TOP, TORSO, build_suit,
     glove_faces)
+from walker_head import bare_head_faces  # noqa: E402
 
 FPS = 24
-OUT_BLEND = os.path.join(os.getcwd(), 'blender', 'pilot', 'pilot_walk.blend')
+# "-- bare": the variant without helmet or mask, with a bare head of its own (walker_head.py).
+BARE = 'bare' in (sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [])
+OUT_BLEND = os.path.join(os.getcwd(), 'blender', 'pilot', 'pilot_walk_bare.blend' if BARE else 'pilot_walk.blend')
 
 # Moved rigidly with a bone (head, gloves, boots); the walker's suit is its own (walker_body.py).
 RIGID_OBJECTS = ('Helmet', 'Face', 'MaskHose', 'PaddingGlovesBoots')
@@ -274,6 +284,7 @@ def stand_neck(bm, names):
         v.co = Vector((d.x, HEAD_FORWARD_M + d.y, -(HEAD_UP_M + NECK_INTO_COLLAR_M)))
     bmesh.ops.delete(bm, geom=list(tube), context='FACES_ONLY')
     n = len(top)
+    throat = []
     for a_ring, b_ring in ((top, mid), (mid, bottom)):
         for i in range(n):
             quad = [a_ring[i], b_ring[i], b_ring[(i + 1) % n], a_ring[(i + 1) % n]]
@@ -284,6 +295,21 @@ def stand_neck(bm, names):
             outward = Vector((centre.x, centre.y - top_y, 0))
             if f.normal.dot(outward) < 0:
                 f.normal_flip()
+            throat.append(f)
+    return throat
+
+
+def bare_head(bm, names, throat):
+    """The bare variant's head: of the seated head only the throat stays; the helmet, mask and face
+    shell go, and the head of walker_head.py takes their place. names gains its materials."""
+    keep = set(throat)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f not in keep], context='FACES')
+    for corners, mat in bare_head_faces():
+        if mat not in names:
+            names.append(mat)
+        f = bm.faces.new([bm.verts.new(c) for c in corners])
+        f.material_index = names.index(mat)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
 
 
 def build_parts(collection, xf, joints):
@@ -333,7 +359,9 @@ def build_parts(collection, xf, joints):
             # Seated -> standing, rigidly, then into the part's own frame.
             bm.transform(tr(-pivots[bone]) @ to_standing)
             if bone == 'Head':
-                stand_neck(bm, names)
+                throat = stand_neck(bm, names)
+                if BARE:
+                    bare_head(bm, names, throat)
         else:
             names = [SUIT_MATERIAL]
             bm.faces.new([bm.verts.new(c) for c in ((0, 0, 0), (0.001, 0, 0), (0, 0.001, 0))])

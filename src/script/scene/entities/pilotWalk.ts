@@ -13,6 +13,11 @@
 import { ClipPose } from '../../render/helpers';
 
 export const PILOT_WALK_MODEL_URL = 'assets/pilot_walk.glb';
+/**
+ * The same figure without helmet or mask, a bare head of its own
+ * (build_walker.py -- bare, blender/pilot/walker_head.py): the same parts and clips.
+ */
+export const PILOT_WALK_BARE_MODEL_URL = 'assets/pilot_walk_bare.glb';
 
 export const PILOT_CLIP_IDLE = 'Idle';
 export const PILOT_CLIP_WALK = 'Walk';

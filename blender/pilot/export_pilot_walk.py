@@ -19,7 +19,9 @@ import os
 
 import bpy
 
-out = os.path.join(os.getcwd(), 'assets', 'pilot_walk.glb')
+# pilot_walk.blend -> assets/pilot_walk.glb; the bare-headed pilot_walk_bare.blend -> assets/pilot_walk_bare.glb.
+name = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
+out = os.path.join(os.getcwd(), 'assets', name + '.glb')
 bpy.ops.export_scene.gltf(
     filepath=out,
     export_format='GLB',

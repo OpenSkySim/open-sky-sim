@@ -4889,6 +4889,20 @@ export class Game {
             }
         }, { capture: true });
 
+        // On foot, a right-click on the view opens the pilot's menu (helmet on or off).
+        document.addEventListener('contextmenu', (event: MouseEvent) => {
+            if (!this.onFoot || this.state !== GameState.PLAYER || !(event.target instanceof HTMLCanvasElement)) {
+                return;
+            }
+            event.preventDefault();
+            this.openOnFootMenu(event.clientX, event.clientY);
+        });
+        document.addEventListener('pointerdown', (event: PointerEvent) => {
+            if (this.onFootMenu && !(event.target instanceof Node && this.onFootMenu.contains(event.target))) {
+                this.closeOnFootMenu();
+            }
+        }, { capture: true });
+
         document.addEventListener('keyup', (event: KeyboardEvent) => {
             this.heldOrbitKeys.delete(event.code);
             this.heldFixedCameraKeys.delete(event.code);
@@ -8038,7 +8052,7 @@ export class Game {
         // On the carrier, on the level the aircraft stands on (its origin is above its wheels).
         controller.place(ladder.x, ladder.z, obstacle.heading - Math.PI / 2, onCarrier ? ladder.y : undefined);
         this.beginOnFoot({ controller, frame, obstacle, obstacles });
-        this.showOnFootHint('W A S D: walk, Shift: run, C at the cockpit: board', 4);
+        this.showOnFootHint('W A S D: walk, Shift: run, C at the cockpit: board, right-click: helmet', 4);
     }
 
     /** Carrier-local walking: the floor at the pilot's level, the hull's walls, `obstacles`. */
@@ -8053,7 +8067,7 @@ export class Game {
     /** Out on foot, `onFoot` placed: the walker shown, the aircraft left, the camera behind. */
     private beginOnFoot(onFoot: NonNullable<Game['onFoot']>): void {
         if (!this.onFootWalker) {
-            this.onFootWalker = new PilotWalkerEntity(this.models);
+            this.onFootWalker = new PilotWalkerEntity(this.models, loadSettings().pilotHelmet);
             this.scene.add(this.onFootWalker);
         }
         this.onFoot = onFoot;
@@ -8142,6 +8156,7 @@ export class Game {
             this.onFootWalker.hidden = false;
         }
         this.player.setPilotOut(false);
+        this.closeOnFootMenu();
         // The on-foot camera's close near plane is no good for the flight views.
         restoreMainCameraParameters(this.playerCamera.main);
         this.showOnFootHint('', 0);
@@ -8268,12 +8283,55 @@ export class Game {
     }
 
     private onFootHintTimer: number | undefined;
+    private onFootMenu: HTMLElement | undefined;
+
+    /** The pilot's menu on foot, at the pointer (page px): the helmet on or off, kept in the settings. */
+    private openOnFootMenu(x: number, y: number): void {
+        this.closeOnFootMenu();
+        const walker = this.onFootWalker;
+        if (!walker) return;
+        const menu = this.onFootMenu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        menu.className = 'fixed z-50 min-w-36 rounded border border-white/20 bg-[#0d1a26] py-1 text-sm text-white/90 shadow-lg';
+        const item = (label: string, helmet: boolean) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.setAttribute('role', 'menuitemradio');
+            b.setAttribute('aria-checked', String(walker.helmet === helmet));
+            b.className = 'flex w-full cursor-pointer items-center gap-2 border-0 bg-transparent px-3 py-1.5 text-left'
+                + ' text-inherit hover:bg-white/10';
+            const mark = document.createElement('span');
+            mark.className = 'w-3';
+            mark.textContent = walker.helmet === helmet ? '\u2713' : '';
+            b.append(mark, label);
+            // Keep keyboard focus on the game, so the walk keys still reach it.
+            b.addEventListener('mousedown', e => e.preventDefault());
+            b.addEventListener('click', () => {
+                this.closeOnFootMenu();
+                walker.helmet = helmet;
+                updateSettings({ pilotHelmet: helmet });
+            });
+            menu.appendChild(b);
+        };
+        item('Helmet on', true);
+        item('Helmet off', false);
+        document.body.appendChild(menu);
+        // Kept on the page: left of and above the pointer where it would run off.
+        const box = menu.getBoundingClientRect();
+        menu.style.left = `${x + box.width > window.innerWidth ? x - box.width : x}px`;
+        menu.style.top = `${y + box.height > window.innerHeight ? y - box.height : y}px`;
+    }
+
+    private closeOnFootMenu(): void {
+        this.onFootMenu?.remove();
+        this.onFootMenu = undefined;
+    }
 
     /** ?walker in the URL: lap the walking pilot around a point beside where the flight starts. */
     private driveWalkerDemo(delta: number): void {
         if (this.walkerDemo === undefined) {
             if (!new URLSearchParams(location.search).has('walker')) return;
-            const walker = new PilotWalkerEntity(this.models);
+            const walker = new PilotWalkerEntity(this.models, loadSettings().pilotHelmet);
             this.scene.add(walker);
             this.walkerDemo = new PilotWalkerDemo(walker, (x, z) => this.groundHeightAt(x, z));
         }
