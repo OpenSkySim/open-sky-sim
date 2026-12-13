@@ -101,6 +101,11 @@ Work in this order; each step has a check that must pass before the next.
   side/top views show (`rake_side`, `rake_top`), blending to round towards the compressor;
   nozzle exit from the rear view, `n` = petal count.
 - Buried engines: intake trunk with `nozzle=None`, exhaust with `intake=None`.
+- **1:1 from a reference mesh** (a detailed model of the type exists): `lpj.measure_nacelle`
+  takes the opening as seen from ahead, the raked lip plane, the lip ring through the wall and
+  the outer skin per station; `lpj.nacelle_compare` checks model against reference (outer
+  skin, opening outline, lip line within 5 cm). Plot `section_segments` first to choose the
+  clip boxes. Workflow: [references/nacelles.md](references/nacelles.md#11-from-a-reference-mesh-measured-mode).
 - **Check (must pass)**: `lpj.nacelle_check(obj)` is `ok` for every nacelle and its mirror
   (watertight; rays into intake and nozzle all reach the dark duct, nothing in front;
   visible depth ≥ half the opening; sane lip; duct inside the skin), front/rear overlays on
@@ -185,5 +190,7 @@ nozzles, runs `nacelle_check` (and shows it catching a fuselage over the intake)
 - A section drawn looking aft (`rear`) mirrors left and right against one drawn looking forward.
 - Panel lines and dimension arrows inside the box fool `ink.py`; tighten `--box` or trace by hand.
 - A nacelle lofted like a fuselage (capped ends) looks like a fuel tank: use `lpj.nacelle`.
+- Measuring a reference without a clip box: its pylons, bay walls and glove fairings end up
+  in the lip ring (a pentagon with spikes). Plot sections, then box them out.
 - Raking the intake by moving the first station instead of `rake_side` twists the lip and
   can push the duct through the skin; `nacelle_check` reports duct vertices outside.

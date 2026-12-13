@@ -428,7 +428,15 @@ def mirror_object(src, name: str | None = None, collection: str | None = None) -
 
 def _mirror_meta(meta):
     if isinstance(meta, dict):
-        return {k: ([-v[0], v[1], v[2]] if k in ('centre', 'apex') else _mirror_meta(v)) for k, v in meta.items()}
+        out = {}
+        for k, v in meta.items():
+            if k in ('centre', 'apex'):
+                out[k] = [-v[0], v[1], v[2]]
+            elif k == 'probe':
+                out[k] = [[-p[0], p[1]] for p in v]
+            else:
+                out[k] = _mirror_meta(v)
+        return out
     return meta
 
 
@@ -514,8 +522,62 @@ def shape_ring(w: float, h: float, radii=(1.0, 1.0, 1.0, 1.0), n: int = 16) -> l
     return out
 
 
+def _ring_pts(st: dict, n: int) -> list[tuple[float, float]]:
+    """A nacelle station's outer ring as n absolute (x, z) points in shape_ring order: measured
+    'pts' as given, or the rounded rectangle cx, cz, w, h, radii."""
+    if 'pts' in st:
+        pts = [(float(p[0]), float(p[1])) for p in st['pts']]
+        if len(pts) != n:
+            raise ValueError(f"nacelle station s={st['s']}: {len(pts)} points, n is {n}")
+        return pts
+    shp = shape_ring(st['w'], st['h'], st.get('radii', (1, 1, 1, 1)), n)
+    return [(st['cx'] + x, st['cz'] + z) for x, z in shp]
+
+
+def _centroid(pts) -> tuple[float, float]:
+    return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+
+
+def _bbox(pts) -> tuple[float, float, float, float]:
+    xs, zs = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs), max(xs), min(zs), max(zs)
+
+
+def _area(pts) -> float:
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))) / 2
+
+
+def _inset(pts, t: float) -> list[tuple[float, float]]:
+    """The ring moved inward by t (a lip of wall thickness t); rings run clockwise in (x, z)."""
+    m = len(pts)
+    out = []
+    for i in range(m):
+        p, a, b = Vector((*pts[i], 0)), Vector((*pts[i - 1], 0)), Vector((*pts[(i + 1) % m], 0))
+        nrm = Vector((0, 0, 0))
+        for e in (p - a, b - p):
+            if e.length > 1e-9:
+                nrm += Vector((e.y, -e.x, 0)).normalized()          # inward normal of a clockwise edge
+        if nrm.length < 1e-9:
+            c = _centroid(pts)
+            nrm = Vector((c[0] - p.x, c[1] - p.y, 0))
+        nrm.normalize()
+        out.append((p.x + nrm.x * t, p.y + nrm.y * t))
+    return out
+
+
+def _pts_at(res, s: float) -> list[tuple[float, float]]:
+    """Outer ring at s, blended point by point between the resolved stations."""
+    if s <= res[0]['s']:
+        return list(res[0]['pts'])
+    if s >= res[-1]['s']:
+        return list(res[-1]['pts'])
+    a, b = next((p, q) for p, q in zip(res, res[1:]) if p['s'] <= s <= q['s'])
+    f = (s - a['s']) / max(b['s'] - a['s'], 1e-9)
+    return [(pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f) for pa, pb in zip(a['pts'], b['pts'])]
+
+
 def _station_at(stations, s: float) -> dict:
-    """Linear blend of the nacelle stations (cx, cz, w, h, radii) at s."""
+    """Linear blend of rounded-rectangle nacelle stations (cx, cz, w, h, radii) at s."""
     st = sorted(stations, key=lambda d: d['s'])
     if s <= st[0]['s']:
         a = b = st[0]
@@ -531,38 +593,38 @@ def _station_at(stations, s: float) -> dict:
             'radii': tuple(x + (y - x) * f for x, y in zip(ra, rb))}
 
 
-def _place(st: dict, shape, dy=None) -> list[Vector]:
-    y = Y(st['s'])
-    return [Vector((st['cx'] + x, y + (dy(x, z) if dy else 0.0), st['cz'] + z)) for x, z in shape]
-
-
 def nacelle(name: str, stations, n: int = 16, intake: dict | None = None, nozzle: dict | None = None,
             mat: str = 'VEHICLE_PLANE_GREY', dark: str = 'VEHICLE_PLANE_ENGINE',
             collection: str = 'Body') -> bpy.types.Object:
     """One closed engine nacelle (or intake trunk, or exhaust fairing), intake lip to nozzle exit.
 
-    stations: [{'s', 'cx', 'cz', 'w', 'h', 'radii'?, 'mat'?}, ...] of the OUTER skin, front to
-        back; the first is the intake lip, the last the nozzle exit. cx, cz: centre (Blender
-        x, z), w, h: outer width and height, radii: shape_ring corners (blended between
-        stations, so an intake racetrack can turn round at the compressor), 'mat': material
-        of the skin from this station to the next (a metal nozzle section).
+    stations: [{'s', ...}, ...] of the OUTER skin, front to back; the first is the intake lip,
+        the last the nozzle exit. Each station is either
+          measured  'pts': n absolute (x, z) points in shape_ring order (measure_nacelle gives
+                    them from a reference mesh, 1:1), or
+          drawn     'cx', 'cz' (centre), 'w', 'h' (outer size), 'radii' (shape_ring corners);
+        and may carry 'mat': the skin material from this station to the next (a metal nozzle).
+        Points blend station to station by index, so a racetrack intake can turn round.
     intake: None closes the front with skin; else an open intake:
         lip       wall thickness at the lip, m (default 4 % of the smaller size)
-        depth     how far the dark duct runs in before the engine face, m (default 1.5 x h)
-        face      engine face size as a fraction of the lip opening (default 0.85)
+        inner     measured opening: n (x, z) points of the duct wall at the lip (instead of lip)
+        lip_s     measured lip line: n stations, one per ring point (instead of the rakes)
+        duct      measured duct sections [{'s', 'pts'}] behind the lip (the ramp, the bend)
+        depth     how far the dark duct runs in before the engine face, m (default 1.5 x h),
+                  from the most aft lip point
+        face      engine face size as a fraction of the duct (default 0.85)
         round     the engine face is round (default True)
         rake_side lip slant in the side view, deg, + = upper lip further forward (default 0)
         rake_top  lip slant in the top view, deg, + = outboard lip further aft (default 0)
         spinner   nose-bullet length on the engine face as a fraction of its size (default 0.3)
-    nozzle: None closes the back with skin; else an open exhaust:
-        lip       wall thickness at the exit, m (default 3 % of the smaller size)
-        depth     how deep the dark nozzle runs in, m (default 0.8 x h)
-        face      turbine / flame-holder face size as a fraction of the exit opening (default 0.8)
-        cone      tail-cone length on that face as a fraction of its size (default 0.4)
+    nozzle: None closes the back with skin; else an open exhaust: lip, depth (default 0.8 x h),
+        face (0.8), cone (0.4: tail-cone length as a fraction of the face), and inner / duct as
+        for the intake.
     The whole part is one closed, watertight solid: outer skin, lip annuli, dark ducts and faces.
-    n: points per ring (multiple of 4); 12-16 for a fighter nacelle, nozzle petals = n.
-    Check with nacelle_check(obj)."""
+    n: points per ring (multiple of 4); 12-16 for a drawn nacelle, 20-24 for a measured one.
+    Check with nacelle_check(obj); against a reference mesh with nacelle_compare."""
     st = sorted(stations, key=lambda d: d['s'])
+    res = [{'s': d['s'], 'pts': _ring_pts(d, n), 'mat': d.get('mat', mat)} for d in st]
     mats = [mat, dark]
     bm = bmesh.new()
     meta = {}
@@ -591,68 +653,95 @@ def nacelle(name: str, stations, n: int = 16, intake: dict | None = None, nozzle
             f = bm.faces.new((rng[i], rng[(i + 1) % len(rng)], c))
             f.material_index = mi
 
-    sgn = 1.0 if st[0]['cx'] >= 0 else -1.0
+    sgn = 1.0 if _centroid(res[0]['pts'])[0] >= 0 else -1.0
 
-    def lip_dy(spec):
-        if not spec:
-            return None
-        rs, rt = math.radians(spec.get('rake_side', 0.0)), math.radians(spec.get('rake_top', 0.0))
-        return lambda x, z: -math.tan(rs) * z + math.tan(rt) * x * sgn
+    def lip_y(spec, pts, s_):
+        """Blender y of every ring point of a lip: measured lip_s, or the side / top rakes."""
+        if spec and spec.get('lip_s'):
+            if len(spec['lip_s']) != n:
+                raise ValueError(f'{name}: lip_s needs {n} stations')
+            return [Y(v) for v in spec['lip_s']]
+        rs = math.radians((spec or {}).get('rake_side', 0.0))
+        rt = math.radians((spec or {}).get('rake_top', 0.0))
+        x0, x1, z0, z1 = _bbox(pts)
+        cx, cz = 0.5 * (x0 + x1), 0.5 * (z0 + z1)
+        return [Y(s_) - math.tan(rs) * (z - cz) + math.tan(rt) * (x - cx) * sgn for x, z in pts]
 
     # outer skin
     outer = []
-    for k, s_ in enumerate(st):
-        shp = shape_ring(s_['w'], s_['h'], s_.get('radii', (1, 1, 1, 1)), n)
-        outer.append(vring(_place(s_, shp, lip_dy(intake) if k == 0 else None)))
+    for k, r in enumerate(res):
+        ys = lip_y(intake, r['pts'], r['s']) if (k == 0 and intake is not None) else [Y(r['s'])] * n
+        outer.append(vring([Vector((x, y, z)) for (x, z), y in zip(r['pts'], ys)]))
     for k in range(len(outer) - 1):
-        quads(outer[k], outer[k + 1], mat_index(st[k].get('mat', mat)))
+        quads(outer[k], outer[k + 1], mat_index(res[k]['mat']))
 
-    def duct(end: dict, spec: dict, front: bool) -> None:
-        size = min(end['w'], end['h'])
-        t = spec.get('lip', (0.04 if front else 0.03) * size)
-        depth = spec.get('depth', (1.5 if front else 0.8) * end['h'])
-        face = spec.get('face', 0.85 if front else 0.8)
+    def duct(spec: dict, front: bool) -> None:
+        end = res[0] if front else res[-1]
+        pts = end['pts']
+        x0, x1, z0, z1 = _bbox(pts)
+        size = min(x1 - x0, z1 - z0)
         direction = 1.0 if front else -1.0                     # into the part: aft from the intake
-        rings, apex = [], None
-        for f in (0.0, 0.35, 1.0):
-            here = _station_at(st, end['s'] + direction * depth * f)
-            ow, oh = max(end['w'] - 2 * t, 0.02), max(end['h'] - 2 * t, 0.02)
-            if f == 0.0:
-                w, h, radii = ow, oh, end.get('radii', (1, 1, 1, 1))
-            else:
-                g = f * (1 - face)
-                w, h = ow * (1 - g), oh * (1 - g)
+        if spec.get('inner'):
+            inner0 = [(float(p[0]), float(p[1])) for p in spec['inner']]
+            if len(inner0) != n:
+                raise ValueError(f'{name}: inner needs {n} points')
+        else:
+            inner0 = _inset(pts, spec.get('lip', (0.04 if front else 0.03) * size))
+        lip_t = sorted(math.dist(a, b) for a, b in zip(pts, inner0))[n // 2]       # median wall
+        ys0 = lip_y(spec, pts, end['s']) if front else [Y(end['s'])] * n
+        rings = [vring([Vector((x, y, z)) for (x, z), y in zip(inner0, ys0)])]
+        s_mouth = (max if front else min)(S(y) for y in ys0)
+        last_pts, last_s = inner0, s_mouth
+        for d in sorted(spec.get('duct', []), key=lambda d_: d_['s'] * direction):
+            dp = [(float(p[0]), float(p[1])) for p in d['pts']]
+            rings.append(vring([Vector((x, Y(d['s']), z)) for x, z in dp]))
+            last_pts, last_s = dp, d['s']
+        hi = _bbox(inner0)
+        depth = spec.get('depth', (1.5 if front else 0.8) * (hi[3] - hi[2]))
+        s_face = s_mouth + direction * depth
+        if (s_face - last_s) * direction < 0.1:
+            s_face = last_s + direction * 0.1
+        face = spec.get('face', 0.85 if front else 0.8)
+        c_last = _centroid(last_pts)
+        c_face = _centroid(_pts_at(res, s_face))
+        r_last = math.sqrt(_area(last_pts) / math.pi)
+        for f in (0.35, 1.0):
+            g = f * (1 - face)
+            cen = (c_last[0] + (c_face[0] - c_last[0]) * f, c_last[1] + (c_face[1] - c_last[1]) * f)
+            ring = []
+            for p in last_pts:
+                rx, rz = (p[0] - c_last[0]) * (1 - g), (p[1] - c_last[1]) * (1 - g)
                 if spec.get('round', True):
-                    d = math.sqrt(w * h)
-                    w, h = w + (d - w) * f, h + (d - h) * f
-                    radii = tuple(r + (1 - r) * f for r in end.get('radii', (1, 1, 1, 1)))
-                else:
-                    radii = end.get('radii', (1, 1, 1, 1))
-            spot = dict(here, w=w, h=h)
-            rings.append(vring(_place(spot, shape_ring(w, h, radii, n), lip_dy(spec) if (front and f == 0.0) else None)))
-        last = _station_at(st, end['s'] + direction * depth)
+                    a = math.atan2(p[1] - c_last[1], p[0] - c_last[0])
+                    cxr, czr = math.cos(a) * r_last * (1 - g), math.sin(a) * r_last * (1 - g)
+                    rx, rz = rx + (cxr - rx) * f, rz + (czr - rz) * f
+                ring.append(Vector((cen[0] + rx, Y(last_s + (s_face - last_s) * f), cen[1] + rz)))
+            rings.append(vring(ring))
         cone = spec.get('spinner', 0.3) if front else spec.get('cone', 0.4)
-        y_face = Y(last['s'])
+        apex = None
         if cone > 0:
-            fsize = math.sqrt(w * h)
-            apex = Vector((last['cx'], y_face - direction * cone * fsize, last['cz']))
+            apex = Vector((c_face[0], Y(s_face) - direction * cone * 2 * r_last * face, c_face[1]))
         lip_ring = outer[0] if front else outer[-1]
-        quads(lip_ring, rings[0], 0 if front else mat_index(st[-2].get('mat', mat)))
+        quads(lip_ring, rings[0], 0 if front else mat_index(res[-2]['mat'] if len(res) > 1 else mat))
         for a, b in zip(rings, rings[1:]):
             quads(a, b, 1)
         cap(rings[-1], apex, 1)
+        ci = _centroid(inner0)
+        probe = [[ci[0] + 0.6 * (inner0[i][0] - ci[0]), ci[1] + 0.6 * (inner0[i][1] - ci[1])]
+                 for i in range(0, n, max(1, n // 8))][:8]
         meta['intake' if front else 'nozzle'] = {
-            'centre': [end['cx'], Y(end['s']), end['cz']], 'w': end['w'] - 2 * t, 'h': end['h'] - 2 * t,
-            'depth': depth, 'lip': t, 'dir': [0.0, direction, 0.0]}
+            'centre': [ci[0], sum(ys0) / n, ci[1]], 'w': hi[1] - hi[0], 'h': hi[3] - hi[2],
+            'depth': depth, 'lip': lip_t, 'dir': [0.0, direction, 0.0], 'probe': probe,
+            'measured': bool(spec.get('inner'))}
 
     if intake is not None:
-        duct(st[0], intake, True)
+        duct(intake, True)
     else:
         cap(outer[0], None, 0)
     if nozzle is not None:
-        duct(st[-1], nozzle, False)
+        duct(nozzle, False)
     else:
-        cap(outer[-1], None, mat_index(st[-2].get('mat', mat)) if len(st) > 1 else 0)
+        cap(outer[-1], None, mat_index(res[-2]['mat']) if len(res) > 1 else 0)
     ob = mesh_object(name, bm, mats, collection)
     ob['lpj_nacelle'] = json.dumps(meta)
     return ob
@@ -681,6 +770,7 @@ def nacelle_check(obj, dark: str = 'VEHICLE_PLANE_ENGINE', others=('Body',)) -> 
       - visible depth: how far the eye sees in before the engine face (>= 0.5 x the opening's
         height reads as an open intake);
       - lip wall: > 0 and < 15 % of the opening (a knife edge or a solid ring both look wrong);
+        a measured lip ('inner' given) only needs > 0: nacelle_compare checks it 1:1;
       - every duct vertex inside the outer skin (a duct that pokes through shows dark patches)."""
     meta = json.loads(obj.get('lpj_nacelle', '{}'))
     tree, names, nonmanifold = _bvh(obj)
@@ -698,26 +788,29 @@ def nacelle_check(obj, dark: str = 'VEHICLE_PLANE_ENGINE', others=('Body',)) -> 
         c, d = Vector(m['centre']), Vector(m['dir'])
         hits = {'dark': 0, 'sky': 0, 'skin': 0, 'blocked': 0}
         depths = []
-        for gx in (-0.35, 0.0, 0.35):
-            for gz in (-0.35, 0.0, 0.35):
-                o = c + Vector((gx * m['w'], 0.0, gz * m['h'])) - d * 3.0
-                loc, _, idx, dist = tree.ray_cast(o, d, 50.0)
-                blocked = None
-                for bn, bt in blockers:
-                    bl = bt.ray_cast(o, d, 50.0)
-                    if bl[0] is not None and (loc is None or bl[3] < dist - 1e-3):
-                        blocked = bn
-                if blocked:
-                    hits['blocked'] += 1
-                    problems.append(f'{end}: {blocked} sits in front of the opening')
-                elif loc is None:
-                    hits['sky'] += 1
-                elif names[idx] == dark:
-                    hits['dark'] += 1
-                    if gx == 0.0 and gz == 0.0:
-                        depths.append(dist - 3.0)
-                else:
-                    hits['skin'] += 1
+        if m.get('probe'):            # 60 % of the way out to the opening's own outline
+            spots = [(0.0, 0.0)] + [(p[0] - c.x, p[1] - c.z) for p in m['probe']]
+        else:
+            spots = [(gx * m['w'], gz * m['h']) for gx in (-0.35, 0.0, 0.35) for gz in (-0.35, 0.0, 0.35)]
+        for gx, gz in spots:
+            o = c + Vector((gx, 0.0, gz)) - d * 3.0
+            loc, _, idx, dist = tree.ray_cast(o, d, 50.0)
+            blocked = None
+            for bn, bt in blockers:
+                bl = bt.ray_cast(o, d, 50.0)
+                if bl[0] is not None and (loc is None or bl[3] < dist - 1e-3):
+                    blocked = bn
+            if blocked:
+                hits['blocked'] += 1
+                problems.append(f'{end}: {blocked} sits in front of the opening')
+            elif loc is None:
+                hits['sky'] += 1
+            elif names[idx] == dark:
+                hits['dark'] += 1
+                if gx == 0.0 and gz == 0.0:
+                    depths.append(dist - 3.0)
+            else:
+                hits['skin'] += 1
         if hits['sky']:
             problems.append(f'{end}: {hits["sky"]} of 9 rays see straight through')
         if hits['skin']:
@@ -725,7 +818,8 @@ def nacelle_check(obj, dark: str = 'VEHICLE_PLANE_ENGINE', others=('Body',)) -> 
         vis = depths[0] if depths else 0.0
         if vis < 0.5 * m['h']:
             problems.append(f'{end}: only {vis:.2f} m visible depth, under half the opening height ({m["h"]:.2f} m)')
-        if not (0 < m['lip'] < 0.15 * min(m['w'], m['h']) + 1e-9):
+        # a measured lip is what the reference has (a lip blended into a LERX can be thick)
+        if not (0 < m['lip'] and (m.get('measured') or m['lip'] < 0.15 * min(m['w'], m['h']) + 1e-9)):
             problems.append(f'{end}: lip {m["lip"]:.3f} m against a {min(m["w"], m["h"]):.2f} m opening')
         report[end] = {'rays': hits, 'visible_depth_m': round(vis, 3), 'lip_m': round(m['lip'], 3)}
     # duct inside the skin: a ray from each dark vertex out sideways must cross skin first
@@ -748,6 +842,368 @@ def nacelle_check(obj, dark: str = 'VEHICLE_PLANE_ENGINE', others=('Body',)) -> 
     report['duct_outside'] = poking
     report['problems'] = sorted(set(problems))
     report['ok'] = not problems
+    return report
+
+
+# ------------------------------------------------------------------ measuring a reference mesh 1:1
+_CUT_CACHE: dict = {}
+
+
+def _world_bm(o):
+    key = (o.name, tuple(round(v, 6) for row in o.matrix_world for v in row), len(o.data.vertices))
+    bm = _CUT_CACHE.get(key)
+    if bm is None:
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.transform(o.matrix_world)
+        _CUT_CACHE[key] = bm
+    return bm
+
+
+def section_segments(objs, s: float) -> list:
+    """The cut of meshes (reference or model) by the plane at station s: [((x0, z0), (x1, z1))]."""
+    y = Y(s)
+    segs = []
+    for o in objs:
+        if o.type != 'MESH':
+            continue
+        src = _world_bm(o)
+        vs = [v.co.y for v in src.verts]
+        if not vs or min(vs) > y or max(vs) < y:
+            continue
+        bm = src.copy()
+        out = bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:],
+                                     plane_co=(0.0, y, 0.0), plane_no=(0.0, 1.0, 0.0))
+        for e in out['geom_cut']:
+            if isinstance(e, bmesh.types.BMEdge):
+                a, b = e.verts
+                segs.append(((a.co.x, a.co.z), (b.co.x, b.co.z)))
+        bm.free()
+    return segs
+
+
+def _ray_angles(n: int) -> list[tuple[float, float]]:
+    """Ray directions in shape_ring order: top, then the +X side down, bottom, -X side up."""
+    return [(math.cos(math.radians(90.0 - 360.0 * i / n)), math.sin(math.radians(90.0 - 360.0 * i / n)))
+            for i in range(n)]
+
+
+def section_rays(segs, centre, n: int, box=None) -> list[tuple]:
+    """Per ray from centre (shape_ring order): (nearest crossing, farthest crossing, box exit),
+    distances in m; crossings outside box (x0, x1, z0, z1) are ignored."""
+    cx, cz = centre
+    out = []
+    for dx, dz in _ray_angles(n):
+        ts = []
+        for (x0, z0), (x1, z1) in segs:
+            ex, ez = x1 - x0, z1 - z0
+            det = ex * dz - dx * ez
+            if abs(det) < 1e-12:
+                continue
+            wx, wz = x0 - cx, z0 - cz
+            t = (ex * wz - ez * wx) / det
+            u = (dx * wz - dz * wx) / det
+            if t > 1e-6 and -1e-9 <= u <= 1 + 1e-9:
+                px, pz = cx + t * dx, cz + t * dz
+                if box is None or (box[0] - 1e-9 <= px <= box[1] + 1e-9 and box[2] - 1e-9 <= pz <= box[3] + 1e-9):
+                    ts.append(t)
+        t_box = math.inf
+        if box is not None:
+            for d, c, lo, hi in ((dx, cx, box[0], box[1]), (dz, cz, box[2], box[3])):
+                if d > 1e-12:
+                    t_box = min(t_box, (hi - c) / d)
+                elif d < -1e-12:
+                    t_box = min(t_box, (lo - c) / d)
+        out.append((min(ts) if ts else None, max(ts) if ts else None, t_box))
+    return out
+
+
+def ref_section(objs, s: float, centre, n: int = 16, box=None, which: str = 'outer') -> list[tuple[float, float]]:
+    """A reference part's contour at station s as n (x, z) points in shape_ring order, ready for
+    a nacelle station's 'pts': rays from centre (inside the part); 'outer' takes the farthest
+    crossing (the skin), 'inner' the nearest (a duct wall). Clip with box (x0, x1, z0, z1) to
+    the part: where it runs into the fuselage or wing, rays end on the box edge (hidden there)."""
+    rays = section_rays(section_segments(objs, s), centre, n, box)
+    pts = []
+    for (dx, dz), (near, far, t_box) in zip(_ray_angles(n), rays):
+        t = (far if which == 'outer' else near)
+        if t is None:
+            t = t_box if t_box < math.inf else 0.0
+        pts.append((centre[0] + dx * t, centre[1] + dz * t))
+    return pts
+
+
+def _bvh_of(objs):
+    bm = bmesh.new()
+    for o in objs:
+        if o.type == 'MESH':
+            me = bpy.data.meshes.new('_lpj_tmp')
+            tmp = _world_bm(o).copy()
+            tmp.to_mesh(me)
+            tmp.free()
+            bm.from_mesh(me)
+            bpy.data.meshes.remove(me)
+    tree = BVHTree.FromBMesh(bm)
+    bm.free()
+    return tree
+
+
+def lip_line(objs, pts, s_from: float, s_range) -> list:
+    """Station of the first surface met looking aft (+Y) from s_from at each (x, z): where a
+    lip face sits. None where it falls outside s_range (lo, hi)."""
+    tree = _bvh_of(objs)
+    out = []
+    for x, z in pts:
+        loc = tree.ray_cast(Vector((x, Y(s_from), z)), Vector((0, 1, 0)), 100.0)[0]
+        s_hit = S(loc.y) if loc is not None else None
+        out.append(s_hit if s_hit is not None and s_range[0] <= s_hit <= s_range[1] else None)
+    return out
+
+
+def _fill_ring(vals):
+    """Fill Nones in a closed ring of numbers from the nearest known neighbours either way."""
+    m = len(vals)
+    known = [i for i, v in enumerate(vals) if v is not None]
+    if not known:
+        raise ValueError('no value measured on the ring')
+    out = list(vals)
+    for i, v in enumerate(vals):
+        if v is None:
+            back = min(known, key=lambda k: (i - k) % m)
+            fwd = min(known, key=lambda k: (k - i) % m)
+            db, df = (i - back) % m, (fwd - i) % m
+            out[i] = vals[back] + (vals[fwd] - vals[back]) * db / max(db + df, 1)
+    return out
+
+
+def _material_lum(m) -> float:
+    """Brightness 0..1 of a material: its '#rrggbb' name, else its viewport colour."""
+    if m is None:
+        return 1.0
+    base = m.name.split('.')[0]
+    if len(base) == 7 and base.startswith('#'):
+        try:
+            r, g, b = (int(base[i:i + 2], 16) / 255 for i in (1, 3, 5))
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        except ValueError:
+            pass
+    if base == 'VEHICLE_PLANE_ENGINE':
+        return 0.1
+    r, g, b = m.diffuse_color[:3]
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _bvh_lum(objs):
+    """World BVH of meshes plus each face's material brightness."""
+    bm = bmesh.new()
+    lum = []
+    for o in objs:
+        if o.type != 'MESH':
+            continue
+        me = o.data
+        mats = [_material_lum(sl.material) for sl in o.material_slots] or [1.0]
+        lum += [mats[min(p.material_index, len(mats) - 1)] for p in me.polygons]
+        tmp = bpy.data.meshes.new('_lpj_tmp')
+        w = _world_bm(o).copy()
+        w.to_mesh(tmp)
+        w.free()
+        bm.from_mesh(tmp)
+        bpy.data.meshes.remove(tmp)
+    tree = BVHTree.FromBMesh(bm)
+    bm.free()
+    return tree, lum
+
+
+def ref_opening(objs, centre, n: int, s_from: float, s_open: float, reach: float = 3.0,
+                tol: float = 0.005, dark_lum: float = 0.2) -> list[tuple[float, float]]:
+    """The opening of an intake (or nozzle, looking forward with s_open < s_from) as the eye sees
+    it from straight ahead: n (x, z) points in shape_ring order, along rays from centre (a point
+    in the opening). A spot is open when a ray along the axis from s_from meets nothing before
+    s_open, or meets a dark face (brightness < dark_lum: a duct, an engine face, the black cap
+    a game model puts a little behind its lip); each ray walks out to the last open spot."""
+    tree, lum = _bvh_lum(objs)
+    fwd = 1.0 if s_open > s_from else -1.0
+    span = abs(s_open - s_from)
+
+    def is_open(x, z):
+        hit = tree.ray_cast(Vector((x, Y(s_from), z)), Vector((0, fwd, 0)), span)
+        return hit[0] is None or lum[hit[2]] < dark_lum
+
+    if not is_open(*centre):
+        raise ValueError(f'ref_opening: centre {centre} is not in the opening')
+    pts = []
+    for dx, dz in _ray_angles(n):
+        t, step = 0.0, 0.02
+        while t < reach and is_open(centre[0] + dx * (t + step), centre[1] + dz * (t + step)):
+            t += step
+        lo, hi = t, t + step
+        while hi - lo > tol:
+            mid = 0.5 * (lo + hi)
+            if is_open(centre[0] + dx * mid, centre[1] + dz * mid):
+                lo = mid
+            else:
+                hi = mid
+        pts.append((centre[0] + dx * lo, centre[1] + dz * lo))
+    return pts
+
+
+def _fit_plane(samples):
+    """Least-squares s = a + b x + c z through [(x, z, s)], one outlier pass (> 0.15 m)."""
+    def solve(pts):
+        import numpy as np  # Blender ships numpy
+        A = np.array([[1.0, x, z] for x, z, _ in pts])
+        coef, *_ = np.linalg.lstsq(A, np.array([v for _, _, v in pts]), rcond=None)
+        return [float(c) for c in coef]
+    coef = solve(samples)
+    keep = [p for p in samples if abs(coef[0] + coef[1] * p[0] + coef[2] * p[1] - p[2]) < 0.15]
+    return solve(keep) if len(keep) >= 3 else coef
+
+
+def _wall_out(segs, p, centre, box, max_wall: float) -> tuple[float, float]:
+    """From a point p on a duct wall, straight out (away from centre) through the wall: the
+    wall's outer face; no more than max_wall out, and never past the clip box."""
+    dx, dz = p[0] - centre[0], p[1] - centre[1]
+    d = math.hypot(dx, dz) or 1.0
+    dx, dz = dx / d, dz / d
+    sx, sz = p[0] - dx * 0.03, p[1] - dz * 0.03
+    ts = []
+    for (x0, z0), (x1, z1) in segs:
+        ex, ez = x1 - x0, z1 - z0
+        det = ex * dz - dx * ez
+        if abs(det) < 1e-12:
+            continue
+        wx, wz = x0 - sx, z0 - sz
+        t = (ex * wz - ez * wx) / det
+        u = (dx * wz - dz * wx) / det
+        if t > 1e-6 and -1e-9 <= u <= 1 + 1e-9:
+            ts.append(t)
+    ts.sort()
+    t_in = ts[0] if ts else 0.03
+    t_out = ts[1] if len(ts) > 1 and ts[1] - t_in <= max_wall else t_in + max_wall
+    for dd, c, lo, hi in ((dx, sx, box[0], box[1]), (dz, sz, box[2], box[3])):
+        if dd > 1e-12:
+            t_out = min(t_out, (hi - c) / dd)
+        elif dd < -1e-12:
+            t_out = min(t_out, (lo - c) / dd)
+    t_out = max(t_out, t_in + 0.01)
+    return (sx + dx * t_out, sz + dz * t_out)
+
+
+def measure_nacelle(ref_objs, n: int, lip_range, stations, centre_at, box_at, open_centre=None,
+                    open_to: float | None = None, lip: str = 'plane',
+                    max_wall: float = 0.3) -> tuple[list, dict]:
+    """Measure an intake and nacelle 1:1 from reference meshes (another model, a scan, an imported
+    kit) for nacelle(): returns (stations, intake): measured {'s', 'pts'} outer rings, the first
+    one the lip, and the intake's measured 'inner' opening, 'lip_s' lip line and 'lip_plane'.
+      lip_range     (s0, s1): the lip lies between these stations (the rake's span)
+      stations      stations aft of the lip to take the outer skin at
+      centre_at(s)  a point (x, z) inside the part at s: the section rays start there
+      box_at(s)     (x0, x1, z0, z1) around the part at s: keeps the fuselage, wing, pylons
+                    and gear bays out; rays that leave it end on its edge (hidden there)
+      open_centre   a point (x, z) in the opening seen from ahead (default centre_at(s1))
+      open_to       how deep a look into the duct must reach to count as open (default s1 + 1;
+                    a dark face counts as open wherever it is)
+      lip           'plane': a flat raked lip fitted through the measured lip face (fighter
+                    intakes: one clean edge); 'free': every ring point at its own measured
+                    station (a curved lip, e.g. a scarfed pitot intake; needs a clean mesh)
+      max_wall      the thickest the lip wall may be, m: where the wall runs on into a LERX or
+                    the fuselage, the lip ring stops this far out (or at the clip box)
+    The opening is what the eye sees from ahead (ref_opening), so the reference's internal
+    ramps, spars and blanking caps do not distort it; the duct behind it is generated.
+    Plot section_segments at a few stations first to choose box and centre."""
+    s0, s1 = lip_range
+    oc = open_centre or centre_at(s1)
+    opening = ref_opening(ref_objs, oc, n, s0 - 3.0, open_to if open_to is not None else s1 + 1.0)
+    push = []
+    for (x, z) in opening:                         # just outside the opening: the lip face
+        dx, dz = x - oc[0], z - oc[1]
+        d = math.hypot(dx, dz) or 1.0
+        push.append((x + dx / d * 0.02, z + dz / d * 0.02))
+    raw = lip_line(ref_objs, push, s0 - 3.0, (s0 - 0.05, s1 + 0.05))
+    samples = [(x, z, v) for (x, z), v in zip(push, raw) if v is not None]
+    if len(samples) < 3:
+        raise ValueError('measure_nacelle: the lip face was not found; check lip_range and open_centre')
+    if lip == 'plane':
+        a, b, c = _fit_plane(samples)
+        lip_s = [a + b * x + c * z for x, z in opening]
+        plane = {'s0': round(a, 4), 'per_x': round(b, 4), 'per_z': round(c, 4),
+                 'rake_side_deg': round(math.degrees(math.atan(-c)), 1),
+                 'rake_top_deg': round(math.degrees(math.atan(b)), 1),
+                 'rms': round(math.sqrt(sum((a + b * x + c * z - v) ** 2 for x, z, v in samples) / len(samples)), 3)}
+    else:
+        lip_s = _fill_ring(raw)
+        plane = None
+    # the outer skin at the lip: from each opening point straight out through the wall, in the
+    # section just behind its own lip station (a raked lip meets a different section at the
+    # top than at the bottom); the wall's outer face, or the clip box where it runs into
+    # the fuselage or a LERX
+    lip_outer = []
+    for (x, z), ls in zip(opening, lip_s):
+        t = ls + 0.03
+        lip_outer.append(_wall_out(section_segments(ref_objs, t), (x, z), oc, box_at(t), max_wall))
+    first = {'s': max(lip_s), 'pts': lip_outer}
+    rings = [first] + [{'s': s, 'pts': ref_section(ref_objs, s, centre_at(s), n, box_at(s), 'outer')}
+                       for s in stations if s > max(lip_s) + 0.05]
+    _CUT_CACHE.clear()
+    return rings, {'lip_s': [round(v, 4) for v in lip_s], 'inner': opening, 'lip_plane': plane}
+
+
+def nacelle_compare(obj, ref_objs, stations, centre_at, box_at, rays: int = 64, tol: float = 0.05,
+                    open_centre=None, lip_range=None, duct_to: float | None = None) -> dict:
+    """1:1 check of a nacelle against the reference it was measured from:
+      stations     the outer skin (farthest crossing) of model and reference along the same rays
+                   from centre_at(s), inside box_at(s); and the duct wall (nearest crossing)
+                   where s < duct_to (the reference's duct ends there: a cap, a blanked face)
+      open_centre, lip_range
+                   the opening seen from ahead (ref_opening of both, same rays: how far its
+                   outline is off) and the lip line along its rim (lip_line: which station
+                   the lip edge stands at)
+    ok when the outer median, opening mean and lip median are all within tol (medians: a
+    reference carries pylons, bay walls and antennas a clip box cannot always keep out; read
+    the means and maxima, and plot section_segments where they are high). Station rows that cut
+    through the raked lip compare a part-built ring; read them with the lip numbers.
+    Run it on the mesh of one side; the other is its mirror."""
+    report = {'stations': {}}
+    worst = []
+    for s in stations:
+        c, box = centre_at(s), box_at(s)
+        m = section_rays(section_segments([obj], s), c, rays, box)
+        r = section_rays(section_segments(ref_objs, s), c, rays, box)
+        d_out, d_in = [], []
+        for (mn, mf, mb), (rn, rf, rb) in zip(m, r):
+            d_out.append(abs((mf if mf is not None else mb) - (rf if rf is not None else rb)))
+            if mn is not None and rn is not None and duct_to is not None and s < duct_to:
+                d_in.append(abs(mn - rn))
+        med = sorted(d_out)[len(d_out) // 2]
+        row = {'outer_median': round(med, 3), 'outer_mean': round(sum(d_out) / len(d_out), 3),
+               'outer_max': round(max(d_out), 3)}
+        if d_in:
+            row['duct_mean'] = round(sum(d_in) / len(d_in), 3)
+        report['stations'][round(s, 3)] = row
+        worst.append(med)
+    if open_centre is not None and lip_range is not None:
+        s0, s1 = lip_range
+        n = 32
+        a = ref_opening([obj], open_centre, n, s0 - 3.0, s1 + 1.0)
+        b = ref_opening(ref_objs, open_centre, n, s0 - 3.0, s1 + 1.0)
+        d_open = [math.dist(p, q) for p, q in zip(a, b)]
+        rim = []
+        for (x, z) in b:
+            dx, dz = x - open_centre[0], z - open_centre[1]
+            d = math.hypot(dx, dz) or 1.0
+            rim.append((x + dx / d * 0.02, z + dz / d * 0.02))
+        lm = lip_line([obj], rim, s0 - 3.0, (s0 - 0.3, s1 + 0.3))
+        lr = lip_line(ref_objs, rim, s0 - 3.0, (s0 - 0.3, s1 + 0.3))
+        d_lip = sorted(abs(p - q) for p, q in zip(lm, lr) if p is not None and q is not None)
+        report['opening'] = {'mean': round(sum(d_open) / n, 3), 'max': round(max(d_open), 3)}
+        if d_lip:
+            report['lip'] = {'mean': round(sum(d_lip) / len(d_lip), 3),
+                             'median': round(d_lip[len(d_lip) // 2], 3), 'max': round(d_lip[-1], 3),
+                             'points': len(d_lip)}
+            worst.append(report['lip']['median'])
+        worst.append(report['opening']['mean'])
+    report['ok'] = max(worst) <= tol
+    _CUT_CACHE.clear()
     return report
 
 
