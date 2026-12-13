@@ -1,7 +1,7 @@
 /**
  * The walk from the hangar to the ready room, on the real carrier
  * (assets/kuz.glb, built by tools/build_kuz_hangar.py and build_kuz_ready_room.py):
- * through the open port door, up the niche stair, along the gangway and in
+ * through the open starboard door, up the niche stair, along the gangway and in
  * through the ready room's door, with the walk controller the game uses.
  */
 import * as THREE from 'three';
@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { KUZ_PARKED_AIRCRAFT, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START } from './carrierParkedAircraft';
 import { CarrierWalkSurface } from './carrierWalkSurface';
+import { KUZ_LEVEL_QUAT } from './carrierLevel';
 import { PilotWalkController } from './pilotWalkController';
 
 const KUZ_GLB = 'assets/kuz.glb';
@@ -103,25 +104,43 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         blocked: (x0, z0, x1, z1, y) => surface.blocked(x0, z0, x1, z1, y),
     });
 
-    it('stands on the hangar floor, the gangway and the ready room floor', () => {
-        assert.ok(Math.abs(surface.floorAt(0, -40, 4.2) - 4.2) < 0.01, 'hangar');
-        assert.ok(Math.abs(surface.floorAt(-9.5, -50, 8) - 8) < 0.01, 'gangway');
-        assert.ok(Math.abs(surface.floorAt(-9.5, -60, 8) - 8) < 0.01, 'ready room');
-        // The doors' coamings, stepped over: 0.25 m up.
-        assert.ok(Math.abs(surface.floorAt(-7.75, -40, 4.2) - 4.45) < 0.02, 'hangar door coaming');
-        assert.ok(Math.abs(surface.floorAt(-10, -56.07, 8) - 8.25) < 0.02, 'ready room door coaming');
+    it('has a flight deck the carrier\'s rest rotation turns level', () => {
+        // Deck points clear of the lifts and the island, turned as the ship floats.
+        const at = (x: number, z: number) => new THREE.Vector3(x, surface.floorAt(x, z, 20), z).applyQuaternion(KUZ_LEVEL_QUAT);
+        const port = at(-20, 0), stbd = at(20, 0), bow = at(0, -80), stern = at(0, 100);
+        const roll = Math.atan2(stbd.y - port.y, stbd.x - port.x) * 180 / Math.PI;
+        const pitch = Math.atan2(bow.y - stern.y, stern.z - bow.z) * 180 / Math.PI;
+        assert.ok(Math.abs(roll) < 0.02, `level across: ${roll.toFixed(3)} deg`);
+        assert.ok(Math.abs(pitch) < 0.02, `level along: ${pitch.toFixed(3)} deg`);
+        // As modelled, it is not.
+        assert.ok(surface.floorAt(20, 0, 20) - surface.floorAt(-20, 0, 20) > 0.3, 'the model lists to port');
     });
+
+    it('stands on the hangar floor, the gangway and the ready room floor', () => {
+        assert.ok(Math.abs(surface.floorAt(10, 2, 4.2) - 4.2) < 0.01, 'hangar');
+        assert.ok(Math.abs(surface.floorAt(20, 11, 8) - 8) < 0.01, 'gangway');
+        assert.ok(Math.abs(surface.floorAt(29, 15, 8) - 8) < 0.01, 'ready room');
+        // The doors' coamings, stepped over: 0.25 m up.
+        assert.ok(Math.abs(surface.floorAt(18.35, 2, 4.2) - 4.45) < 0.02, 'hangar door coaming');
+        assert.ok(Math.abs(surface.floorAt(23.8, 11, 8) - 8.25) < 0.02, 'ready room door coaming');
+        assert.ok(Math.abs(surface.floorAt(30.4, 22, 10.5) - (8 + 12 * (13.94 - 8) / 30)) < 0.01, 'trunk stair, the 12th step');
+        assert.ok(Math.abs(surface.floorAt(28, 25, 14) - 13.94) < 0.05, 'vestibule, on the deck');
+        assert.ok(Math.abs(surface.floorAt(26.0, 28.5, 14) - 14.15) < 0.03, 'island door coaming');
+    });
+
+    // Through the starboard door at z 2, up the stair along the hull side, along
+    // the gangway and through the hull side into the room in the sponson.
+    const UP_FROM_HANGAR: [number, number][] = [
+        [16, 2], [19.5, 2], [23.05, 2.6],   // through the door onto the landing, to the stair foot
+        [23.05, 8.6],                        // up the stair, aft
+        [22.5, 11], [25.4, 11.3],            // along the gangway, through the ready room door
+        [25.4, 15],                          // into the room, by the door aisle
+    ];
 
     it('walks from the hangar through the niche and up the stair into the ready room', () => {
         const c = pilot();
-        c.place(-3, -40, -Math.PI / 2, 4.2);
-        const route: [number, number][] = [
-            [-7.0, -40], [-9.0, -40], [-10.9, -40.3],   // through the port door onto the landing
-            [-10.9, -46.5],                              // up the stair, forward
-            [-10.0, -54.5], [-10.0, -57.5],              // along the gangway, through the ready room door
-            [-9.5, -62],                                  // into the room, by the port aisle
-        ];
-        assert.ok(follow(c, route, 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
+        c.place(12, 2, Math.PI / 2, 4.2);
+        assert.ok(follow(c, UP_FROM_HANGAR, 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 8) < 0.01, `in the ready room, on its floor: y ${c.y}`);
     });
 
@@ -135,7 +154,7 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         // where the game has the pilot board (about there; it depends on the model).
         const board: [number, number] = [slot.x - 4.1, slot.z - 5.1];
         const route: [number, number][] = [
-            [-10.0, -57.5], [-10.0, -54.5], [-10.9, -47], [-10.9, -40.3], [-9.0, -40], [-5, -40], board,
+            [25.4, 11.3], [22.5, 11], [23.05, 8.6], [23.05, 2.6], [19.5, 2], [16, 2], board,
         ];
         assert.ok(follow(c, route, 150), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 4.2) < 0.01, `on the hangar floor: y ${c.y}`);
@@ -143,21 +162,62 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
 
     it('walks back down to the hangar', () => {
         const c = pilot();
-        c.place(-9.5, -62, Math.PI, 8);
-        const route: [number, number][] = [[-10.0, -57.5], [-10.0, -54.5], [-10.9, -47], [-10.9, -40.3], [-9.0, -40], [-5, -40]];
+        c.place(25.4, 15, Math.PI, 8);
+        const route = [...UP_FROM_HANGAR].reverse().slice(1).concat([[12, 2]]) as [number, number][];
         assert.ok(follow(c, route, 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 4.2) < 0.01, `back on the hangar floor: y ${c.y}`);
     });
 
+    // Out of the ready room's aft door, up the trunk through the deck into the
+    // island's base, and out of its door onto the flight deck.
+    const UP_TO_DECK: [number, number][] = [
+        [30.4, 16.8], [30.4, 18.8],          // to the aft door, through it onto the trunk's landing
+        [30.4, 26.9],                        // up the stair, aft, to the deck
+        [30.4, 28.5], [27.0, 28.5],          // across the vestibule to the island's door
+        [22.0, 28.5],                        // through it, out onto the flight deck
+    ];
+
+    it('walks from the ready room up through the island onto the flight deck', () => {
+        const c = pilot();
+        const s = KUZ_READY_ROOM_START;
+        c.place(s.x, s.z, s.heading, s.y);
+        assert.ok(follow(c, [[30.4, 14.5], ...UP_TO_DECK], 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
+        assert.ok(Math.abs(c.y - 13.86) < 0.08, `on the flight deck: y ${c.y}`);
+    });
+
+    it('walks back in from the flight deck and down to the ready room', () => {
+        const c = pilot();
+        c.place(22.0, 28.5, Math.PI / 2, 13.9);
+        const route = [...UP_TO_DECK].reverse().slice(1).concat([[30.4, 14.5]]) as [number, number][];
+        assert.ok(follow(c, route, 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
+        assert.ok(Math.abs(c.y - 8) < 0.01, `back in the ready room: y ${c.y}`);
+    });
+
+    it('keeps the pilot out of the open hatch in the island', () => {
+        const c = pilot();
+        // In the vestibule beside the hatch, walking outboard into its rail.
+        c.place(28.0, 22.0, Math.PI / 2, 13.94);
+        for (let t = 0; t < 3; t += DT) c.update(DT, { forward: 1, turn: 0, run: false });
+        assert.ok(c.x < 29.6 && Math.abs(c.y - 13.95) < 0.1, `held at the hatch: ${c.x}, ${c.y}`);
+    });
+
+    it('goes through a round door a little off its middle, as a player steers', () => {
+        for (const off of [-0.3, 0.3]) {
+            const c = pilot();
+            c.place(23.05, 2 + off, -Math.PI / 2, 4.2);
+            assert.ok(follow(c, [[16, 2 + off]], 20), `off ${off}: stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
+        }
+    });
+
     it('keeps the pilot off the gangway edge and out of the chairs', () => {
         const c = pilot();
-        // On the gangway beside the stair head, walking aft off its edge: the drop stops them.
-        c.place(-9.0, -47, 0, 8);
+        // On the gangway beside the stair head, walking forward off its edge: the drop stops them.
+        c.place(20, 9, Math.PI, 8);
         for (let t = 0; t < 3; t += DT) c.update(DT, { forward: 1, turn: 0, run: false });
-        assert.ok(c.z < -45.75 && Math.abs(c.y - 8) < 0.01, `held at the edge: ${c.z}, ${c.y}`);
-        // In the aisle, walking into the side of a row of chairs.
-        c.place(-9.0, -63, Math.PI / 2, 8);
+        assert.ok(c.z > 7.95 && Math.abs(c.y - 8) < 0.01, `held at the edge: ${c.z}, ${c.y}`);
+        // In the door aisle, walking into the side of a row of chairs.
+        c.place(25.2, 8.2, Math.PI / 2, 8);
         for (let t = 0; t < 4; t += DT) c.update(DT, { forward: 1, turn: 0, run: false });
-        assert.ok(c.x < -7.3, `stopped by the end chair: ${c.x}`);
+        assert.ok(c.x < 26.0, `stopped by the end chair: ${c.x}`);
     });
 });

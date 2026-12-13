@@ -93,6 +93,7 @@ import {
     MeshColliderIndex, sampleCarrierMeshSurfaceYMax,
     CarrierMeshCollider,
 } from '../scene/entities/carrierDeck';
+import { KUZ_LEVEL_QUAT } from '../scene/entities/carrierLevel';
 import {
     sampleSkiJumpSurfaceYMax, SkiJumpCollider,
 } from '../scene/entities/skiJump';
@@ -474,7 +475,8 @@ const KUZ_POSITION = new THREE.Vector3(
     ARRESTOR_CARRIER_ORIGIN.y,
     ARRESTOR_CARRIER_ORIGIN.z,
 );
-const KUZ_IDENTITY_QUAT = new THREE.Quaternion();
+/** The carrier's rotation at rest: the model's tilted hull turned level (see carrierLevel.ts). */
+const KUZ_REST_QUAT = KUZ_LEVEL_QUAT;
 /** How far the carrier model is lifted so its draft reads ~10 m, not the mesh's 15 m. */
 const KUZ_HULL_RAISE_M = 4;
 /**
@@ -2527,7 +2529,7 @@ export class Game {
         const height = KUZ_DECK_Y + CARRIER_CG_ABOVE_HOOK_M
             + (astern + HOOK_TOUCHDOWN_STATION_M) * CARRIER_GLIDESLOPE_TAN;
         return new THREE.Vector3(at.x, height, at.z)
-            .applyQuaternion(pose.quaternion ?? KUZ_IDENTITY_QUAT)
+            .applyQuaternion(pose.quaternion ?? KUZ_REST_QUAT)
             .add(pose.position as THREE.Vector3);
     }
 
@@ -2554,9 +2556,9 @@ export class Game {
      * first frame after boot.
      */
     private carrierFinalVelocity(airspeed: number): THREE.Vector3 {
-        const q = this.kuz?.quaternion ?? KUZ_IDENTITY_QUAT;
+        const q = this.kuz?.quaternion ?? KUZ_REST_QUAT;
         const axis = new THREE.Vector3().copy(ANGLED_DECK_AXIS as THREE.Vector3).applyQuaternion(q);
-        const ship = new THREE.Vector3(0, 0, -1).applyQuaternion(q).multiplyScalar(this.carrierSpeedMps);
+        const ship = new THREE.Vector3(0, 0, -1).applyQuaternion(q).setY(0).normalize().multiplyScalar(this.carrierSpeedMps);
         // |k·axis + ship| = airspeed, k > 0: the closing speed down the deck.
         const b = axis.dot(ship);
         const k = -b + Math.sqrt(Math.max(0, b * b - ship.lengthSq() + airspeed * airspeed));
@@ -3727,7 +3729,8 @@ export class Game {
             // Land across the bow: drop anchor rather than steam into it.
             this.carrierSpeedMps = 0;
         }
-        this.carrierBowDir.set(0, 0, -1).applyQuaternion(this.kuz.quaternion);
+        // Along the sea: level, whatever trim the rotation carries.
+        this.carrierBowDir.set(0, 0, -1).applyQuaternion(this.kuz.quaternion).setY(0).normalize();
         this.carrierVelocity.copy(this.carrierBowDir).multiplyScalar(this.carrierSpeedMps);
         this.kuz.position.addScaledVector(this.carrierVelocity, delta);
         this.seatCarrierOnSea();
@@ -3754,7 +3757,7 @@ export class Game {
                 velocity: this.carrierVelocity,
             };
         }
-        return { position: KUZ_POSITION, quaternion: KUZ_IDENTITY_QUAT, velocity: this.carrierVelocity };
+        return { position: KUZ_POSITION, quaternion: KUZ_REST_QUAT, velocity: this.carrierVelocity };
     }
 
     /**
@@ -8080,7 +8083,7 @@ export class Game {
         controller.place(s.x, s.z, s.heading, s.y);
         this.beginOnFoot({
             controller, frame: this.carrierWalkFrame, obstacle, obstacles, toHangarRun: true,
-            hint: 'Your Su-33 is in the hangar: down the stair, through the port door. '
+            hint: 'Your Su-33 is in the hangar: down the stair, through the starboard door. '
                 + 'W A S D: walk, C at its cockpit: board',
         });
     }
@@ -8728,17 +8731,23 @@ export class Game {
         this.carrierClipData = clipData;
         this.carrierAtSea = atSea;
         this.carrierMeshes.length = 0;
+        // Carrier-local, for everything that goes through the carrier's pose (deck
+        // paint, walking, the hangar spawn); and for the physics, which only
+        // moves its colliders, turned by the carrier's rest rotation as drawn.
         const kuzCollision = bakeCollisionMeshFromModel(kuzModel);
-        if (kuzCollision) {
+        const kuzLevelled = kuzCollision
+            && bakeCollisionMeshFromModel(kuzModel, new THREE.Matrix4().makeRotationFromQuaternion(KUZ_REST_QUAT));
+        if (kuzLevelled) {
             this.carrierMeshes.push(createCarrierMeshCollider(
                 KUZ_POSITION.x,
                 KUZ_POSITION.y,
                 KUZ_POSITION.z,
-                kuzCollision,
+                kuzLevelled,
             ));
         }
         const kuz = new GroundTargetEntity(kuzModel, 0, 'Carrier', 'Stosneehar');
         kuz.position.copy(KUZ_POSITION);
+        kuz.quaternion.copy(KUZ_REST_QUAT);
         this.kuz = kuz;
         const carrierUpdater = this.cameraUpdaters.get(PlayerViewState.CARRIER_OVER_STERN);
         if (carrierUpdater instanceof CarrierOverSternCameraUpdater) {

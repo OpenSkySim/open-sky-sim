@@ -18,6 +18,12 @@ import { WALK_BODY_RADIUS_M, WALK_MAX_STEP_UP_M } from './pilotWalkController';
 const FLOOR_MIN_NORMAL_Y = 0.7;
 /** Clear height a pilot needs over a floor to stand on it (m). */
 export const WALK_HEADROOM_M = 1.8;
+/**
+ * Only faces this near level (|normal.y|, ~25°) count as a ceiling for that
+ * headroom: the curved head of a round door, steeper towards its sides, is
+ * the doorway's side, not a ceiling to stop a pilot walking a little off centre.
+ */
+const CEILING_MIN_NORMAL_Y = 0.9;
 /** Heights above the feet a move is checked for walls at (m): knees and chest, both over a step. */
 const WALL_PROBE_HEIGHTS_M = [0.6, 1.5] as const;
 /** Grid cell for the XZ lookup (m). */
@@ -29,6 +35,8 @@ interface FloorTri {
     ax: number; az: number; bx: number; bz: number; cx: number; cz: number;
     wind: number;
     pa: number; pb: number; pc: number;
+    /** Near level: counts as a ceiling for headroom (CEILING_MIN_NORMAL_Y). */
+    level: boolean;
 }
 
 /** A wall face, its corners in 3D. */
@@ -68,6 +76,7 @@ export class CarrierWalkSurface {
                 this.floors.push({
                     ax, az, bx, bz, cx, cz, wind: area > 0 ? 1 : -1,
                     pa: -nx / ny, pb: -nz / ny, pc: ay + (nx * ax + nz * az) / ny,
+                    level: Math.abs(ny) / len >= CEILING_MIN_NORMAL_Y,
                 });
             } else {
                 this.addToCells(this.wallCells, this.walls.length, minX, maxX, minZ, maxZ);
@@ -103,10 +112,10 @@ export class CarrierWalkSurface {
             if (y <= limit && !(y <= best)) best = y;
         }
         if (!Number.isFinite(best)) return NaN;
-        // Room overhead: no other flat face just above it.
+        // Room overhead: no level face just above it.
         for (const i of cell) {
             const t = this.floors[i];
-            if (!insideFloor(t, x, z)) continue;
+            if (!t.level || !insideFloor(t, x, z)) continue;
             const y = t.pa * x + t.pb * z + t.pc;
             if (y > best + 0.05 && y < best + WALK_HEADROOM_M) return NaN;
         }

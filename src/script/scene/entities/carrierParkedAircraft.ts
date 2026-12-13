@@ -141,10 +141,11 @@ export const KUZ_PARKED_AIRCRAFT: readonly ParkedAircraftSlot[] = [
 /** The slot the hangar spawn's aircraft starts from (left empty while it is out). */
 export const KUZ_HANGAR_SPAWN_SLOT = 2;
 /**
- * The ready room start (tools/build_kuz_ready_room.py), carrier-local: behind
- * the briefing chairs, facing the door to the gangway and the stair down.
+ * The ready room start (tools/build_kuz_ready_room.py), carrier-local: in the
+ * room under the island, behind the briefing chairs, facing the door out to
+ * the gangway and the stair down to the hangar.
  */
-export const KUZ_READY_ROOM_START = { x: -6.0, y: 8.0, z: -59.6, heading: Math.atan2(-4.0, 3.45) };
+export const KUZ_READY_ROOM_START = { x: 27.5, y: 8.0, z: 12.8, heading: Math.atan2(-3.55, -1.8) };
 
 /**
  * An aircraft on the carrier the F2 view can follow: its pose now, the camera
