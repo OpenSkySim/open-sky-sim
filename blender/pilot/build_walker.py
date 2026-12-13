@@ -91,6 +91,10 @@ NECK_RAISE_M = -0.005
 NECK_FORWARD_M = 0.0
 # Standing, the shoulders (and the arms hanging from them) sit this much lower than the seated torso puts them (m).
 SHOULDER_DROP_M = 0.04
+# The walker's bare hands are in the face's skin.
+HAND_MATERIAL = 'VEHICLE_PILOT_SKIN'
+# ... and this much further out to each side, for a pilot's broad build (m).
+SHOULDER_OUT_M = 0.02
 
 # Bones: name -> (seated head joint, seated tail joint, part it belongs to).
 
@@ -133,7 +137,7 @@ def standing_skeleton():
     r_torso = spine_seated.rotation_difference(Vector((0, 0, 1)))
     for s, sx in (('L', 1), ('R', -1)):
         # The shoulders stay where they are on the torso; the arms hang from them, a little out.
-        sh = st['hip_c'] + r_torso @ (j['shoulder_' + s] - j['hip_c']) - Vector((0, 0, SHOULDER_DROP_M))
+        sh = st['hip_c'] + r_torso @ (j['shoulder_' + s] - j['hip_c']) + Vector((sx * SHOULDER_OUT_M, 0, -SHOULDER_DROP_M))
         a = math.radians(ARM_REST_OUT_DEG)
         arm = Vector((sx * math.sin(a), 0, -math.cos(a)))
         st['shoulder_' + s] = sh
@@ -261,12 +265,11 @@ def build_parts(collection, xf, joints):
         pivots['Foot' + s] = joints['ankle_' + s]
     pieces = rigid_pieces()
     for s in ('L', 'R'):
-        # The seated gloves are the stick and throttle grips: the walker wears its own (walker_body.py),
-        # in the boots' leather, kept here seated like the other pieces.
+        # The seated gloves are the stick and throttle grips: the walker has bare hands of its own
+        # (walker_body.py), in the face's skin, kept here seated like the other pieces.
         rot, piv_s, piv_t = xf['Forearm' + s]
         to_seated = (tr(piv_t) @ rot.to_matrix().to_4x4() @ tr(-piv_s)).inverted()
-        mats = [m for _c, m in pieces['Foot' + s]]
-        mat = max(set(mats), key=mats.count)
+        mat = HAND_MATERIAL
         pieces['Forearm' + s] = [([to_seated @ c for c in f], mat) for f in glove_faces(joints, s)]
     parts, seated_matrix = {}, {}
     for bone in BONES:
@@ -280,6 +283,11 @@ def build_parts(collection, xf, joints):
                 f = bm.faces.new([bm.verts.new(c) for c in corners])
                 f.material_index = names.index(mat)
             bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+            if bone.startswith('Foot'):
+                # The boot is a closed box, but the seated model winds its heel and
+                # toe caps inward: drawn one-sided (as palette colours are), the
+                # pilot walking away showed an open box, its inside culled too.
+                bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
             # Seated -> standing, rigidly, then into the part's own frame.
             bm.transform(tr(-pivots[bone]) @ to_standing)
             if bone == 'Head':

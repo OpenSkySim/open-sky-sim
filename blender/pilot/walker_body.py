@@ -1,8 +1,8 @@
 """The walking pilot's suit: one closed, symmetric, low-poly mesh, modelled standing.
 
 build_walker.py calls build_suit() with the standing rest skeleton (arms
-hanging a little out from the sides, legs straight) and the gloves' and
-boots' rest boxes, and skins the result to the parts' bones.
+hanging a little out from the sides, legs straight) and the boots' rest
+boxes, the sleeves ending at SLEEVE_END over the bare hands, and skins the result to the parts' bones.
 
 Built as rings:
 
@@ -12,8 +12,8 @@ Built as rings:
 - Arms: 8 vertices a ring. Each grows out of an 8-vertex hole in the torso's
   side (chest, shoulder and shoulder-top rings, columns 2 to 4, column 3 of
   the shoulder ring left out), with a ring at the deltoid rounding the turn
-  from shoulder to arm, one under it and three round the elbow, to a squared cuff on the glove's top face, closed inside the
-  glove.
+  from shoulder to arm, one under it and three round the elbow, to a squared cuff at the sleeve's end, closed round the
+  wrist.
 - Legs: 8 vertices a ring. Each grows out of its half of the crotch ring
   (columns 0 to 6) and one crotch vertex the legs share, with rings at the
   upper thigh (full, set in toward the crotch, flat where the thighs meet), above and at the knee, the calf and the lower shin, to a cuff
@@ -39,7 +39,7 @@ TORSO_N = 12
 LIMB_N = 8
 TORSO_SQUARENESS = 2.6  # superellipse exponent: 2 is an ellipse, higher is boxier
 LIMB_SQUARENESS = 2.2
-CUFF_SQUARENESS = 4.0   # the cuffs meet the blocky gloves and boots squarely
+CUFF_SQUARENESS = 4.0   # the cuffs end the sleeves and meet the boots squarely
 
 
 def superellipse(c, s, p):
@@ -73,12 +73,12 @@ def limb_ring(centre, e1, e2, r1, r2, p=LIMB_SQUARENESS):
 # Torso rings: (name, height from (joint, offset), half width, front depth, back depth, centre y).
 # The collar's centre y is from the neck's, the others' from the body's axis (y = 0).
 TORSO_RINGS = (
-    ('crotch', ('hip_c', -0.06), 0.165, 0.095, 0.105, 0.005),
-    ('hips', ('hip_c', 0.03), 0.172, 0.095, 0.118, 0.010),
-    ('waist', ('hip_c', 0.13), 0.146, 0.092, 0.085, 0.005),
-    ('chest', ('shoulder_L', -0.09), 0.165, 0.120, 0.098, 0.012),
-    ('shoulder', ('shoulder_L', -0.01), 0.170, 0.118, 0.095, 0.010),
-    ('shoulder_top', ('shoulder_L', 0.0325), 0.160, 0.110, 0.075, 0.020),
+    ('crotch', ('hip_c', -0.06), 0.180, 0.110, 0.120, 0.005),
+    ('hips', ('hip_c', 0.03), 0.188, 0.115, 0.135, 0.010),
+    ('waist', ('hip_c', 0.13), 0.178, 0.118, 0.108, 0.005),
+    ('chest', ('shoulder_L', -0.09), 0.185, 0.140, 0.115, 0.012),
+    ('shoulder', ('shoulder_L', -0.01), 0.188, 0.132, 0.108, 0.010),
+    ('shoulder_top', ('shoulder_L', 0.0325), 0.175, 0.118, 0.082, 0.020),
     ('collar', ('neck', 0.0), 0.060, 0.045, 0.062, 0.0),  # round the base of the neck
 )
 # Seen from the side the collar's top is nearly flat, rising this much (m) from its front to its back.
@@ -102,22 +102,39 @@ ARM_HOLE_ROLE = {'shoulder_top': SHOULDER_TOP, 'shoulder': SHOULDER, 'chest': AR
 # them, pushed out from the arm's axis by this much (m) on its outer side, fading to none at the armpit.
 DELTOID_BULGE_M = 0.014
 # Upper arm rings: (distance down from the shoulder joint, half width out, half depth, shift out).
-UPPER_ARM_RINGS = ((0.11, 0.051, 0.054, 0.008),)
+UPPER_ARM_RINGS = ((0.11, 0.066, 0.066, 0.008),)
 # Round the elbow: (distance from the elbow joint, + is down the forearm, half width, half depth).
-ELBOW_RINGS = ((-0.04, 0.043, 0.044), (0.0, 0.044, 0.045), (0.06, 0.044, 0.043))
-# The gloves: blocky, square to the forearm, palm to the thigh. Rings of four corners: (distance from the
-# elbow along the forearm, half width out, half depth front, half depth back, shift out); the first is the
-# glove's top face, the gauntlet the sleeve's cuff meets.
-GLOVE_RINGS = (
-    (0.235, 0.030, 0.042, 0.042, 0.0),     # gauntlet top
-    (0.300, 0.026, 0.052, 0.044, -0.002),  # over the thumb
-    (0.345, 0.022, 0.047, 0.047, -0.004),  # knuckles
-    (0.420, 0.016, 0.040, 0.040, -0.010),  # fingertips, curled in a little
+ELBOW_RINGS = ((-0.04, 0.057, 0.057), (0.0, 0.056, 0.057), (0.06, 0.055, 0.054))
+# The bare hands, palm to the thigh, fingers down: blocks of rings of four corners, each ring
+# (distance from the elbow along the forearm, offset out, offset back, half width out, half depth).
+# "Out" is away from the body, so the palm faces -out; the thumb points forward (-back).
+# The sleeve ends at SLEEVE_END (its cuff sized from it); the wrist starts inside the sleeve.
+SLEEVE_END = (0.235, 0.0, 0.0, 0.030, 0.042)
+HAND_PALM = (
+    (0.222, 0.0, 0.0, 0.018, 0.026),     # wrist, inside the sleeve
+    (0.258, 0.0, 0.0, 0.018, 0.027),     # wrist
+    (0.292, -0.002, 0.0, 0.017, 0.040),  # heel of the hand
+    (0.343, -0.004, 0.0, 0.015, 0.041),  # knuckles
 )
-# The sleeve's cuff: this far above the glove's top face, this fraction of the face's size.
+# Relaxed fingers: three segments each (from the knuckle: length m), each turned further in toward
+# the palm (degrees from straight down the forearm); the fingers further back curl more, as a
+# hanging hand's do. Per finger: (offset back at the knuckle, spread back at the tip, extra length,
+# extra curl in degrees).
+FINGER_SEGMENTS_M = (0.034, 0.024, 0.018)
+FINGER_CURL_DEG = (12.0, 42.0, 68.0)
+FINGER_KNUCKLE = (0.337, -0.004)  # distance along the forearm, offset out
+# Half width (toward the palm) and half depth at the knuckle, the two joints and the tip.
+FINGER_SECTION = ((0.012, 0.0125), (0.011, 0.0118), (0.010, 0.011), (0.008, 0.009))
+FINGERS = ((-0.027, -0.004, 0.0, 0.0), (0.0, 0.0, 0.004, 5.0), (0.027, 0.004, -0.004, 10.0))
+HAND_THUMB = (  # resting along the front finger, its tip turned in a little
+    (0.282, -0.006, -0.030, 0.011, 0.011),
+    (0.318, -0.013, -0.047, 0.010, 0.010),
+    (0.344, -0.020, -0.050, 0.008, 0.008),
+)
+# The sleeve's cuff: this far above SLEEVE_END, this fraction of its size.
 CUFF_ABOVE_GLOVE_M = 0.008
 CUFF_OF_GLOVE = 0.85
-# Inside the glove/boot, the tube closes on a centre vertex this far in.
+# Inside the sleeve's end/the boot, the tube closes on a centre vertex this far in.
 CAP_IN_M = 0.03
 
 # Leg rings (left leg, round its axis): (height from (joint, offset), half width, half depth, shift back).
@@ -127,14 +144,14 @@ THIGH_SCALE = 1.2
 THIGH_IN_M = 0.03
 THIGH_INNER_MIN_X = 0.006
 LEG_RINGS = (
-    (('hip_L', -0.17), 0.080 * THIGH_SCALE, 0.085 * THIGH_SCALE, 0.0),
-    (('knee_L', 0.07), 0.057 * THIGH_SCALE, 0.060 * THIGH_SCALE, 0.0),
-    (('knee_L', 0.0), 0.057, 0.058, -0.003),
-    (('knee_L', -0.16), 0.055, 0.058, 0.010),
-    (('ankle_L', 0.12), 0.044, 0.046, 0.0),
+    (('hip_L', -0.17), 0.096 * THIGH_SCALE, 0.096 * THIGH_SCALE, 0.0),
+    (('knee_L', 0.07), 0.076 * THIGH_SCALE, 0.076 * THIGH_SCALE, 0.0),
+    (('knee_L', 0.0), 0.083, 0.081, -0.003),
+    (('knee_L', -0.16), 0.080, 0.081, 0.010),
+    (('ankle_L', 0.12), 0.065, 0.067, 0.0),
 )
 # The trouser cuff on the boot's top: this far above it, half width and depth (m), shift back.
-TROUSER_CUFF = (0.015, 0.047, 0.052, -0.005)
+TROUSER_CUFF = (0.015, 0.062, 0.066, -0.005)
 # The crotch vertex the legs share: this far under the crotch ring.
 CROTCH_DROP_M = 0.05
 
@@ -149,27 +166,59 @@ def forearm_frame(j, s):
 
 
 def glove_faces(j, s):
-    """A blocky glove at rest for side s, as faces (lists of corners), mirror images left and right."""
+    """A bare hand at rest for side s, as faces (lists of corners): palm, three fingers and a thumb,
+    each a closed block, mirror images left and right."""
     el, fore, out, back = forearm_frame(j, s)
-    rings = []
-    for d, w, front, rear, shift in GLOVE_RINGS:
-        c = el + fore * d + out * shift
-        rings.append([c + out * w - back * front, c + out * w + back * rear,
-                      c - out * w + back * rear, c - out * w - back * front])
-    faces = [rings[0][::-1], rings[-1]]
-    for a, b in zip(rings, rings[1:]):
-        for i in range(4):
-            faces.append([a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]])
+
+    def block(spec):
+        rings = []
+        for d, u, v, w, h in spec:
+            c = el + fore * d + out * u + back * v
+            rings.append([c + out * w - back * h, c + out * w + back * h,
+                          c - out * w + back * h, c - out * w - back * h])
+        return block_of(rings)
+
+    def block_of(rings):
+        faces = [rings[0][::-1], rings[-1]]
+        for a, b in zip(rings, rings[1:]):
+            for i in range(4):
+                faces.append([a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]])
+        return faces
+
+    def finger(v, spread, extra, curl):
+        """A relaxed finger: rings square to its bending segments, in the forearm/out plane."""
+        d, u = FINGER_KNUCKLE
+        degs = [c + curl for c in FINGER_CURL_DEG]
+        lengths = list(FINGER_SEGMENTS_M)
+        lengths[0] += extra
+        pts = [(d, u)]
+        for length, deg in zip(lengths, degs):
+            a = math.radians(deg)
+            d, u = d + length * math.cos(a), u - length * math.sin(a)
+            pts.append((d, u))
+        # Each ring square to the mean of the segments meeting at it.
+        ring_degs = [degs[0]] + [(x + y) / 2 for x, y in zip(degs, degs[1:])] + [degs[-1]]
+        rings = []
+        for i, ((d, u), deg, (w, h)) in enumerate(zip(pts, ring_degs, FINGER_SECTION)):
+            a = math.radians(deg)
+            n = out * math.cos(a) + fore * math.sin(a)  # square to the segment, toward the back of the hand
+            c = el + fore * d + out * u + back * (v + spread * i / (len(pts) - 1))
+            rings.append([c + n * w - back * h, c + n * w + back * h, c - n * w + back * h, c - n * w - back * h])
+        return block_of(rings)
+
+    faces = block(HAND_PALM) + block(HAND_THUMB)
+    for spec in FINGERS:
+        faces += finger(*spec)
     if s == 'R':  # mirrored: keep the faces turned outward
         faces = [f[::-1] for f in faces]
     return faces
 
 
 def glove_top(j):
-    """The left glove's top face: centre, half width out, half depth."""
+    """The left sleeve's end (SLEEVE_END): centre, half width out, half depth."""
     el, fore, out, _back = forearm_frame(j, 'L')
-    d, w, front, rear, shift = GLOVE_RINGS[0]
-    return el + fore * d + out * shift, w, (front + rear) / 2
+    d, u, v, w, h = SLEEVE_END
+    return el + fore * d + out * u + _back * v, w, h
 
 
 def build_suit(j, boot_top):
