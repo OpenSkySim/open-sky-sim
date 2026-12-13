@@ -63,7 +63,7 @@ import { setBuildingsAtOnce } from '../terrain/buildingMeshes';
 import { ArrestorCablesEntity } from '../scene/entities/arrestorCablesEntity';
 import { BarricadeEntity, BarricadeRigPhase } from '../scene/entities/barricadeEntity';
 import { CarrierDeckEntity } from '../scene/entities/carrierDeckEntity';
-import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START } from '../scene/entities/carrierParkedAircraft';
+import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors } from '../scene/entities/carrierParkedAircraft';
 import { CarrierHangarSpawnEntity } from '../scene/entities/carrierHangarSpawn';
 import { CarrierDeckSurface } from '../scene/entities/carrierDeckSurface';
 import type { AirframeCollider } from '../physics/barricade/webBarricade';
@@ -93,7 +93,7 @@ import {
     MeshColliderIndex, sampleCarrierMeshSurfaceYMax,
     CarrierMeshCollider,
 } from '../scene/entities/carrierDeck';
-import { KUZ_LEVEL_QUAT } from '../scene/entities/carrierLevel';
+import { KUZ_LEVEL_QUAT, carrierRestRotation } from '../scene/entities/carrierLevel';
 import {
     sampleSkiJumpSurfaceYMax, SkiJumpCollider,
 } from '../scene/entities/skiJump';
@@ -475,7 +475,7 @@ const KUZ_POSITION = new THREE.Vector3(
     ARRESTOR_CARRIER_ORIGIN.y,
     ARRESTOR_CARRIER_ORIGIN.z,
 );
-/** The carrier's rotation at rest: the model's tilted hull turned level (see carrierLevel.ts). */
+/** The carrier's rotation before she is placed: the model's tilted hull turned level (see carrierLevel.ts). */
 const KUZ_REST_QUAT = KUZ_LEVEL_QUAT;
 /** How far the carrier model is lifted so its draft reads ~10 m, not the mesh's 15 m. */
 const KUZ_HULL_RAISE_M = 4;
@@ -915,6 +915,8 @@ export class Game {
     private readonly syncedCarrierQuat = new THREE.Quaternion(Number.NaN, Number.NaN, Number.NaN, Number.NaN);
     /** World bow direction and velocity for the steaming carrier. */
     private readonly carrierBowDir = new THREE.Vector3(0, 0, -1);
+    /** The carrier's rotation as placed: level on the sea at her site (see addAirBase). */
+    private readonly carrierRestQuat = KUZ_LEVEL_QUAT.clone();
     private readonly carrierVelocity = new THREE.Vector3();
     /** Cruise speed of the ship: zero when it is moored on land. */
     private carrierSpeedMps = CARRIER_SPEED_MPS;
@@ -8233,6 +8235,7 @@ export class Game {
         onFoot.frame.toWorld(this._frameV.set(c.x, c.y, c.z), w.position);
         w.heading = c.heading + onFoot.frame.yaw();
         w.speedMps = c.groundSpeed;
+        w.indoors = onFoot.frame.onCarrier && kuzIndoors(c.x, c.y, c.z);
         if (c.groundSpeed < 0.05 && this.onFootHintUntil < performance.now()) {
             const ladder = this.ladderPoint(onFoot.obstacle, onFoot.frame, this._ladder);
             if (Math.hypot(c.x - ladder.x, c.z - ladder.z) <= ON_FOOT_BOARD_RADIUS_M) {
@@ -8713,6 +8716,8 @@ export class Game {
         // The hull mesh runs 15 m below its origin; the real ship draws ~10 m,
         // so ride the model that much higher. The clip stays at the sea.
         KUZ_POSITION.y = ARRESTOR_CARRIER_ORIGIN.y + seaY + KUZ_HULL_RAISE_M;
+        // Level on the sea where she floats, not where the scene's origin is.
+        carrierRestRotation(this.planetTerrain.basis, KUZ_POSITION.x, KUZ_POSITION.z, this.carrierRestQuat);
         const clipData: { clipBelowYAbs?: number }[] = [];
         for (const level of kuzModel.lod) {
             for (const root of [...level.flats, ...level.volumes]) {
@@ -8736,7 +8741,7 @@ export class Game {
         // moves its colliders, turned by the carrier's rest rotation as drawn.
         const kuzCollision = bakeCollisionMeshFromModel(kuzModel);
         const kuzLevelled = kuzCollision
-            && bakeCollisionMeshFromModel(kuzModel, new THREE.Matrix4().makeRotationFromQuaternion(KUZ_REST_QUAT));
+            && bakeCollisionMeshFromModel(kuzModel, new THREE.Matrix4().makeRotationFromQuaternion(this.carrierRestQuat));
         if (kuzLevelled) {
             this.carrierMeshes.push(createCarrierMeshCollider(
                 KUZ_POSITION.x,
@@ -8747,7 +8752,7 @@ export class Game {
         }
         const kuz = new GroundTargetEntity(kuzModel, 0, 'Carrier', 'Stosneehar');
         kuz.position.copy(KUZ_POSITION);
-        kuz.quaternion.copy(KUZ_REST_QUAT);
+        kuz.quaternion.copy(this.carrierRestQuat);
         this.kuz = kuz;
         const carrierUpdater = this.cameraUpdaters.get(PlayerViewState.CARRIER_OVER_STERN);
         if (carrierUpdater instanceof CarrierOverSternCameraUpdater) {
@@ -8891,6 +8896,8 @@ export class Game {
 
     private refreshDaytimePalette() {
         this.palette = daytimePalette(this.noonPalette, this.midnightPalette);
+        // The ship's lamps light its interiors as the noon sun would.
+        this.materials.setInteriorPalette(this.noonPalette);
         // Forwards to the material manager too, so every live material picks up
         // the new colours without a rebuild.
         this.renderer.setPalette(this.palette);
@@ -8944,6 +8951,7 @@ export class Game {
             if (x !== undefined && z !== undefined) c.place(x, z, heading ?? c.heading, y);
             return {
                 onCarrier: f.frame.onCarrier, local: [c.x, c.y, c.z], heading: c.heading, blocked: c.blocked,
+                indoors: this.onFootWalker?.indoors,
                 walker: this.onFootWalker?.position.toArray(), obstacles: f.obstacles.length,
                 board: f.toHangarRun && this.hangarBoardingPoint(this._ladder) ? this._ladder.toArray() : undefined,
                 camera: this.playerCamera.main.position.toArray(),

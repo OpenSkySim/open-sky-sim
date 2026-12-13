@@ -150,6 +150,22 @@ export const SUN_UNIFORMS = {
 };
 
 /**
+ * Light for interiors under artificial light (the carrier's hangar and ready
+ * room): the sun uniforms' shape with fixed values - noon's weights, neutral,
+ * no rim - and the lamps overhead, a little off vertical so walls facing
+ * different ways still read apart. A material swaps these in for the shared
+ * ones (SceneMaterialManager, `interior`), so time of day never reaches it.
+ */
+export const INTERIOR_LIGHT_UNIFORMS = {
+    uSunDir: { value: new THREE.Vector3(0.3, 0.9, 0.35).normalize() },
+    uSunShade: { value: new THREE.Vector2(SUN_SHADE_AMBIENT, 1 - SUN_SHADE_AMBIENT) },
+    uSunAmbient: { value: new THREE.Vector3(SUN_SHADE_AMBIENT, SUN_SHADE_AMBIENT, SUN_SHADE_AMBIENT) },
+    uSunDirect: { value: new THREE.Vector3(1 - SUN_SHADE_AMBIENT, 1 - SUN_SHADE_AMBIENT, 1 - SUN_SHADE_AMBIENT) },
+    uSunTint: { value: new THREE.Vector3(1, 1, 1) },
+    uRimFade: { value: 0 },
+} satisfies { [K in keyof typeof SUN_UNIFORMS]: typeof SUN_UNIFORMS[K] };
+
+/**
  * How much of the sun's disc the viewer can see, 0 (wholly behind terrain) to 1
  * (wholly clear). Written per frame by the game from the skyline along the sun's
  * bearing; the clouds scale their direct light by it, since a cloud seen past a

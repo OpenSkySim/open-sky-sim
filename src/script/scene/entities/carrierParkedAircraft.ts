@@ -145,6 +145,24 @@ export const KUZ_HANGAR_SPAWN_SLOT = 2;
  * room under the island, behind the briefing chairs, facing the door out to
  * the gangway and the stair down to the hangar.
  */
+/**
+ * True when a pilot with feet at (x, y, z), carrier-local, is inside the ship,
+ * under its lamps: anywhere below the flight deck (hangar, gangways, ready
+ * room, the trunk up), or in the island's base (the vestibule). The deck
+ * beside the island is under the island's flare 7 m up, as high as the
+ * hangar's ceiling, so it is where you are that tells, not what is overhead.
+ */
+export function kuzIndoors(x: number, y: number, z: number): boolean {
+    if (y < KUZ_BELOW_DECK_Y) return true;
+    return x > KUZ_ISLAND_BASE.x0 && x < KUZ_ISLAND_BASE.x1
+        && z > KUZ_ISLAND_BASE.z0 && z < KUZ_ISLAND_BASE.z1 && y < KUZ_ISLAND_BASE.ceilingY;
+}
+
+/** Feet lower than this are below the flight deck (13.2..14.5 m; the trunk's top steps are in the island). */
+const KUZ_BELOW_DECK_Y = 12.5;
+/** The island's base, inboard to outboard wall, and the vestibule's ceiling. */
+const KUZ_ISLAND_BASE = { x0: 25.95, x1: 33.95, z0: -24.6, z1: 38.7, ceilingY: 16.79 } as const;
+
 export const KUZ_READY_ROOM_START = { x: 27.5, y: 8.0, z: 12.8, heading: Math.atan2(-3.55, -1.8) };
 
 /**

@@ -315,8 +315,11 @@ export class ModelManager {
                         // The pilot figure is placed under the canopy glass (pilotFit.ts).
                         obj.userData.glass = true;
                     } else {
-                        const glow = ModelManager.glowColorFor(matName);
-                        const rawColor = glow ?? ModelManager.rawColorFor(matName);
+                        // 'IN' ahead of a colour name: under artificial light (see interiorColorName).
+                        const interior = ModelManager.interiorColorName(matName);
+                        const colorName = interior ?? matName;
+                        const glow = ModelManager.glowColorFor(colorName);
+                        const rawColor = glow ?? ModelManager.rawColorFor(colorName);
                         let category = rawColor
                             ? PaletteCategory.VEHICLE_PLANE_GREY
                             : ModelManager.paletteCategoryOrFallback(matName);
@@ -334,6 +337,7 @@ export class ModelManager {
                             depthWrite: shouldDepthWrite(isFlat, category),
                             // Hide kuz hull below sea level (opaque water alone cannot occlude it).
                             ...(isKuzModel && !isFlat ? { clipBelowY: 0.05 } : {}),
+                            interior: interior !== undefined,
                         });
                         // Mod imports and textured scenery often need both sides
                         // (original glTF doubleSided, or #rrggbb raw-color meshes).
@@ -497,6 +501,28 @@ export class ModelManager {
     private static rawColorFor(name: string): string | undefined {
         // '#rrggbb_2s': a single-face part (a lowpoly missile fin), same colour, drawn from both sides.
         const m = /^(#[0-9a-fA-F]{6})(?:_2s)?$/.exec(name);
+        return m ? m[1] : undefined;
+    }
+
+    /** Every material of a loaded model under artificial light, or back under the sun. */
+    setInterior(model: Model, interior: boolean): void {
+        for (const level of model.lod) {
+            for (const obj of [...level.flats, ...level.volumes]) {
+                const material = (obj as THREE.Mesh).material;
+                for (const m of Array.isArray(material) ? material : material ? [material] : []) {
+                    this.materials.setInterior(m, interior);
+                }
+            }
+        }
+    }
+
+    /**
+     * 'IN#rrggbb' or 'INGLOW#rrggbb': that colour name, on a face under
+     * artificial light (the carrier's hangar and ready room), which neither the
+     * sun nor the time of day reaches. The name without the prefix, or undefined.
+     */
+    private static interiorColorName(name: string): string | undefined {
+        const m = /^IN((?:GLOW)?#[0-9a-fA-F]{6}(?:_2s)?)$/.exec(name);
         return m ? m[1] : undefined;
     }
 

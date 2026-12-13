@@ -6,7 +6,7 @@ import { HDMidnightPalette } from '../../config/palettes/hd-midnight';
 import { HDNoonPalette } from '../../config/palettes/hd-noon';
 import { PaletteCategory, PaletteColor } from '../../config/palettes/palette';
 import { DisplayShading, FogQuality } from '../../config/profiles/profile';
-import { DEFAULT_SUN_HOURS, setSunTime } from './shaders/sun';
+import { DEFAULT_SUN_HOURS, INTERIOR_LIGHT_UNIFORMS, SUN_UNIFORMS, setSunTime } from './shaders/sun';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from './materials';
 
 afterEach(() => setSunTime(DEFAULT_SUN_HOURS));
@@ -108,5 +108,87 @@ describe('SceneMaterialManager and the time of day', () => {
             PaletteColor(palette, PaletteCategory.VEHICLE_PLANE_GREY) as string);
         assert.ok(Math.abs(luma(colorOf(stock)) - luma(expected)) < 1e-6,
             'the palette colour did not reach the uniform');
+    });
+});
+
+describe('SceneMaterialManager and interiors under artificial light', () => {
+
+    function room(hours: number) {
+        const materials = new SceneMaterialManager(HDNoonPalette, FogQuality.HIGH, DisplayShading.FULL);
+        const build = (interior: boolean, shaded: boolean) => materials.build({
+            type: SceneMaterialPrimitiveType.MESH,
+            category: PaletteCategory.VEHICLE_PLANE_GREY,
+            rawColor: '#c4bd9c',
+            shaded,
+            depthWrite: true,
+            interior,
+        } as Parameters<SceneMaterialManager['build']>[0]) as THREE.ShaderMaterial;
+        const wall = build(true, true);
+        const lamp = build(true, false);
+        const hull = build(false, true);
+        setSunTime(hours);
+        materials.setPalette(daytimePalette(HDNoonPalette, HDMidnightPalette));
+        return { wall, lamp, hull };
+    }
+
+    it('keeps an interior colour the same at midnight as at noon, while the hull darkens', () => {
+        const noon = room(12);
+        const night = room(0);
+        assert.strictEqual(luma(colorOf(night.wall)), luma(colorOf(noon.wall)));
+        assert.strictEqual(luma(colorOf(night.lamp)), luma(colorOf(noon.lamp)));
+        assert.ok(luma(colorOf(night.hull)) < 0.5 * luma(colorOf(noon.hull)), 'the hull outside does darken');
+    });
+
+    it('moves a built material indoors and back out (the pilot on foot)', () => {
+        const materials = new SceneMaterialManager(HDNoonPalette, FogQuality.HIGH, DisplayShading.FULL);
+        const suit = materials.build({
+            type: SceneMaterialPrimitiveType.MESH,
+            category: PaletteCategory.VEHICLE_PLANE_GREY,
+            rawColor: '#56663a',
+            shaded: true,
+            depthWrite: true,
+        }) as THREE.ShaderMaterial;
+        setSunTime(0);
+        materials.setPalette(daytimePalette(HDNoonPalette, HDMidnightPalette));
+        const outside = luma(colorOf(suit));
+        materials.setInterior(suit, true);
+        const inside = luma(colorOf(suit));
+        assert.ok(inside > 2 * outside, `lamp-lit at midnight: ${inside} against ${outside}`);
+        assert.strictEqual(suit.uniforms.uSunDir, INTERIOR_LIGHT_UNIFORMS.uSunDir);
+        materials.setInterior(suit, false);
+        assert.strictEqual(luma(colorOf(suit)), outside);
+        assert.strictEqual(suit.uniforms.uSunDir, SUN_UNIFORMS.uSunDir);
+    });
+
+    it('gives a palette-coloured material indoors its noon colour at midnight', () => {
+        // The pilot's suit is palette categories, not raw colours.
+        const materials = new SceneMaterialManager(HDNoonPalette, FogQuality.HIGH, DisplayShading.FULL);
+        const suit = materials.build({
+            type: SceneMaterialPrimitiveType.MESH,
+            category: PaletteCategory.VEHICLE_PILOT_SUIT,
+            shaded: true,
+            depthWrite: true,
+        }) as THREE.ShaderMaterial;
+        materials.setPalette(HDNoonPalette);
+        const noon = luma(colorOf(suit));
+        setSunTime(0);
+        materials.setInteriorPalette(HDNoonPalette);
+        materials.setPalette(daytimePalette(HDNoonPalette, HDMidnightPalette));
+        const outside = luma(colorOf(suit));
+        materials.setInterior(suit, true);
+        assert.ok(outside < 0.5 * noon, 'dark under the night sky');
+        assert.strictEqual(luma(colorOf(suit)), noon);
+    });
+
+    it('lights an interior by its lamps, not by the sun', () => {
+        const { wall, hull } = room(18.5);
+        for (const k of Object.keys(INTERIOR_LIGHT_UNIFORMS) as (keyof typeof INTERIOR_LIGHT_UNIFORMS)[]) {
+            assert.strictEqual(wall.uniforms[k], INTERIOR_LIGHT_UNIFORMS[k], k);
+            assert.strictEqual(hull.uniforms[k], SUN_UNIFORMS[k], k);
+        }
+        // The sun moving must leave the lamps where they are.
+        const lamps = INTERIOR_LIGHT_UNIFORMS.uSunDir.value.clone();
+        setSunTime(7);
+        assert.ok(INTERIOR_LIGHT_UNIFORMS.uSunDir.value.equals(lamps));
     });
 });

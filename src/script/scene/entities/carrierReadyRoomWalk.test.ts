@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { KUZ_PARKED_AIRCRAFT, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START } from './carrierParkedAircraft';
+import { KUZ_PARKED_AIRCRAFT, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors } from './carrierParkedAircraft';
 import { CarrierWalkSurface } from './carrierWalkSurface';
 import { KUZ_LEVEL_QUAT } from './carrierLevel';
 import { PilotWalkController } from './pilotWalkController';
@@ -76,7 +76,8 @@ function glbTriangles(path: string): number[] {
 }
 
 /** Steer the controller through `points` (x, z), as a player would on the keys; false if it gets stuck. */
-function follow(c: PilotWalkController, points: [number, number][], maxSeconds: number): boolean {
+function follow(c: PilotWalkController, points: [number, number][], maxSeconds: number,
+    onStep?: (c: PilotWalkController) => void): boolean {
     let i = 0;
     let stuck = 0;
     for (let t = 0; t < maxSeconds && i < points.length; t += DT) {
@@ -91,6 +92,7 @@ function follow(c: PilotWalkController, points: [number, number][], maxSeconds: 
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
         const x0 = c.x, z0 = c.z;
         c.update(DT, { forward: Math.abs(diff) < 0.4 ? 1 : 0, turn: Math.max(-1, Math.min(1, diff * 4)), run: false });
+        onStep?.(c);
         stuck = Math.abs(diff) < 0.4 && Math.hypot(c.x - x0, c.z - z0) < 1e-4 ? stuck + 1 : 0;
         if (stuck > 60) return false;
     }
@@ -183,6 +185,30 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         c.place(s.x, s.z, s.heading, s.y);
         assert.ok(follow(c, [[30.4, 14.5], ...UP_TO_DECK], 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 13.86) < 0.08, `on the flight deck: y ${c.y}`);
+    });
+
+    it('is under the lamps all the way up, and under the sky once out of the island door', () => {
+        const c = pilot();
+        const s = KUZ_READY_ROOM_START;
+        c.place(s.x, s.z, s.heading, s.y);
+        assert.ok(kuzIndoors(c.x, c.y, c.z), 'the ready room is indoors');
+        const changes: string[] = [];
+        let indoors = true;
+        let outAtX = NaN;
+        assert.ok(follow(c, [[30.4, 14.5], ...UP_TO_DECK], 120, p => {
+            const now = kuzIndoors(p.x, p.y, p.z);
+            if (now !== indoors) {
+                changes.push(`${now ? 'in' : 'out'} at ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`);
+                outAtX = p.x;
+            }
+            indoors = now;
+        }));
+        assert.strictEqual(changes.length, 1, changes.join('; '));
+        assert.ok(!indoors && outAtX <= 25.95 && outAtX > 25.5 && Math.abs(c.z - 28.5) < 0.3,
+            `out through the island door: ${changes[0]}`);
+        // The hangar, and the deck beside the island under its flare (7 m up, like the hangar's ceiling).
+        assert.ok(kuzIndoors(5, 4.2, 40));
+        assert.ok(!kuzIndoors(24.0, 13.9, -20) && !kuzIndoors(0, 13.73, 0) && !kuzIndoors(-5, 14.48, -120));
     });
 
     it('walks back in from the flight deck and down to the ready room', () => {

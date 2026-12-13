@@ -21,7 +21,7 @@ import {
     TERRAIN_CLASS_COUNT, TERRAIN_SWATCH_COUNT, TERRAIN_TONE_COUNT, TerrainVertProgram,
 } from './shaders/terrainVP';
 import { COLOUR_ADJUST_UNIFORMS, ColourTweak, adjustColourInPlace, defaultColourTweak } from './shaders/colourAdjust';
-import { SUN_UNIFORMS } from './shaders/sun';
+import { INTERIOR_LIGHT_UNIFORMS, SUN_UNIFORMS } from './shaders/sun';
 import { HAZE_UNIFORMS } from './shaders/haze';
 import { LANDUSE_BLEND_DEFAULT } from '../../terrain/tones';
 import { VERTEX_TONE_COUNT } from './shaders/shadedVP';
@@ -74,6 +74,12 @@ interface SceneMaterialCommonProperties {
     rawColor?: string;
     /** true = force dither, false = solid primary, undefined = category default. */
     colorDither?: boolean;
+    /**
+     * Under artificial light (an interior): a raw colour is not dimmed with the
+     * time of day, and a shaded mesh is lit by INTERIOR_LIGHT_UNIFORMS instead
+     * of the sun.
+     */
+    interior?: boolean;
 }
 
 /**
@@ -334,6 +340,8 @@ interface SceneCommonMaterialData {
     fog: FogQuality;
     shading: DisplayShading;
     ramp?: THREE.Color[]; // Particle materials only
+    /** See SceneMaterialCommonProperties.interior. */
+    interior?: boolean;
 }
 
 interface SceneFlatMaterialData {
@@ -370,6 +378,11 @@ export class SceneMaterialManager implements KernelTask {
     private readonly treeBillboardProto: THREE.ShaderMaterial;
     private readonly colorCache: ColorCache = new ColorCache();
     private palette: Palette;
+    /**
+     * Where an interior's palette colours come from (a pilot's suit indoors):
+     * the full-light palette, not the time of day's blend. See setInteriorPalette.
+     */
+    private interiorPalette: Palette;
     private fog: FogQuality;
     private shading: DisplayShading;
     /** Every live material; a disposed one leaves (see build). */
@@ -387,6 +400,7 @@ export class SceneMaterialManager implements KernelTask {
 
     constructor(palette: Palette, fog: FogQuality, shading: DisplayShading) {
         this.palette = palette;
+        this.interiorPalette = palette;
         this.fog = fog;
         this.shading = shading;
 
@@ -492,6 +506,10 @@ export class SceneMaterialManager implements KernelTask {
         material.depthWrite = p.depthWrite;
         material.userData = data;
         material.uniforms = this.buildUniforms(p);
+        if (p.interior && data.shaded) {
+            // Its own light in place of the shared sun's.
+            Object.assign(material.uniforms, INTERIOR_LIGHT_UNIFORMS);
+        }
         if (p.type === SceneMaterialPrimitiveType.POINT && p.fadeM) {
             material.defines = { ...material.defines, POINT_FADE: '' };
             material.transparent = true;
@@ -578,6 +596,7 @@ export class SceneMaterialManager implements KernelTask {
             shading: this.shading,
             category: properties.category,
             rawColor: properties.rawColor,
+            interior: properties.interior,
             depthWrite: properties.depthWrite,
             particles: properties.type === SceneMaterialPrimitiveType.PARTICLE_MESH,
             line: properties.type === SceneMaterialPrimitiveType.LINE,
@@ -899,6 +918,33 @@ export class SceneMaterialManager implements KernelTask {
         assertExpr(false, 'This should never happen');
     }
 
+    /**
+     * Moves a built material under artificial light or back under the sun
+     * (SceneMaterialCommonProperties.interior), for a model that goes indoors
+     * and out: the pilot on foot.
+     */
+    setInterior(material: THREE.Material, interior: boolean): void {
+        if (!this.materials.has(material as THREE.ShaderMaterial)) return;
+        const m = material as THREE.ShaderMaterial;
+        const d = m.userData as SceneMaterialData;
+        if ((d.interior ?? false) === interior) return;
+        d.interior = interior;
+        if (d.shaded) {
+            Object.assign(m.uniforms, interior ? INTERIOR_LIGHT_UNIFORMS : SUN_UNIFORMS);
+        }
+        this.paint(m, this.palette);
+    }
+
+    /**
+     * The palette lamp-lit materials take their palette colours from: the
+     * noon one, the light of the ship's lamps. Applies at the next setPalette.
+     */
+    setInteriorPalette(palette: Palette): void {
+        if (palette === this.interiorPalette) return;
+        this.interiorPalette = palette;
+        this.paintedPalette = undefined;
+    }
+
     setPalette(palette: Palette) {
         this.palette = palette;
         const toPaint = palette === this.paintedPalette ? this.unpainted : this.materials;
@@ -918,8 +964,10 @@ export class SceneMaterialManager implements KernelTask {
         const u = m.uniforms as SceneMaterialUniforms;
         const c = d.category;
         if (!d.rawColor) {
-            u.color.value.copy(this.colorCache.getColor(PaletteColor(palette, c)));
-            u.colorSecondary.value.copy(this.colorCache.getColor(PaletteColorShade(palette, c)));
+            // Under the lamps, the colour at full light whatever the time of day.
+            const from = d.interior ? this.interiorPalette : palette;
+            u.color.value.copy(this.colorCache.getColor(PaletteColor(from, c)));
+            u.colorSecondary.value.copy(this.colorCache.getColor(PaletteColorShade(from, c)));
             this.applyWaterTweak(c, u);
         } else {
             // A raw colour opted out of the palette, so the blend above
@@ -930,7 +978,8 @@ export class SceneMaterialManager implements KernelTask {
             // with no light (the showcase's) is full light, not "leave the
             // last palette's dimming in place".
             const raw = this.colorCache.getColor(d.rawColor);
-            const light = palette.light ?? [1, 1, 1];
+            // Under artificial light it is the same colour day and night.
+            const light = d.interior ? [1, 1, 1] : palette.light ?? [1, 1, 1];
             u.color.value.setRGB(raw.r * light[0], raw.g * light[1], raw.b * light[2]);
             u.colorSecondary.value.copy(u.color.value);
         }

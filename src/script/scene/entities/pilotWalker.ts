@@ -4,7 +4,7 @@ import { LODHelper } from '../../render/helpers';
 import { CanvasPainter } from '../../render/screen/canvasPainter';
 import { FrameShift } from '../../terrain/geodesy';
 import { Entity } from '../entity';
-import { ModelManager } from '../models/models';
+import { Model, ModelManager } from '../models/models';
 import { Scene, SceneLayers } from '../scene';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
 import {
@@ -31,6 +31,9 @@ export class PilotWalkerEntity implements Entity {
     speedMps = 0;
     /** Not drawn (still walking): the camera is inside the figure, up against a wall. */
     hidden = false;
+    /** Under the ship's artificial light, not the sun's (see set indoors). */
+    private _indoors = false;
+    private model: Model | undefined;
 
     /** Made once the model is in: its clips come with it, and the helper makes its actions from them. */
     private lod: LODHelper | undefined;
@@ -42,11 +45,13 @@ export class PilotWalkerEntity implements Entity {
     private readonly quaternion = new THREE.Quaternion();
     private readonly scale = new THREE.Vector3(1, 1, 1);
 
-    constructor(models: ModelManager) {
+    constructor(private readonly models: ModelManager) {
         // The listener runs at once when the model is already cached.
         models.getModel(PILOT_WALK_MODEL_URL, (_url, model) => {
             const lod = new LODHelper(model, undefined, { namedClips: true });
             this.lod = lod;
+            this.model = model;
+            if (this._indoors) models.setInterior(model, true);
             this.gait = new PilotGait({
                 idle: lod.clipDuration(PILOT_CLIP_IDLE),
                 walk: lod.clipDuration(PILOT_CLIP_WALK),
@@ -69,6 +74,21 @@ export class PilotWalkerEntity implements Entity {
         body.geometry = skinnableBodyGeometry(body.geometry);
         this.body = new PilotBodySkin(body.geometry, bind as THREE.Matrix4[]);
         this.bones = bones as THREE.Object3D[];
+    }
+
+    /**
+     * Indoors the figure is lit by the lamps, as the rooms are, day or night;
+     * out on the deck by the sun again. Its materials are the model's own,
+     * shared by nothing else, so they are switched in place.
+     */
+    set indoors(indoors: boolean) {
+        if (indoors === this._indoors) return;
+        this._indoors = indoors;
+        if (this.model) this.models.setInterior(this.model, indoors);
+    }
+
+    get indoors(): boolean {
+        return this._indoors;
     }
 
     init(_scene: Scene): void { }
