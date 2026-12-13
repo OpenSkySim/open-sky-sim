@@ -7,17 +7,17 @@ boxes, the sleeves ending at SLEEVE_END over the bare hands, and skins the resul
 Built as rings:
 
 - Torso: 12 vertices a ring (0 at the front centre, 6 at the back centre,
-  30 degrees apart), at the crotch, hips, waist, chest (armpits),
+  30 degrees apart), at the crotch (and seat), waist, chest,
   shoulders, shoulder tops and collar, capped at the neck inside the head.
 - Arms: 8 vertices a ring. Each grows out of an 8-vertex hole in the torso's
   side (chest, shoulder and shoulder-top rings, columns 2 to 4, column 3 of
   the shoulder ring left out), with a ring at the deltoid rounding the turn
-  from shoulder to arm, one under it and three round the elbow, to a squared cuff at the sleeve's end, closed round the
-  wrist.
+  from shoulder to arm, one under it and one at the elbow, to a squared cuff at the sleeve's end, closed
+  flat over the hand's top.
 - Legs: 8 vertices a ring. Each grows out of its half of the crotch ring
   (columns 0 to 6) and one crotch vertex the legs share, with rings at the
-  upper thigh (full, set in toward the crotch, flat where the thighs meet), above and at the knee, the calf and the lower shin, to a cuff
-  on the boot's top, closed inside the boot.
+  upper thigh (full, set in toward the crotch, flat where the thighs meet), and at the knee, to a cuff
+  on the boot's top, closed flat inside the boot.
 
 Only the left half and the centre line are built: bmesh's mirror makes the
 right half and welds the centre line, so the mesh is symmetric across x = 0
@@ -37,9 +37,13 @@ TORSO, CROTCH_SIDE, CROTCH_CENTRE, ARMPIT, SHOULDER, SHOULDER_TOP, ARM, LEG, DEL
 
 TORSO_N = 12
 LIMB_N = 8
-TORSO_SQUARENESS = 2.6  # superellipse exponent: 2 is an ellipse, higher is boxier
-LIMB_SQUARENESS = 2.2
-CUFF_SQUARENESS = 4.0   # the cuffs end the sleeves and meet the boots squarely
+TORSO_SQUARENESS = 2.1  # superellipse exponent: 2 is an ellipse, higher is boxier
+LIMB_SQUARENESS = 2.0
+# The corners' rounding: Laplacian smoothing passes over the finished suit, and their strength.
+SMOOTH_PASSES = 2
+SMOOTH_FACTOR = 0.35
+SMOOTH_INFLATE = -0.37
+CUFF_SQUARENESS = 2.6   # the cuffs end the sleeves and meet the boots, a little squarer
 
 
 def superellipse(c, s, p):
@@ -71,15 +75,14 @@ def limb_ring(centre, e1, e2, r1, r2, p=LIMB_SQUARENESS):
 
 # ---- Shape (standing, metres) --------------------------------------------------
 # Torso rings: (name, height from (joint, offset), half width, front depth, back depth, centre y).
-# The collar's centre y is from the neck's, the others' from the body's axis (y = 0).
+# The collar's centre y is from collar_base's (the suit's neck), the others' from the body's axis (y = 0).
 TORSO_RINGS = (
-    ('crotch', ('hip_c', -0.06), 0.180, 0.110, 0.120, 0.005),
-    ('hips', ('hip_c', 0.03), 0.188, 0.115, 0.135, 0.010),
+    ('crotch', ('hip_c', -0.06), 0.184, 0.112, 0.130, 0.008),  # the seat's fullness too
     ('waist', ('hip_c', 0.13), 0.178, 0.118, 0.108, 0.005),
-    ('chest', ('shoulder_L', -0.09), 0.185, 0.140, 0.115, 0.012),
-    ('shoulder', ('shoulder_L', -0.01), 0.188, 0.132, 0.108, 0.010),
-    ('shoulder_top', ('shoulder_L', 0.0325), 0.175, 0.118, 0.082, 0.020),
-    ('collar', ('neck', 0.0), 0.060, 0.045, 0.062, 0.0),  # round the base of the neck
+    ('chest', ('shoulder_L', -0.19), 0.185, 0.140, 0.115, 0.012),
+    ('shoulder', ('shoulder_L', -0.01), 0.188, 0.135, 0.108, 0.010),
+    ('shoulder_top', ('shoulder_L', 0.0325), 0.175, 0.121, 0.082, 0.020),
+    ('collar', ('collar_base', 0.0), 0.067, 0.069, 0.069, 0.0),  # round the base of the neck
 )
 # Seen from the side the collar's top is nearly flat, rising this much (m) from its front to its back.
 COLLAR_RISE_BACK_M = 0.013
@@ -104,38 +107,33 @@ DELTOID_BULGE_M = 0.014
 # Upper arm rings: (distance down from the shoulder joint, half width out, half depth, shift out).
 UPPER_ARM_RINGS = ((0.11, 0.066, 0.066, 0.008),)
 # Round the elbow: (distance from the elbow joint, + is down the forearm, half width, half depth).
-ELBOW_RINGS = ((-0.04, 0.057, 0.057), (0.0, 0.056, 0.057), (0.06, 0.055, 0.054))
+ELBOW_RINGS = ((0.0, 0.056, 0.057),)
 # The bare hands, palm to the thigh, fingers down: blocks of rings of four corners, each ring
 # (distance from the elbow along the forearm, offset out, offset back, half width out, half depth).
 # "Out" is away from the body, so the palm faces -out; the thumb points forward (-back).
 # The sleeve ends at SLEEVE_END (its cuff sized from it); the wrist starts inside the sleeve.
 SLEEVE_END = (0.235, 0.0, 0.0, 0.030, 0.042)
 HAND_PALM = (
-    (0.222, 0.0, 0.0, 0.018, 0.026),     # wrist, inside the sleeve
-    (0.258, 0.0, 0.0, 0.018, 0.027),     # wrist
-    (0.292, -0.002, 0.0, 0.017, 0.040),  # heel of the hand
+    (0.228, 0.0, 0.0, 0.017, 0.034),     # the heel of the hand, inside the sleeve
     (0.343, -0.004, 0.0, 0.015, 0.041),  # knuckles
 )
-# Relaxed fingers: three segments each (from the knuckle: length m), each turned further in toward
+# Relaxed fingers: two segments each (from the knuckle: length m), each turned further in toward
 # the palm (degrees from straight down the forearm); the fingers further back curl more, as a
 # hanging hand's do. Per finger: (offset back at the knuckle, spread back at the tip, extra length,
 # extra curl in degrees).
-FINGER_SEGMENTS_M = (0.034, 0.024, 0.018)
-FINGER_CURL_DEG = (12.0, 42.0, 68.0)
+FINGER_SEGMENTS_M = (0.040, 0.036)
+FINGER_CURL_DEG = (16.0, 56.0)
 FINGER_KNUCKLE = (0.337, -0.004)  # distance along the forearm, offset out
-# Half width (toward the palm) and half depth at the knuckle, the two joints and the tip.
-FINGER_SECTION = ((0.012, 0.0125), (0.011, 0.0118), (0.010, 0.011), (0.008, 0.009))
+# Half width (toward the palm) and half depth at the knuckle, the joint and the tip.
+FINGER_SECTION = ((0.012, 0.0125), (0.0105, 0.0115), (0.008, 0.009))
 FINGERS = ((-0.027, -0.004, 0.0, 0.0), (0.0, 0.0, 0.004, 5.0), (0.027, 0.004, -0.004, 10.0))
 HAND_THUMB = (  # resting along the front finger, its tip turned in a little
     (0.282, -0.006, -0.030, 0.011, 0.011),
-    (0.318, -0.013, -0.047, 0.010, 0.010),
     (0.344, -0.020, -0.050, 0.008, 0.008),
 )
 # The sleeve's cuff: this far above SLEEVE_END, this fraction of its size.
 CUFF_ABOVE_GLOVE_M = 0.008
 CUFF_OF_GLOVE = 0.85
-# Inside the sleeve's end/the boot, the tube closes on a centre vertex this far in.
-CAP_IN_M = 0.03
 
 # Leg rings (left leg, round its axis): (height from (joint, offset), half width, half depth, shift back).
 # The thighs (the rings above the knee) are this much fuller, their tops this far in from the hip joints,
@@ -145,10 +143,7 @@ THIGH_IN_M = 0.03
 THIGH_INNER_MIN_X = 0.006
 LEG_RINGS = (
     (('hip_L', -0.17), 0.096 * THIGH_SCALE, 0.096 * THIGH_SCALE, 0.0),
-    (('knee_L', 0.07), 0.076 * THIGH_SCALE, 0.076 * THIGH_SCALE, 0.0),
-    (('knee_L', 0.0), 0.083, 0.081, -0.003),
-    (('knee_L', -0.16), 0.080, 0.081, 0.010),
-    (('ankle_L', 0.12), 0.065, 0.067, 0.0),
+    (('knee_L', 0.0), 0.085, 0.083, -0.003),
 )
 # The trouser cuff on the boot's top: this far above it, half width and depth (m), shift back.
 TROUSER_CUFF = (0.015, 0.062, 0.066, -0.005)
@@ -170,16 +165,16 @@ def glove_faces(j, s):
     each a closed block, mirror images left and right."""
     el, fore, out, back = forearm_frame(j, s)
 
-    def block(spec):
+    def block(spec, start_cap=False):
         rings = []
         for d, u, v, w, h in spec:
             c = el + fore * d + out * u + back * v
             rings.append([c + out * w - back * h, c + out * w + back * h,
                           c - out * w + back * h, c - out * w - back * h])
-        return block_of(rings)
+        return block_of(rings, start_cap)
 
-    def block_of(rings):
-        faces = [rings[0][::-1], rings[-1]]
+    def block_of(rings, start_cap=False):
+        faces = ([rings[0][::-1]] if start_cap else []) + [rings[-1]]
         for a, b in zip(rings, rings[1:]):
             for i in range(4):
                 faces.append([a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]])
@@ -246,6 +241,13 @@ def build_suit(j, boot_top):
         for i in range(n):
             bm.faces.new((a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]))
 
+    fixed = set()  # kept as modelled by the smoothing: the cuffs, the collar and the neck cap
+
+    def end(ring):
+        """Close a flat limb ring (hidden inside a hand or boot) with one face."""
+        bm.faces.new(ring)
+        fixed.update(ring)
+
     def cap(ring, centre, r):
         c = vert(centre, r)
         n = len(ring)
@@ -256,7 +258,7 @@ def build_suit(j, boot_top):
     sh = j['shoulder_L']
     rows = {}
     for name, (joint, off), w, df, db, y0 in TORSO_RINGS:
-        pts = torso_ring(j[joint].z + off, w, df, db, y0 + (j['neck'].y if name == 'collar' else 0.0))
+        pts = torso_ring(j[joint].z + off, w, df, db, y0 + (j['collar_base'].y if name == 'collar' else 0.0))
         if name == 'collar':
             front, back = min(p.y for p in pts), max(p.y for p in pts)
             for p in pts:
@@ -283,7 +285,7 @@ def build_suit(j, boot_top):
                 continue  # the arm hole
             bm.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
     collar = rows['collar']
-    neck_cap = vert(Vector((0, j['neck'].y + 0.01, j['neck'].z + NECK_CAP_UP_M)), TORSO)
+    neck_cap = vert(Vector((0, j['collar_base'].y + 0.01, j['collar_base'].z + NECK_CAP_UP_M)), TORSO)
     for i in range(6):
         bm.faces.new((collar[i], collar[i + 1], neck_cap))
 
@@ -320,7 +322,7 @@ def build_suit(j, boot_top):
     rings.append([vert(p, ARM) for p in limb_ring(cuff_c, fore_out, back, *cuff, p=CUFF_SQUARENESS)])
     for a, b in zip(rings, rings[1:]):
         tube(a, b)
-    cap(rings[-1], el + fore * (fore_len + CAP_IN_M), ARM)
+    end(rings[-1])
 
     # Left leg: out of its half of the crotch ring and the shared crotch vertex.
     cr = rows['crotch']
@@ -343,16 +345,51 @@ def build_suit(j, boot_top):
     rings.append([vert(p, LEG) for p in limb_ring(c, leg_out, leg_back, r1, r2, p=CUFF_SQUARENESS)])
     for a, b in zip(rings, rings[1:]):
         tube(a, b)
-    cap(rings[-1], Vector((hip.x, shift, boot_top - CAP_IN_M)), LEG)
+    end(rings[-1])
 
     # The right half: mirrored across x = 0, the centre line welded.
     centre = [v for v in bm.verts if abs(v.co.x) < 1e-9]
     for v in centre:
         v.co.x = 0.0
+    fixed.update(collar)
+    fixed.update(v for v in bm.verts if v.co.z > collar[0].co.z)
+    fixed_keys = {(round(abs(v.co.x), 6), round(v.co.y, 6), round(v.co.z, 6)) for v in fixed}
     bmesh.ops.mirror(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], axis='X', merge_dist=1e-6)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    smooth_corners(bm, fixed_keys)
     check_closed(bm)
     return bm
+
+
+def smooth_corners(bm, fixed_keys):
+    """Round the suit's corners (shoulders, hips, crotch, knees, elbows) with Taubin smoothing, no faces
+    added: each pass pulls every vertex toward its neighbours' mean, then pushes it back out a little
+    further, so the suit keeps its size. The vertices in fixed_keys (|x|, y, z) stay put. Left and
+    right are made exact mirror images again afterwards."""
+    def key(v):
+        return (round(abs(v.co.x), 6), round(v.co.y, 6), round(v.co.z, 6))
+    pairs, left = {}, {}
+    for v in bm.verts:
+        if v.co.x > 1e-9:
+            left[key(v)] = v
+    for v in bm.verts:
+        if v.co.x < -1e-9:
+            pairs[v] = left[key(v)]
+    movable = [v for v in bm.verts if key(v) not in fixed_keys]
+    for _ in range(SMOOTH_PASSES):
+        for factor in (SMOOTH_FACTOR, SMOOTH_INFLATE):
+            moved = {}
+            for v in movable:
+                ring = [e.other_vert(v).co for e in v.link_edges]
+                mean = sum(ring, Vector()) / len(ring)
+                moved[v] = v.co + (mean - v.co) * factor
+            for v, co in moved.items():
+                v.co = co
+    for v in bm.verts:
+        if abs(v.co.x) < 1e-4 and v not in pairs and v not in left.values():
+            v.co.x = 0.0
+    for r, l in pairs.items():
+        r.co = Vector((-l.co.x, l.co.y, l.co.z))
 
 
 def check_closed(bm):

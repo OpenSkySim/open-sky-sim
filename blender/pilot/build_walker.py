@@ -89,6 +89,10 @@ ARM_REST_OUT_DEG = 6.0
 # Standing, the neck (and the head on it) sits this much higher and further forward than the seated spine puts it (m).
 NECK_RAISE_M = -0.005
 NECK_FORWARD_M = 0.0
+# The head (with the throat) sits this much higher and further forward than the suit's collar
+# is built round (m): the suit is made round 'collar_base', the neck before this move.
+HEAD_UP_M = 0.02
+HEAD_FORWARD_M = 0.04
 # Standing, the shoulders (and the arms hanging from them) sit this much lower than the seated torso puts them (m).
 SHOULDER_DROP_M = 0.04
 # The walker's bare hands are in the face's skin.
@@ -130,8 +134,9 @@ def standing_skeleton():
         'hip_c': Vector((0, 0, hip_z)),
         'waist': Vector((0, 0, hip_z + WAIST_ABOVE_HIP)),
         'pelvis': Vector((0, 0, hip_z + PELVIS_ABOVE_HIP)),
-        'neck': Vector((0, -NECK_FORWARD_M, hip_z + spine_len + NECK_RAISE_M)),
+        'collar_base': Vector((0, -NECK_FORWARD_M, hip_z + spine_len + NECK_RAISE_M)),
     }
+    st['neck'] = st['collar_base'] + Vector((0, -HEAD_FORWARD_M, HEAD_UP_M))
     # The torso stands upright: rotate the seated spine onto +Z about the hips.
     spine_seated = (j['neck'] - j['hip_c']).normalized()
     r_torso = spine_seated.rotation_difference(Vector((0, 0, 1)))
@@ -227,21 +232,58 @@ def rigid_pieces():
 
 # The face's neck, head-local at rest, below the jaw: squeezed front to back toward this y, by this much.
 NECK_BELOW_Z = 0.035
-NECK_AXIS_Y = 0.015
-NECK_SQUEEZE = 0.45
+# The throat: an even column this round (m), from the jaw down to a ring this far under the
+# collar's top, centred in the collar (the head sits HEAD_FORWARD_M in front of it).
+NECK_RADIUS_M = 0.060
+NECK_INTO_COLLAR_M = 0.03
+# The column's top ring: this far above the throat's own top edge (which ends inside the head, under
+# its separate underside), so the head's underside sits on the column with no gap.
+NECK_ABOVE_JAW_M = 0.03
 
 
 def stand_neck(bm, names):
-    """Stand the face's neck up under the head.
+    """Stand the face's neck up under the head, an even column.
 
-    Seated, the neck runs down and back into the reclined torso; standing
-    upright, that slant would stick out behind the collar. Below the jaw,
-    every skin-only vertex is drawn toward a column under the head.
+    Seated, the neck runs down and back into the reclined torso: a tube from
+    the jaw (its top ring, the face's edge) to its bottom ring, the skin-only
+    vertices below NECK_BELOW_Z. Standing, the jaw ring stays as it is (the
+    face must match the seated pilot's); a new ring NECK_ABOVE_JAW_M above it,
+    inside the head, starts the column, NECK_RADIUS_M round, down to the bottom ring under the
+    collar's top, centred in the collar, so the throat leans a little forward
+    up to the head.
     """
     skin = names.index('VEHICLE_PILOT_SKIN')
-    for v in bm.verts:
-        if v.co.z < NECK_BELOW_Z and v.link_faces and all(f.material_index == skin for f in v.link_faces):
-            v.co.y = NECK_AXIS_Y + (v.co.y - NECK_AXIS_Y) * NECK_SQUEEZE
+    bottom = [v for v in bm.verts if v.co.z < NECK_BELOW_Z and v.link_faces
+              and all(f.material_index == skin for f in v.link_faces)]
+    tube = {f for v in bottom for f in v.link_faces}
+    top = list({u for f in tube for u in f.verts if u.co.z >= NECK_BELOW_Z})
+    top_y = sum(u.co.y for u in top) / len(top)
+    bottom_y = sum(v.co.y for v in bottom) / len(bottom)
+
+    def around(co, centre_y):
+        return math.atan2(co.x, co.y - centre_y)
+    top.sort(key=lambda u: around(u.co, top_y))
+    bottom.sort(key=lambda v: around(v.co, bottom_y))
+    assert len(top) == len(bottom), (len(top), len(bottom))
+    # In the head's frame the collar's centre is HEAD_FORWARD_M behind, its top HEAD_UP_M below.
+    mid = []
+    for u, v in zip(top, bottom):
+        d = Vector((u.co.x, u.co.y - top_y))
+        d = d * (NECK_RADIUS_M / d.length)
+        mid.append(bm.verts.new((d.x, top_y + d.y, u.co.z + NECK_ABOVE_JAW_M)))
+        v.co = Vector((d.x, HEAD_FORWARD_M + d.y, -(HEAD_UP_M + NECK_INTO_COLLAR_M)))
+    bmesh.ops.delete(bm, geom=list(tube), context='FACES_ONLY')
+    n = len(top)
+    for a_ring, b_ring in ((top, mid), (mid, bottom)):
+        for i in range(n):
+            quad = [a_ring[i], b_ring[i], b_ring[(i + 1) % n], a_ring[(i + 1) % n]]
+            f = bm.faces.new(quad)
+            f.material_index = skin
+            f.normal_update()
+            centre = sum((q.co for q in quad), Vector()) / 4
+            outward = Vector((centre.x, centre.y - top_y, 0))
+            if f.normal.dot(outward) < 0:
+                f.normal_flip()
 
 
 def build_parts(collection, xf, joints):
