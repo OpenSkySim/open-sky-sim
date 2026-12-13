@@ -310,6 +310,44 @@ def bare_head(bm, names, throat):
         f = bm.faces.new([bm.verts.new(c) for c in corners])
         f.material_index = names.index(mat)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    triangulate_mirrored(bm)
+
+
+def triangulate_mirrored(bm):
+    """Cut the faces into triangles, the left side's (-x) cut as the mirror of the right's.
+
+    Left to the exporter, every quad is cut the same way round, so the two sides' facets do not
+    mirror each other, and flat-shaded the two halves of the face catch the light differently.
+    Faces on the centre line (their own mirror image) are cut as they come."""
+    def key(co, sx=1):
+        return (round(sx * co.x, 5) + 0.0, round(co.y, 5), round(co.z, 5))
+
+    def face_key(f, sx=1):
+        return frozenset(key(v.co, sx) for v in f.verts)
+    right = {face_key(f): f for f in bm.faces if f.calc_center_median().x > 1e-6}
+    left = [f for f in bm.faces if f.calc_center_median().x < -1e-6 and len(f.verts) > 3]
+    twins = {f: right.get(face_key(f, -1)) for f in left}
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if f not in twins], quad_method='SHORT_EDGE',
+                          ngon_method='BEAUTY')
+    # The right side's triangles, by the face they came from: find them by its corners.
+    tris = {}
+    for t in bm.faces:
+        if t.calc_center_median().x > 1e-6:
+            tris.setdefault(frozenset(key(v.co) for v in t.verts), t)
+    for f, twin_key in ((f, face_key(f, -1)) for f in left):
+        corners = {key(v.co, -1): v for v in f.verts}
+        cut = [k for k in tris if k <= twin_key]
+        if not cut or twins[f] is None:
+            continue
+        mat, normal = f.material_index, f.normal.copy()
+        bm.faces.remove(f)
+        for k in cut:
+            g = bm.faces.new([corners[c] for c in k])
+            g.material_index = mat
+            # Facing as the face it replaces (the eyes and brows are one-sided patches).
+            g.normal_update()
+            if g.normal.dot(normal) < 0:
+                g.normal_flip()
 
 
 def build_parts(collection, xf, joints):
