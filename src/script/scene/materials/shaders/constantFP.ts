@@ -1,6 +1,7 @@
 import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
 import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
+import { CUTAWAY_PARS_FRAGMENT, cutawayFragment } from './cutaway';
 
 export const ConstantFragProgram: string = `
   precision highp float;
@@ -29,13 +30,15 @@ export const ConstantFragProgram: string = `
 ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 ${DITHER_PARS_FRAGMENT}
+${CUTAWAY_PARS_FRAGMENT}
   void main() {
     // Hide ship hull (etc.) below the waterline. Disabled when clipBelowY is very negative.
     // Threshold is in camera-relative world Y (absolute clip − RENDER_ORIGIN.y).
     if (clipBelowY > -1.0e20 && vWorldY < clipBelowY) {
       discard;
     }
-
+    // Indoors on foot: not between the camera and the pilot (see cutaway.ts).
+${cutawayFragment('vHazeRay')}
     vec3 diffuse;
     if (shadingType == 0) {
       if (shade > 0.9) {

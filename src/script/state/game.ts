@@ -87,6 +87,7 @@ import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalke
 import { PilotWalkController, WalkIntent, WalkObstacle, WalkWorld } from '../scene/entities/pilotWalkController';
 import { CarrierWalkSurface } from '../scene/entities/carrierWalkSurface';
 import { ON_FOOT_LOOK_HEIGHT_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
+import { clearCutaway, setCutaway } from '../scene/materials/shaders/cutaway';
 import {
     bakeCollisionMeshFromModel,
     createCarrierMeshCollider,
@@ -679,6 +680,14 @@ const ON_FOOT_KEYS = new Set([
 ]);
 /** Gamepad stick dead zone for walking. */
 const ON_FOOT_STICK_DEADZONE = 0.2;
+/**
+ * The cutaway on foot (syncOnFootCutaway): its radius (m), and how far short
+ * of the pilot's chest, towards the camera, it ends (m). Wider than the figure,
+ * so a wall at their back is cut too; ending short and above the feet, so the
+ * floor they stand on and the walls beside them stay.
+ */
+const ON_FOOT_CUT_RADIUS_M = 0.7;
+const ON_FOOT_CUT_SHORT_M = 0.5;
 
 /**
  * The frame the pilot on foot walks in: the scene's own, or the carrier's
@@ -2809,6 +2818,7 @@ export class Game {
             this.driveWalkerDemo(delta);
             this.updateOnFoot(delta);
             this.scene.update(delta);
+            this.syncOnFootCutaway();
             this.pumpCombatSim(delta);
             this.syncBarricade(false);
             this.syncBarricadeAirframe();
@@ -8204,17 +8214,36 @@ export class Game {
     }
 
     /**
-     * How far along `from` → `to` (scene frame) the on-foot camera can see:
-     * on the carrier, to the first wall, ceiling or floor; ashore, all of it.
+     * How far along `from` → `to` (scene frame) the on-foot camera can see.
+     * All of it: on the carrier the walls, decks and fittings in the way are
+     * cut away (syncOnFootCutaway) rather than pulling the camera in to the pilot.
      */
-    private onFootCameraClear(from: THREE.Vector3, to: THREE.Vector3): number {
-        const onFoot = this.onFoot;
-        const walk = this.carrierWalk;
-        if (!onFoot?.frame.onCarrier || !walk) return 1;
-        const a = onFoot.frame.toLocal(from, this._frameV);
-        const b = onFoot.frame.toLocal(to, this._frameW);
-        return walk.clearShare(a.x, a.y, a.z, b.x, b.y, b.z);
+    private onFootCameraClear(_from: THREE.Vector3, _to: THREE.Vector3): number {
+        return 1;
     }
+
+    /**
+     * On foot on the carrier, the ship is not drawn between the camera and the
+     * pilot (cutaway.ts): a capsule from the camera to just short of their
+     * chest, wide enough for the figure, so a wall, a deck or the hull between
+     * never hides them. Off elsewhere.
+     */
+    private syncOnFootCutaway(): void {
+        const w = this.onFootWalker;
+        if (this.view !== PlayerViewState.ON_FOOT || !this.onFoot?.frame.onCarrier || !w) {
+            clearCutaway();
+            return;
+        }
+        const cam = this.playerCamera.main.position;
+        const end = this._cutEnd.set(w.position.x, w.position.y + ON_FOOT_LOOK_HEIGHT_M, w.position.z);
+        const toCam = this._cutDir.subVectors(cam, end);
+        const d = toCam.length();
+        end.addScaledVector(toCam, Math.min(ON_FOOT_CUT_SHORT_M, d) / Math.max(d, 1e-6));
+        setCutaway(cam, end, ON_FOOT_CUT_RADIUS_M);
+    }
+
+    private readonly _cutEnd = new THREE.Vector3();
+    private readonly _cutDir = new THREE.Vector3();
 
     private readonly _walkIntent: WalkIntent = { forward: 0, turn: 0, run: false };
 

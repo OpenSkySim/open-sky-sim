@@ -336,7 +336,7 @@ export class ModelManager {
                             shaded: !isFlat && glow === undefined,
                             depthWrite: shouldDepthWrite(isFlat, category),
                             // Hide kuz hull below sea level (opaque water alone cannot occlude it).
-                            ...(isKuzModel && !isFlat ? { clipBelowY: 0.05 } : {}),
+                            ...(isKuzModel && !isFlat ? { clipBelowY: 0.05, cutaway: true } : {}),
                             interior: interior !== undefined,
                         });
                         // Mod imports and textured scenery often need both sides

@@ -5,6 +5,7 @@ import { DisplayShading, FogQuality } from '../../config/profiles/profile';
 import { KernelTask } from '../../core/kernel';
 import { assertExpr } from '../../utils/asserts';
 import { ConstantFragProgram } from './shaders/constantFP';
+import { CUTAWAY_UNIFORMS, noCutawayUniforms } from './shaders/cutaway';
 import { DepthFragProgram, FlatDepthFragProgram, RailDepthFragProgram } from './shaders/depthFP';
 import { FlatVertProgram, HighpFlatVertProgram } from './shaders/flatVP';
 import { ImpostorVertProgram } from './shaders/impostorVP';
@@ -121,6 +122,11 @@ type SceneMaterialMeshProperties = {
              * ship hull below the waterline. Omit / undefined = no clip.
              */
             clipBelowY?: number;
+            /**
+             * Cut away between the camera and the pilot on foot (cutaway.ts):
+             * the ship's walls, decks and fittings, not the pilot.
+             */
+            cutaway?: boolean;
             /**
              * Colour each vertex from this table by its `tone` attribute
              * instead of from `category`: meshes in many palette colours share
@@ -755,6 +761,8 @@ export class SceneMaterialManager implements KernelTask {
                         ? properties.clipBelowY
                         : -1e30,
                 },
+                // Shared by reference when cut away, like the sun's.
+                ...(properties.cutaway ? CUTAWAY_UNIFORMS : noCutawayUniforms()),
                 ...(properties.terrain ? this.buildTerrainUniforms(properties.terrain) : {}),
                 ...(properties.vertexTones ? this.buildVertexToneUniforms(properties.vertexTones) : {}),
                 ...(properties.prominenceCut ? {
