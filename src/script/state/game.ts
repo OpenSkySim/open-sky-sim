@@ -63,7 +63,7 @@ import { setBuildingsAtOnce } from '../terrain/buildingMeshes';
 import { ArrestorCablesEntity } from '../scene/entities/arrestorCablesEntity';
 import { BarricadeEntity, BarricadeRigPhase } from '../scene/entities/barricadeEntity';
 import { CarrierDeckEntity } from '../scene/entities/carrierDeckEntity';
-import { CarrierChaseTarget, CarrierParkedAircraftEntity } from '../scene/entities/carrierParkedAircraft';
+import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START } from '../scene/entities/carrierParkedAircraft';
 import { CarrierHangarSpawnEntity } from '../scene/entities/carrierHangarSpawn';
 import { CarrierDeckSurface } from '../scene/entities/carrierDeckSurface';
 import type { AirframeCollider } from '../physics/barricade/webBarricade';
@@ -83,6 +83,10 @@ import { ExteriorDataEntity } from '../scene/entities/overlay/exteriorData';
 import { HUDEntity } from '../scene/entities/overlay/hud';
 import { PerfHudEntity } from '../scene/entities/overlay/perfHud';
 import { PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
+import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalker';
+import { PilotWalkController, WalkIntent, WalkObstacle, WalkWorld } from '../scene/entities/pilotWalkController';
+import { CarrierWalkSurface } from '../scene/entities/carrierWalkSurface';
+import { ON_FOOT_LOOK_HEIGHT_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
 import {
     bakeCollisionMeshFromModel,
     createCarrierMeshCollider,
@@ -622,6 +626,10 @@ const PLAYER_CARRIER_TAKEOFF_LOCAL_X = CARRIER_TAKEOFF_POSITION.start.x
 const PLAYER_CARRIER_TAKEOFF_LOCAL_Z = CARRIER_TAKEOFF_POSITION.start.z
     + CARRIER_TAKEOFF_LANE_DZ / CARRIER_TAKEOFF_LANE_LEN * CARRIER_TAKEOFF_AHEAD_OF_START_M;
 
+/** ?walker demo: lap centre this far to the aircraft's left at the start of the flight (m). */
+const WALKER_DEMO_SIDE_M = 16;
+const WALKER_DEMO_OFFSET = new THREE.Vector3();
+
 enum PlayerViewState {
     CRASHED,
     COCKPIT_FRONT,
@@ -642,6 +650,44 @@ enum PlayerViewState {
     FLY_BY,
     /** F7: from the nearest airfield's tower or the carrier. */
     TOWER,
+    /** C: the pilot climbed out and walks; the camera follows them. */
+    ON_FOOT,
+}
+
+/** Climbing out (C) only from an aircraft standing still on the ground (m/s). */
+const ON_FOOT_EXIT_MAX_SPEED_MPS = 0.5;
+/** Boarding (C) from this close to the ladder point (m). */
+const ON_FOOT_BOARD_RADIUS_M = 3;
+/** The fuselage's half-width as a share of the airframe's length, and its bounds (m): the box the pilot walks round. */
+const ON_FOOT_FUSELAGE_HALF_WIDTH_SHARE = 0.075;
+const ON_FOOT_FUSELAGE_HALF_WIDTH_MIN_M = 0.8;
+const ON_FOOT_FUSELAGE_HALF_WIDTH_MAX_M = 2.5;
+/** The ladder point: this far out from the fuselage's left side, level with the seat (m). */
+const ON_FOOT_LADDER_OUT_M = 0.8;
+/** From the ready room, the aircraft to board: off its left side by this much, out of its box. */
+const READY_ROOM_BOARD_OUT_M = 0.6;
+/** Keys that walk the pilot (KeyboardEvent.code). */
+const ON_FOOT_FORWARD_KEYS = new Set(['KeyW', 'ArrowUp']);
+const ON_FOOT_BACK_KEYS = new Set(['KeyS', 'ArrowDown']);
+const ON_FOOT_LEFT_KEYS = new Set(['KeyA', 'ArrowLeft']);
+const ON_FOOT_RIGHT_KEYS = new Set(['KeyD', 'ArrowRight']);
+const ON_FOOT_RUN_KEYS = new Set(['ShiftLeft', 'ShiftRight']);
+const ON_FOOT_KEYS = new Set([
+    ...ON_FOOT_FORWARD_KEYS, ...ON_FOOT_BACK_KEYS, ...ON_FOOT_LEFT_KEYS, ...ON_FOOT_RIGHT_KEYS, ...ON_FOOT_RUN_KEYS,
+]);
+/** Gamepad stick dead zone for walking. */
+const ON_FOOT_STICK_DEADZONE = 0.2;
+
+/**
+ * The frame the pilot on foot walks in: the scene's own, or the carrier's
+ * (carrier-local, kuz.glb frame), carried by the ship's pose.
+ */
+interface WalkFrame {
+    readonly onCarrier: boolean;
+    toLocal(world: THREE.Vector3, out: THREE.Vector3): THREE.Vector3;
+    toWorld(local: THREE.Vector3, out: THREE.Vector3): THREE.Vector3;
+    /** The frame's heading in the scene (rad, 0 = +Z): a heading in it plus this is the scene heading. */
+    yaw(): number;
 }
 
 /**
@@ -908,6 +954,70 @@ export class Game {
     private cameraUpdaters: Map<PlayerViewState, CameraUpdater> = new Map();
     private cameraUpdater: CameraUpdater;
     private player: PlayerEntity;
+    /** ?walker: the pilot on foot lapping a circle beside the aircraft (pilotWalker.ts), made on first use. */
+    private walkerDemo: PilotWalkerDemo | undefined;
+    /**
+     * The pilot out of the aircraft (C), walking; undefined while seated. The
+     * controller, the aircraft's box and the ladder are all in `frame`: the
+     * scene's, or the carrier's own so the pilot rides along with the ship.
+     */
+    private onFoot: {
+        controller: PilotWalkController;
+        frame: WalkFrame;
+        /** The parked aircraft, as a box the pilot walks round. */
+        obstacle: WalkObstacle;
+        /** Every box the pilot walks round: the aircraft's, then the carrier's parked ones. */
+        obstacles: WalkObstacle[];
+        /**
+         * The ready room start: the pilot has not flown yet. The aircraft to
+         * board is the Su-33 in the hangar's spawn slot, and boarding it runs
+         * the hangar spawn; the player's own, held unseen on the deck, is no box.
+         */
+        toHangarRun?: boolean;
+        /** A hint to show once the game is running (not under the loading screen). */
+        hint?: string;
+    } | undefined;
+    /** Every level of the carrier to walk on (deck, hangar), once kuz.glb is in. */
+    private carrierWalk: CarrierWalkSurface | undefined;
+    private readonly sceneWalkFrame: WalkFrame = {
+        onCarrier: false,
+        toLocal: (v, out) => out.copy(v),
+        toWorld: (v, out) => out.copy(v),
+        yaw: () => 0,
+    };
+    private readonly carrierWalkFrame: WalkFrame = {
+        onCarrier: true,
+        toLocal: (v, out) => {
+            const pose = this.carrierPose();
+            out.copy(v).sub(pose.position as THREE.Vector3);
+            if (pose.quaternion) out.applyQuaternion(this._carrierQuatInv.copy(pose.quaternion).invert());
+            return out;
+        },
+        toWorld: (v, out) => {
+            const pose = this.carrierPose();
+            out.copy(v);
+            if (pose.quaternion) out.applyQuaternion(pose.quaternion);
+            return out.add(pose.position as THREE.Vector3);
+        },
+        yaw: () => {
+            const q = this.carrierPose().quaternion;
+            if (!q) return 0;
+            const f = this._carrierFwd.set(0, 0, 1).applyQuaternion(q);
+            return Math.atan2(f.x, f.z);
+        },
+    };
+    private readonly _carrierQuatInv = new THREE.Quaternion();
+    private readonly _carrierFwd = new THREE.Vector3();
+    private readonly _frameV = new THREE.Vector3();
+    private readonly _frameW = new THREE.Vector3();
+    /** Drawn while on foot; made on the first climb-out and kept. */
+    private onFootWalker: PilotWalkerEntity | undefined;
+    private readonly heldWalkKeys = new Set<string>();
+    private onFootHint: HTMLDivElement | undefined;
+    private readonly _ladder = new THREE.Vector3();
+    private readonly _seat = new THREE.Vector3();
+    private readonly _aircraftFwd = new THREE.Vector3();
+    private readonly _bodyBox = new THREE.Box3();
 
     /** Endpoints the active palette is interpolated between, from the tech profile. */
     private noonPalette: Palette = HDNoonPalette;
@@ -1162,6 +1272,14 @@ export class Game {
         this.fixedCameraUpdater = new FixedCameraUpdater(this.player, this.playerCamera.main);
         this.cameraUpdaters.set(PlayerViewState.FIXED, this.fixedCameraUpdater);
         this.cameraUpdaters.set(PlayerViewState.CHASE, new ChaseCameraUpdater(this.player, this.playerCamera.main));
+        this.cameraUpdaters.set(PlayerViewState.ON_FOOT, new OnFootCameraUpdater(this.player, this.playerCamera.main,
+            () => this.onFoot && this.onFootWalker
+                ? { position: this.onFootWalker.position, heading: this.onFootWalker.heading }
+                : undefined,
+            (x, z) => this.onFootCameraGroundAt(x, z),
+            (x, z) => this.aircraftTopOver(x, z),
+            (from, to) => this.onFootCameraClear(from, to),
+            close => { if (this.onFootWalker) this.onFootWalker.hidden = close; }));
         this.flyByCameraUpdater = new FlyByCameraUpdater(
             this.player, this.playerCamera.main, (x, z) => this.groundHeightAt(x, z));
         this.cameraUpdaters.set(PlayerViewState.FLY_BY, this.flyByCameraUpdater);
@@ -2684,6 +2802,8 @@ export class Game {
             this.holdForHangarSpawn();
             this.advanceCarrier(delta);
             this.syncCarrierSystems();
+            this.driveWalkerDemo(delta);
+            this.updateOnFoot(delta);
             this.scene.update(delta);
             this.pumpCombatSim(delta);
             this.syncBarricade(false);
@@ -2716,6 +2836,8 @@ export class Game {
             }
             this.advanceCarrier(delta);
             this.syncCarrierSystems();
+            // A pilot on foot on the carrier goes along with it, even standing still.
+            this.syncOnFootWalker();
             this.scene.update(delta);
             // A flight paused under the map waits whole: its AI too.
             if (!(this.mapView && this.mapReturn?.state === GameState.PLAYER)) {
@@ -4232,6 +4354,9 @@ export class Game {
             this._orbitPivot.copy(f2Subject.getDisplayPosition());
         } else if (this.view === PlayerViewState.CARRIER_OVER_STERN && this.kuz) {
             this._orbitPivot.copy(this.kuz.position);
+        } else if (this.view === PlayerViewState.ON_FOOT && this.onFootWalker) {
+            this._orbitPivot.copy(this.onFootWalker.position);
+            this._orbitPivot.y += ON_FOOT_LOOK_HEIGHT_M;
         } else {
             this._orbitPivot.copy(this.player.getDisplayPosition());
         }
@@ -4624,6 +4749,9 @@ export class Game {
             if (this.state !== GameState.PLAYER) {
                 return;
             }
+            if (this.handleOnFootKey(event)) {
+                return;
+            }
             if (this.view === PlayerViewState.FIXED && FIXED_CAMERA_MOVE_KEYS.has(event.code)) {
                 // In the free camera (F3) these keys move it; the aircraft (whose
                 // keyboard listens later, in the bubble phase) does not get them.
@@ -4759,9 +4887,11 @@ export class Game {
         document.addEventListener('keyup', (event: KeyboardEvent) => {
             this.heldOrbitKeys.delete(event.code);
             this.heldFixedCameraKeys.delete(event.code);
+            this.heldWalkKeys.delete(event.code);
         });
 
         window.addEventListener('blur', () => {
+            this.heldWalkKeys.clear();
             this.heldOrbitKeys.clear();
             this.heldFixedCameraKeys.clear();
             this.clearShowcasePickingState();
@@ -4841,6 +4971,10 @@ export class Game {
                     }
                     case '0': {
                         void this.beginFlight('carrierHangar');
+                        break;
+                    }
+                    case 'r': {
+                        void this.beginFlight('carrierReadyRoom');
                         break;
                     }
                 }
@@ -5678,6 +5812,14 @@ export class Game {
             case PlayerViewState.COCKPIT_FRONT:
                 this.setCockpitFrontView();
                 break;
+            case PlayerViewState.ON_FOOT:
+                if (this.onFoot) {
+                    restoreMainCameraParameters(this.playerCamera.main);
+                    this.setExteriorView(view);
+                } else {
+                    this.setCockpitFrontView();
+                }
+                break;
             case PlayerViewState.EXTERIOR_BEHIND:
             case PlayerViewState.EXTERIOR_FRONT:
                 this.setExteriorView(view);
@@ -5847,8 +5989,9 @@ export class Game {
     /** Called every frame: the stand-in is out, so the real aircraft stays held and unseen. */
     private holdForHangarSpawn(): void {
         const seq = this.hangarSpawn;
-        if (!seq?.active) return;
-        seq.setRunning(true);
+        const walkingDown = this.onFoot?.toHangarRun === true;
+        if (!seq?.active && !walkingDown) return;
+        if (seq?.active) seq.setRunning(true);
         if (this.player.controlsEnabled) {
             // The streaming hold lets go when the terrain is in; the run is not over.
             this.player.setSimulationPaused(true);
@@ -6572,10 +6715,15 @@ export class Game {
         this.persistSpawnSelection(requested);
         // A new flight is not the mission's; flyMission starts it again after.
         this.endMission();
-        // The hangar spawn is the deck take-off spawn, reached from the hangar.
-        const hangar = requested === 'carrierHangar' && at === undefined && this.hangarSpawn !== undefined;
+        // The hangar spawn is the deck take-off spawn, reached from the hangar;
+        // the ready room's, the hangar spawn once the pilot has walked down and boarded.
+        const fromHangar = requested === 'carrierHangar' || requested === 'carrierReadyRoom';
+        const hangar = fromHangar && at === undefined && this.hangarSpawn !== undefined;
+        const readyRoom = hangar && requested === 'carrierReadyRoom' && this.carrierWalk !== undefined;
         this.endHangarSpawn();
-        const spawn = this.spawnForArea(requested === 'carrierHangar' ? 'carrierTakeoff' : requested);
+        this.walkerDemo?.reset();
+        this.endOnFoot();
+        const spawn = this.spawnForArea(fromHangar ? 'carrierTakeoff' : requested);
         if (hangar && this.aircraftRegistry.get(HANGAR_SPAWN_AIRCRAFT_ID)) {
             // The hangar spawn brings up the Su-33 from its slot, whatever was selected.
             this.selectedAircraftId = HANGAR_SPAWN_AIRCRAFT_ID;
@@ -6709,7 +6857,9 @@ export class Game {
             this.spawnWingman(closeWing, at === undefined && spawn === 'runway');
             this.setCockpitFrontView();
         }
-        if (hangar) {
+        if (readyRoom) {
+            this.startInReadyRoom();
+        } else if (hangar) {
             this.startHangarSpawn();
         }
         // A new flight starts in its view, not gliding from the last one's.
@@ -7743,6 +7893,395 @@ export class Game {
         this.rebaseWorld(under.lat, under.lon);
     }
 
+    /**
+     * Keys while flying or on foot. C climbs out or back in. On foot the walk
+     * keys move the pilot, Esc and the numpad orbit work as ever, and nothing
+     * else reaches the parked aircraft or changes the view. True when handled.
+     */
+    private handleOnFootKey(event: KeyboardEvent): boolean {
+        if (event.code === 'KeyC' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat && !this.replaying) {
+                if (this.onFoot) {
+                    this.boardAircraft();
+                } else {
+                    this.climbOut();
+                }
+            }
+            return true;
+        }
+        if (!this.onFoot) {
+            return false;
+        }
+        if (ON_FOOT_KEYS.has(event.code)) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.heldWalkKeys.add(event.code);
+            return true;
+        }
+        if (event.code === 'Escape' || event.code in NUMPAD_ORBIT_DIR || event.code in NUMPAD_ZOOM_DIR
+            || event.code === 'Numpad5') {
+            return false;
+        }
+        // Flight keys and view changes: not while out of the aircraft.
+        event.stopPropagation();
+        if (/^F\d+$/.test(event.key)) {
+            event.preventDefault();
+        }
+        return true;
+    }
+
+    /** The parked aircraft's fuselage as a box on the ground, and its heading, in `frame`. */
+    private aircraftFootprint(out: WalkObstacle, frame: WalkFrame): WalkObstacle {
+        const p = frame.toLocal(this.player.getDisplayPosition(), this._frameV);
+        const f = this._aircraftFwd.copy(FORWARD).applyQuaternion(this.player.getDisplayQuaternion());
+        const heading = Math.atan2(f.x, f.z) - frame.yaw();
+        const box = this.player.getBodyBox(this._bodyBox);
+        const zMin = box.min.z;
+        const zMax = box.max.z;
+        const mid = (zMin + zMax) / 2;
+        out.heading = heading;
+        out.halfLength = (zMax - zMin) / 2;
+        out.halfWidth = clamp((zMax - zMin) * ON_FOOT_FUSELAGE_HALF_WIDTH_SHARE,
+            ON_FOOT_FUSELAGE_HALF_WIDTH_MIN_M, ON_FOOT_FUSELAGE_HALF_WIDTH_MAX_M);
+        out.x = p.x + Math.sin(heading) * mid;
+        out.z = p.z + Math.cos(heading) * mid;
+        return out;
+    }
+
+    /**
+     * Over the parked aircraft (its span and length, any height): the height
+     * of its top (scene frame, m), which the on-foot camera stays above;
+     * -Infinity elsewhere.
+     */
+    private aircraftTopOver(x: number, z: number): number {
+        if (!this.onFoot) return -Infinity;
+        const p = this.player.getDisplayPosition();
+        const box = this.player.getBodyBox(this._bodyBox);
+        const h = this.onFoot.obstacle.heading + this.onFoot.frame.yaw();
+        const dx = x - p.x;
+        const dz = z - p.z;
+        // Into the body frame on the ground: +Z forward, +X left.
+        const along = dx * Math.sin(h) + dz * Math.cos(h);
+        const across = dx * Math.cos(h) - dz * Math.sin(h);
+        const margin = 0.5;
+        if (along < box.min.z - margin || along > box.max.z + margin
+            || across < box.min.x - margin || across > box.max.x + margin) {
+            return -Infinity;
+        }
+        return p.y + box.max.y;
+    }
+
+    /**
+     * Where the pilot climbs down and back up: off the fuselage's left side,
+     * level with the seat, in the footprint's frame (y: the aircraft's origin).
+     */
+    private ladderPoint(footprint: WalkObstacle, frame: WalkFrame, out: THREE.Vector3): THREE.Vector3 {
+        const p = frame.toLocal(this.player.getDisplayPosition(), this._frameV);
+        const seatZ = this.player.getPilotSeat(this._seat)?.z ?? 0;
+        const h = footprint.heading;
+        const out_ = footprint.halfWidth + ON_FOOT_LADDER_OUT_M;
+        // Body +X is the aircraft's left: (cos h, -sin h) on the ground.
+        return out.set(
+            p.x + Math.sin(h) * seatZ + Math.cos(h) * out_,
+            p.y,
+            p.z + Math.cos(h) * seatZ - Math.sin(h) * out_);
+    }
+
+    /** C in flight: climb out, if the aircraft is standing still on the ground. */
+    private climbOut(): void {
+        if (this.view === PlayerViewState.SHOWCASE || this.view === PlayerViewState.FIXED) {
+            return;
+        }
+        if (this.player.hiddenForSequence) {
+            // On its way up from the hangar: nothing to climb out of yet.
+            return;
+        }
+        const p = this.player.getDisplayPosition();
+        if (!this.player.isLanded || this.player.isCrashed) {
+            this.showOnFootHint('Land and stop to climb out', 2);
+            return;
+        }
+        const walk = this.carrierWalk;
+        const onCarrier = this.carrierSurface.contains(p.x, p.y, p.z);
+        // Standing still on the deck is moving with the ship.
+        const speed = onCarrier
+            ? this._frameV.copy(this.player.velocityVector).sub(this.carrierVelocity).length()
+            : this.player.velocityVector.length();
+        if (speed > ON_FOOT_EXIT_MAX_SPEED_MPS) {
+            this.showOnFootHint('Stop to climb out', 2);
+            return;
+        }
+        if (onCarrier && !walk) {
+            this.showOnFootHint('The carrier is still loading', 2);
+            return;
+        }
+        const frame = onCarrier ? this.carrierWalkFrame : this.sceneWalkFrame;
+        const obstacle = this.aircraftFootprint({ x: 0, z: 0, heading: 0, halfWidth: 1, halfLength: 1 }, frame);
+        const obstacles = [obstacle];
+        const controller = new PilotWalkController(onCarrier && walk
+            ? this.carrierWalkWorld(walk, obstacles)
+            : {
+                groundAt: (x, z) => this.groundHeightAt(x, z),
+                // Water, unless a pad (a pier, a runway out on fill) stands in it.
+                isWater: (x, z) => !this.planetTerrain.isLandAtWorld(x, z) && this.surfacePads.sampleYMax(x, z) === -Infinity,
+                obstacles,
+            });
+        const ladder = this.ladderPoint(obstacle, frame, this._ladder);
+        // Facing the aircraft, just climbed down: the camera behind them sees it.
+        // On the carrier, on the level the aircraft stands on (its origin is above its wheels).
+        controller.place(ladder.x, ladder.z, obstacle.heading - Math.PI / 2, onCarrier ? ladder.y : undefined);
+        this.beginOnFoot({ controller, frame, obstacle, obstacles });
+        this.showOnFootHint('W A S D: walk, Shift: run, C at the cockpit: board', 4);
+    }
+
+    /** Carrier-local walking: the floor at the pilot's level, the hull's walls, `obstacles`. */
+    private carrierWalkWorld(walk: CarrierWalkSurface, obstacles: WalkObstacle[]): WalkWorld {
+        return {
+            groundAt: (x, z, fromY) => walk.floorAt(x, z, fromY ?? Infinity),
+            blocked: (x0, z0, x1, z1, y) => walk.blocked(x0, z0, x1, z1, y),
+            obstacles,
+        };
+    }
+
+    /** Out on foot, `onFoot` placed: the walker shown, the aircraft left, the camera behind. */
+    private beginOnFoot(onFoot: NonNullable<Game['onFoot']>): void {
+        if (!this.onFootWalker) {
+            this.onFootWalker = new PilotWalkerEntity(this.models);
+            this.scene.add(this.onFootWalker);
+        }
+        this.onFoot = onFoot;
+        this.refreshOnFootObstacles();
+        this.heldWalkKeys.clear();
+        this.onFootWalker.enabled = true;
+        this.syncOnFootWalker();
+        this.player.setPilotOut(true);
+        this.resetOrbit();
+        restoreMainCameraParameters(this.playerCamera.main);
+        this.setExteriorView(PlayerViewState.ON_FOOT);
+    }
+
+    /**
+     * The ready room start: the player's aircraft held unseen at take-off
+     * position 1 (as the hangar spawn), the pilot on foot in the ready room.
+     * Boarding the Su-33 in the hangar's spawn slot runs it up to the deck.
+     */
+    private startInReadyRoom(): void {
+        const walk = this.carrierWalk;
+        if (!walk) return;
+        this.player.hiddenForSequence = true;
+        this.player.setSimulationPaused(true);
+        // The player's own box: nowhere the pilot can walk.
+        const obstacle: WalkObstacle = { x: 0, z: 1e6, heading: 0, halfWidth: 0, halfLength: 0 };
+        const obstacles = [obstacle];
+        const controller = new PilotWalkController(this.carrierWalkWorld(walk, obstacles));
+        const s = KUZ_READY_ROOM_START;
+        controller.place(s.x, s.z, s.heading, s.y);
+        this.beginOnFoot({
+            controller, frame: this.carrierWalkFrame, obstacle, obstacles, toHangarRun: true,
+            hint: 'Your Su-33 is in the hangar: down the stair, through the port door. '
+                + 'W A S D: walk, C at its cockpit: board',
+        });
+    }
+
+    /** C on foot: back in, from beside the cockpit. */
+    private boardAircraft(): void {
+        const onFoot = this.onFoot;
+        if (!onFoot) return;
+        if (onFoot.toHangarRun) {
+            this.boardInHangar(onFoot.controller);
+            return;
+        }
+        const ladder = this.ladderPoint(this.aircraftFootprint(onFoot.obstacle, onFoot.frame), onFoot.frame, this._ladder);
+        const c = onFoot.controller;
+        if (Math.hypot(c.x - ladder.x, c.z - ladder.z) > ON_FOOT_BOARD_RADIUS_M) {
+            this.showOnFootHint('Walk to the cockpit, on the left, to board', 2);
+            return;
+        }
+        this.endOnFoot();
+        this.resetOrbit();
+        this.setCockpitFrontView();
+    }
+
+    /** From the ready room: board the Su-33 in the hangar, which runs it up to the deck. */
+    private boardInHangar(c: PilotWalkController): void {
+        const at = this._ladder;
+        const known = this.hangarBoardingPoint(at);
+        if (!known || Math.abs(c.y - at.y) > 1 || Math.hypot(c.x - at.x, c.z - at.z) > ON_FOOT_BOARD_RADIUS_M) {
+            this.showOnFootHint('Walk to the Su-33\'s cockpit, on its left, in the hangar', 3);
+            return;
+        }
+        this.endOnFoot();
+        this.resetOrbit();
+        this.startHangarSpawn();
+        // Watch it go up; the view comes back to the player when the run hands over.
+        const run = this.hangarSpawn?.chaseTarget;
+        this.setExteriorView(PlayerViewState.EXTERIOR_BEHIND);
+        this.setExteriorSubject(run?.isAvailable() ? run : undefined);
+    }
+
+    /** Carrier-local: where to stand to board the Su-33 in the hangar's spawn slot; false if not there. */
+    private hangarBoardingPoint(out: THREE.Vector3): boolean {
+        const seatZ = this.player.getPilotSeat(this._seat)?.z ?? 0;
+        return this.parkedAircraft?.boardingPoint(KUZ_HANGAR_SPAWN_SLOT, seatZ, READY_ROOM_BOARD_OUT_M, out) ?? false;
+    }
+
+    /** Back aboard, at once (boarding, a respawn). */
+    private endOnFoot(): void {
+        if (!this.onFoot) return;
+        this.onFoot = undefined;
+        this.heldWalkKeys.clear();
+        if (this.onFootWalker) {
+            this.onFootWalker.enabled = false;
+            this.onFootWalker.hidden = false;
+        }
+        this.player.setPilotOut(false);
+        // The on-foot camera's close near plane is no good for the flight views.
+        restoreMainCameraParameters(this.playerCamera.main);
+        this.showOnFootHint('', 0);
+    }
+
+    /** Walk the pilot on foot from the held keys or a gamepad's left stick. */
+    private updateOnFoot(delta: number): void {
+        const onFoot = this.onFoot;
+        if (!onFoot) return;
+        if (this.player.isCrashed) {
+            this.endOnFoot();
+            return;
+        }
+        if (onFoot.hint && !this.streamHeld && !this.menuPaused) {
+            this.showOnFootHint(onFoot.hint, 8);
+            onFoot.hint = undefined;
+        }
+        if (!onFoot.toHangarRun) this.aircraftFootprint(onFoot.obstacle, onFoot.frame);
+        this.refreshOnFootObstacles();
+        onFoot.controller.update(delta, this.walkIntent());
+        this.syncOnFootWalker();
+    }
+
+    /** On the carrier, the aircraft parked in the hangar too: boxes to walk round. */
+    private refreshOnFootObstacles(): void {
+        const onFoot = this.onFoot;
+        if (!onFoot) return;
+        onFoot.obstacles.length = 1;
+        if (onFoot.frame.onCarrier) {
+            this.parkedAircraft?.footprints(onFoot.obstacles);
+        }
+    }
+
+    /** Ground under the on-foot camera (scene frame): on the carrier, the floor at the pilot's level. */
+    private onFootCameraGroundAt(x: number, z: number): number {
+        const onFoot = this.onFoot;
+        const walk = this.carrierWalk;
+        if (!onFoot?.frame.onCarrier || !walk) return this.groundHeightAt(x, z);
+        const c = onFoot.controller;
+        const local = onFoot.frame.toLocal(this._frameW.set(x, 0, z), this._frameV);
+        let floor = walk.floorAt(local.x, local.z, c.y);
+        if (!Number.isFinite(floor)) floor = c.y;
+        local.set(local.x, floor, local.z);
+        return onFoot.frame.toWorld(local, this._frameW).y;
+    }
+
+    /**
+     * How far along `from` → `to` (scene frame) the on-foot camera can see:
+     * on the carrier, to the first wall, ceiling or floor; ashore, all of it.
+     */
+    private onFootCameraClear(from: THREE.Vector3, to: THREE.Vector3): number {
+        const onFoot = this.onFoot;
+        const walk = this.carrierWalk;
+        if (!onFoot?.frame.onCarrier || !walk) return 1;
+        const a = onFoot.frame.toLocal(from, this._frameV);
+        const b = onFoot.frame.toLocal(to, this._frameW);
+        return walk.clearShare(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+
+    private readonly _walkIntent: WalkIntent = { forward: 0, turn: 0, run: false };
+
+    private walkIntent(): WalkIntent {
+        const held = (keys: Set<string>) => [...keys].some(k => this.heldWalkKeys.has(k));
+        let forward = (held(ON_FOOT_FORWARD_KEYS) ? 1 : 0) - (held(ON_FOOT_BACK_KEYS) ? 1 : 0);
+        let turn = (held(ON_FOOT_LEFT_KEYS) ? 1 : 0) - (held(ON_FOOT_RIGHT_KEYS) ? 1 : 0);
+        let run = held(ON_FOOT_RUN_KEYS);
+        const pad = typeof navigator !== 'undefined' && navigator.getGamepads
+            ? [...navigator.getGamepads()].find(g => g?.connected)
+            : undefined;
+        if (pad) {
+            const sx = pad.axes[0] ?? 0;
+            const sy = pad.axes[1] ?? 0;
+            if (Math.hypot(sx, sy) > ON_FOOT_STICK_DEADZONE) {
+                forward = clamp(-sy, -1, 1);
+                turn = clamp(-sx, -1, 1);
+                // Stick pushed most of the way: run (or the A button held).
+                run = run || -sy > 0.9 || (pad.buttons[0]?.pressed ?? false);
+            }
+        }
+        this._walkIntent.forward = forward;
+        this._walkIntent.turn = turn;
+        this._walkIntent.run = run;
+        return this._walkIntent;
+    }
+
+    private syncOnFootWalker(): void {
+        const w = this.onFootWalker;
+        const onFoot = this.onFoot;
+        if (!w || !onFoot) return;
+        const c = onFoot.controller;
+        onFoot.frame.toWorld(this._frameV.set(c.x, c.y, c.z), w.position);
+        w.heading = c.heading + onFoot.frame.yaw();
+        w.speedMps = c.groundSpeed;
+        if (c.groundSpeed < 0.05 && this.onFootHintUntil < performance.now()) {
+            const ladder = this.ladderPoint(onFoot.obstacle, onFoot.frame, this._ladder);
+            if (Math.hypot(c.x - ladder.x, c.z - ladder.z) <= ON_FOOT_BOARD_RADIUS_M) {
+                this.showOnFootHint('C: board', 0.5);
+            }
+        }
+    }
+
+    private onFootHintUntil = 0;
+
+    /** A short line of text over the bottom of the view for `seconds`; '' or 0 s clears it. */
+    private showOnFootHint(text: string, seconds: number): void {
+        if (!this.onFootHint) {
+            if (!text) return;
+            const el = document.createElement('div');
+            el.style.cssText = 'position:fixed;left:50%;bottom:18%;transform:translateX(-50%);'
+                + 'font:bold 14px monospace;color:#9f9;text-shadow:0 0 3px #000,0 0 3px #000;'
+                + 'pointer-events:none;z-index:20;white-space:nowrap';
+            document.body.appendChild(el);
+            this.onFootHint = el;
+        }
+        const el = this.onFootHint;
+        el.textContent = text;
+        el.style.display = text && seconds > 0 ? 'block' : 'none';
+        this.onFootHintUntil = performance.now() + seconds * 1000;
+        window.clearTimeout(this.onFootHintTimer);
+        if (text && seconds > 0) {
+            this.onFootHintTimer = window.setTimeout(() => { el.style.display = 'none'; }, seconds * 1000);
+        }
+    }
+
+    private onFootHintTimer: number | undefined;
+
+    /** ?walker in the URL: lap the walking pilot around a point beside where the flight starts. */
+    private driveWalkerDemo(delta: number): void {
+        if (this.walkerDemo === undefined) {
+            if (!new URLSearchParams(location.search).has('walker')) return;
+            const walker = new PilotWalkerEntity(this.models);
+            this.scene.add(walker);
+            this.walkerDemo = new PilotWalkerDemo(walker, (x, z) => this.groundHeightAt(x, z));
+        }
+        // Off the left wing, clear of the aircraft, once it stands on the ground it spawned on.
+        if (!this.player.isLanded) {
+            this.walkerDemo.update(delta);
+            return;
+        }
+        const p = this.player.position;
+        const left = WALKER_DEMO_OFFSET.set(WALKER_DEMO_SIDE_M, 0, 0).applyQuaternion(this.player.quaternion);
+        this.walkerDemo.placeOnce(p.x + left.x, p.z + left.z);
+        this.walkerDemo.update(delta);
+    }
+
     private rebaseWorld(lat: number, lon: number): void {
         const t0 = performance.now();
         const shift = this.planetTerrain.rebaseTo(lat, lon);
@@ -7754,6 +8293,16 @@ export class Game {
         this.effectLog.rebase(shift);
         this.fixedCameraUpdater.rebase(shift);
         this.flyByCameraUpdater.rebase(shift);
+        this.walkerDemo?.rebase(shift);
+        if (this.onFoot && this.onFootWalker && !this.onFoot.frame.onCarrier) {
+            // The walker's feet were carried over with the scene; the controller follows them.
+            // (On the carrier the controller is carrier-local: the ship's pose carries it.)
+            const c = this.onFoot.controller;
+            const w = this.onFootWalker.position;
+            c.x = w.x;
+            c.y = w.y;
+            c.z = w.z;
+        }
 
         // The game's own records, rewritten in place so references to them
         // (the active runway, the home runway) stay good.
@@ -8213,6 +8762,7 @@ export class Game {
                     if (obj.name.startsWith('lift_fwd')) liftMeshes.push(obj);
                 }
             }
+            this.carrierWalk = new CarrierWalkSurface(kuzCollision.triangles);
             this.hangarSpawn = new CarrierHangarSpawnEntity(
                 this.models, () => this.carrierPose(), new CarrierDeckSurface(kuzCollision.triangles),
                 () => liftMeshes, (i, hidden) => parked.setSlotHidden(i, hidden));
@@ -8376,6 +8926,20 @@ export class Game {
             land: this.planetTerrain.isLandAtWorld(x, z), dem: this.planetTerrain.heightAtWorld(x, z),
             drawn: this.planetTerrain.drawnHeightAtWorld(x, z),
         });
+        // The pilot on foot: carrier-local or scene position, the drawn walker, the floor under them.
+        // With arguments, stand them at (x, z) in their frame, facing `heading`, on the level at `y`.
+        (globalThis as Record<string, unknown>).__onFoot = (x?: number, y?: number, z?: number, heading?: number) => {
+            const f = this.onFoot;
+            if (!f) return undefined;
+            const c = f.controller;
+            if (x !== undefined && z !== undefined) c.place(x, z, heading ?? c.heading, y);
+            return {
+                onCarrier: f.frame.onCarrier, local: [c.x, c.y, c.z], heading: c.heading, blocked: c.blocked,
+                walker: this.onFootWalker?.position.toArray(), obstacles: f.obstacles.length,
+                board: f.toHangarRun && this.hangarBoardingPoint(this._ladder) ? this._ladder.toArray() : undefined,
+                camera: this.playerCamera.main.position.toArray(),
+            };
+        };
         (globalThis as Record<string, unknown>).__carrier = () => ({
             position: this.kuz?.position.toArray(), speed: this.carrierSpeedMps,
             meshes: this.carrierMeshes.length,

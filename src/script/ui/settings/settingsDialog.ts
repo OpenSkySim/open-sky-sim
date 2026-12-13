@@ -90,6 +90,7 @@ const SPAWN_ACTIONS: { mode: SpawnMode; label: string; key: string }[] = [
     { mode: 'carrier', label: 'Carrier land', key: '4' },
     { mode: 'carrierTakeoff', label: 'Carrier TO', key: '5' },
     { mode: 'carrierHangar', label: 'Carrier hangar', key: '0' },
+    { mode: 'carrierReadyRoom', label: 'Ready room', key: 'r' },
     { mode: 'carrierBarricade', label: 'Carrier barricade', key: '8' },
     { mode: 'highAlt', label: '10 km', key: '6' },
     { mode: 'space', label: 'Space', key: '7' },

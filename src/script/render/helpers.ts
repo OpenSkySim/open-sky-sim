@@ -50,6 +50,22 @@ function countObjectTriangles(root: THREE.Object3D): number {
     return total;
 }
 
+export interface LODHelperOptions {
+    /**
+     * The model's clips are named poses (Idle, Walk...) that each move many
+     * meshes, set with poseClips(), instead of one play-once clip per node
+     * (gear doors) named after it.
+     */
+    namedClips?: boolean;
+}
+
+/** One clip's share of a pose: its time (s) and weight (0..1). */
+export interface ClipPose {
+    clip: string;
+    time: number;
+    weight: number;
+}
+
 /** The glTF node an animation clip addresses this mesh by (its own name, or its multi-material node's). */
 function animTargetName(obj: THREE.Object3D): string {
     return (obj.userData.animNode as string | undefined) ?? obj.name;
@@ -91,9 +107,77 @@ export class LODHelper {
     /** Meshes no clip moves, hidden while atClipStart (see setHideStaticAtClipStart). */
     private staticMeshes: THREE.Object3D[] | undefined;
 
-    constructor(public model: Model, private bias: number = DEFAULT_LOD_BIAS) {
+    /** Named-clip mode: each clip's actions (one per animated LOD 0 mesh), by clip name. */
+    private namedClipActions: Map<string, THREE.AnimationAction[]> | undefined;
+    private namedClipMixers: THREE.AnimationMixer[] = [];
+
+    constructor(public model: Model, private bias: number = DEFAULT_LOD_BIAS, options: LODHelperOptions = {}) {
         if (model.animations.length !== 0) {
-            this.createActions();
+            if (options.namedClips) {
+                this.createNamedClipActions();
+            } else {
+                this.createActions();
+            }
+        }
+    }
+
+    /**
+     * Named clips (a figure's Idle / Walk / Run): every clip moves many meshes,
+     * each mesh gets one mixer and in it one looping action per clip that has
+     * tracks for it. Nothing plays by itself: poseClips() sets the pose.
+     */
+    private createNamedClipActions() {
+        const byClip = new Map<string, THREE.AnimationAction[]>();
+        const level = this.model.lod[0];
+        for (const obj of level?.volumes ?? []) {
+            const node = animTargetName(obj);
+            let mixer: THREE.AnimationMixer | undefined;
+            for (const clip of this.model.animations) {
+                const tracks = clip.tracks.filter(t => t.name.startsWith(node + '.'));
+                if (tracks.length === 0) continue;
+                const own = retargetClip(new THREE.AnimationClip(clip.name, clip.duration, tracks), node, obj.name);
+                mixer ??= new THREE.AnimationMixer(obj);
+                const action = mixer.clipAction(own);
+                action.loop = THREE.LoopRepeat;
+                const list = byClip.get(clip.name);
+                if (list) list.push(action); else byClip.set(clip.name, [action]);
+            }
+            if (mixer) this.namedClipMixers.push(mixer);
+        }
+        this.namedClipActions = byClip;
+    }
+
+    /** Length of named clip `name` (s), or 0 if the model has no such clip. */
+    clipDuration(name: string): number {
+        return this.model.animations.find(c => c.name === name)?.duration ?? 0;
+    }
+
+    /**
+     * Pose the meshes from named clips (named-clip mode only): each listed
+     * clip at its time (s, wrapped into the clip) and weight; weights should
+     * sum to 1. Clips not listed, or listed at weight 0, are off.
+     */
+    poseClips(poses: readonly ClipPose[]): void {
+        const actionsByClip = this.namedClipActions;
+        assertIsDefined(actionsByClip, 'poseClips needs a LODHelper made with namedClips');
+        for (const [name, actions] of actionsByClip) {
+            const pose = poses.find(p => p.clip === name);
+            for (let i = 0; i < actions.length; i++) {
+                const action = actions[i];
+                if (pose === undefined || !(pose.weight > 0)) {
+                    if (action.isScheduled()) action.stop();
+                    continue;
+                }
+                const duration = action.getClip().duration;
+                action.enabled = true;
+                action.setEffectiveWeight(pose.weight);
+                action.time = duration > 0 ? ((pose.time % duration) + duration) % duration : 0;
+                action.paused = true;
+                action.play();
+            }
+        }
+        for (let i = 0; i < this.namedClipMixers.length; i++) {
+            this.namedClipMixers[i].update(0);
         }
     }
 

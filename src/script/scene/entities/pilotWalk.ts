@@ -1,0 +1,97 @@
+/**
+ * The standing, walking pilot and its gait. The figure is the seated pilot's
+ * own mesh (assets/pilot.glb) with new arms, stood up in Blender: rigid head,
+ * gloves and boots, and the suit as one mesh skinned to them (pilotBody.ts)
+ * (blender/pilot/build_walker.py -> pilot_walk.blend, exported to
+ * assets/pilot_walk.glb by export_pilot_walk.py).
+ *
+ * The model's origin is on the ground between the feet, +Z forward, +Y up.
+ * Its clips (Idle, Walk, Run) loop and are posed, not played: PilotGait turns
+ * the figure's ground speed into clip times and weights for
+ * LODHelper.poseClips, so the feet keep pace with the ground at any speed.
+ */
+import { ClipPose } from '../../render/helpers';
+
+export const PILOT_WALK_MODEL_URL = 'assets/pilot_walk.glb';
+
+export const PILOT_CLIP_IDLE = 'Idle';
+export const PILOT_CLIP_WALK = 'Walk';
+export const PILOT_CLIP_RUN = 'Run';
+/**
+ * A still pose: the figure as the seated pilot, in assets/pilot.glb's frame
+ * (origin at the eye point), so drawn where that model is drawn it looks the
+ * same but for its slimmer arms (blender/pilot/walker_arms.py).
+ */
+export const PILOT_CLIP_SIT = 'Sit';
+
+/**
+ * Ground covered by one cycle (two steps) of each clip (m): twice the foot's
+ * sweep, 2 x leg length (0.97 m) x sin(hip swing), with the swings in
+ * build_walker.py (24° walking, 38° running).
+ */
+export const PILOT_WALK_STRIDE_M = 1.57;
+export const PILOT_RUN_STRIDE_M = 2.38;
+/** Speeds the clips were made for (m/s): pure Walk at the first, pure Run from the second. */
+export const PILOT_WALK_SPEED_MPS = 1.4;
+export const PILOT_RUN_SPEED_MPS = 3.5;
+/** Below this (m/s) the figure stands. */
+const STAND_SPEED_MPS = 0.05;
+
+export interface PilotClipDurations {
+    idle: number;
+    walk: number;
+    run: number;
+}
+
+/**
+ * Phase-locked blend of the three clips. Walk and Run start on the same foot
+ * at the same phase, so one gait phase drives both and they blend without the
+ * legs scissoring; Idle runs on its own clock and fades in as the figure stops.
+ */
+export class PilotGait {
+    /** Gait cycle phase [0, 1), advanced by distance. */
+    private phase = 0;
+    private idleTime = 0;
+    private readonly poses: ClipPose[] = [
+        { clip: PILOT_CLIP_IDLE, time: 0, weight: 1 },
+        { clip: PILOT_CLIP_WALK, time: 0, weight: 0 },
+        { clip: PILOT_CLIP_RUN, time: 0, weight: 0 },
+    ];
+
+    constructor(private readonly durations: PilotClipDurations) { }
+
+    /** Advance by `delta` (s) at ground speed `speedMps`; returns the clip poses (reused array). */
+    update(delta: number, speedMps: number): readonly ClipPose[] {
+        const speed = Math.max(0, speedMps);
+        const { idle, walk, run } = pilotGaitWeights(speed);
+        const stride = PILOT_WALK_STRIDE_M + (PILOT_RUN_STRIDE_M - PILOT_WALK_STRIDE_M) * run / Math.max(walk + run, 1e-9);
+        // Walking slower than the walk clip shortens the step, not just the pace.
+        const pace = speed / PILOT_WALK_SPEED_MPS;
+        const strideNow = speed < PILOT_WALK_SPEED_MPS ? stride * (0.5 + 0.5 * pace) : stride;
+        if (speed >= STAND_SPEED_MPS) {
+            this.phase = (this.phase + delta * speed / strideNow) % 1;
+        }
+        this.idleTime = (this.idleTime + delta) % Math.max(this.durations.idle, 1e-9);
+        this.poses[0].time = this.idleTime;
+        this.poses[0].weight = idle;
+        this.poses[1].time = this.phase * this.durations.walk;
+        this.poses[1].weight = walk;
+        this.poses[2].time = this.phase * this.durations.run;
+        this.poses[2].weight = run;
+        return this.poses;
+    }
+
+    get gaitPhase(): number {
+        return this.phase;
+    }
+}
+
+/** Clip weights at ground speed `speedMps` (sum 1): Idle to Walk by the walk speed, Walk to Run by the run speed. */
+export function pilotGaitWeights(speedMps: number): { idle: number; walk: number; run: number } {
+    if (speedMps < STAND_SPEED_MPS) return { idle: 1, walk: 0, run: 0 };
+    // Idle fades out over the first half of the walk speed.
+    const moving = Math.min(1, speedMps / (0.5 * PILOT_WALK_SPEED_MPS));
+    const toRun = Math.min(1, Math.max(0,
+        (speedMps - PILOT_WALK_SPEED_MPS) / (PILOT_RUN_SPEED_MPS - PILOT_WALK_SPEED_MPS)));
+    return { idle: 1 - moving, walk: moving * (1 - toRun), run: moving * toRun };
+}

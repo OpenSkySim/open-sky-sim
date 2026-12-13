@@ -18,6 +18,7 @@ import { CanvasPainter } from '../../render/screen/canvasPainter';
 import { UP } from '../../utils/math';
 import { Entity } from '../entity';
 import { Model, ModelManager } from '../models/models';
+import { bodyBounds } from '../models/modelBounds';
 import { Scene, SceneLayers } from '../scene';
 import { FlyableAircraftDef } from './aircraftDef';
 import { SHADOW_SURFACE_EPSILON_M } from './aircraftShadow';
@@ -25,6 +26,7 @@ import { ArrestorCarrierPose } from './arrestorCables';
 import { bakeCollisionMeshFromModel } from './carrierDeck';
 import { poseSurface, SurfaceHinge } from './wingSweep';
 import type { ChaseTarget } from '../../state/cameraUpdaters/aiExteriorCameraUpdater';
+import type { WalkObstacle } from './pilotWalkController';
 
 /** The hangar floor, carrier-local Y (tools/build_kuz_hangar.py Y_FLOOR). */
 export const KUZ_HANGAR_FLOOR_Y = 4.2;
@@ -138,6 +140,11 @@ export const KUZ_PARKED_AIRCRAFT: readonly ParkedAircraftSlot[] = [
 ];
 /** The slot the hangar spawn's aircraft starts from (left empty while it is out). */
 export const KUZ_HANGAR_SPAWN_SLOT = 2;
+/**
+ * The ready room start (tools/build_kuz_ready_room.py), carrier-local: behind
+ * the briefing chairs, facing the door to the gangway and the stair down.
+ */
+export const KUZ_READY_ROOM_START = { x: -6.0, y: 8.0, z: -59.6, heading: Math.atan2(-4.0, 3.45) };
 
 /**
  * An aircraft on the carrier the F2 view can follow: its pose now, the camera
@@ -178,6 +185,8 @@ export class StaticAircraft {
     wheels: [number, number, number][];
     /** True once {@link wheels} come from its drawn gear. */
     gearFitted = false;
+    /** The body's bounds in its own frame (nose +z), once its model is in. */
+    bodyBox: THREE.Box3 | undefined;
     private readonly body: LODHelper;
     private gear: LODHelper | undefined;
     private shadowFolded: LODHelper | undefined;
@@ -190,7 +199,7 @@ export class StaticAircraft {
     constructor(models: ModelManager, readonly def: FlyableAircraftDef, gearDown = true) {
         this.rest = def.flight ? fm2GroundRestHeight(def.flight) : PLANE_DISTANCE_TO_GROUND;
         this.wheels = fittedGearPoints(def.id) ?? (def.flight ?? defaultFm2Config).gear.points;
-        this.body = new LODHelper(models.getModel(def.body));
+        this.body = new LODHelper(models.getModel(def.body, (_, model) => { this.bodyBox = bodyBounds(model); }));
         this.surfaces = def.surfaces.map(s => ({
             model: new LODHelper(models.getModel(s.model)),
             pivot: new THREE.Vector3().fromArray(s.pivot),
@@ -348,6 +357,50 @@ export class CarrierParkedAircraftEntity implements Entity {
                 + JSON.stringify(p.wheels.map(w => w.map(c => +c.toFixed(2)))));
         }
         return originOverWheels(KUZ_TURNTABLES[slot.turntable], wheels, Math.PI + slot.heading);
+    }
+
+    /**
+     * Append each parked aircraft's body, as a box on the floor (carrier-local),
+     * for a pilot on foot to walk round. Empty and hidden slots add none.
+     */
+    footprints(out: WalkObstacle[]): void {
+        this.parked.forEach((p, i) => {
+            const box = p?.bodyBox;
+            if (!p || !box || this.hidden.has(i)) return;
+            const at = this.slotOrigin(i);
+            const yaw = Math.PI + this.slots[i].heading;
+            // Body (x, z) to the floor: +z (nose) to (sin, cos) of the yaw, +x to (cos, -sin).
+            const mx = (box.min.x + box.max.x) / 2;
+            const mz = (box.min.z + box.max.z) / 2;
+            const s = Math.sin(yaw);
+            const c = Math.cos(yaw);
+            out.push({
+                x: at.x + mx * c + mz * s,
+                z: at.z - mx * s + mz * c,
+                heading: yaw,
+                halfWidth: (box.max.x - box.min.x) / 2,
+                halfLength: (box.max.z - box.min.z) / 2,
+            });
+        });
+    }
+
+    /**
+     * Carrier-local, on the hangar floor: where a pilot stands to board slot
+     * `index`'s aircraft, `out` metres off its left side level with the seat
+     * (body z `seatZ`). False while the slot is empty or its model not in.
+     */
+    boardingPoint(index: number, seatZ: number, outM: number, out: THREE.Vector3): boolean {
+        const p = this.parked[index];
+        const box = p?.bodyBox;
+        if (!p || !box || this.hidden.has(index)) return false;
+        const at = this.slotOrigin(index);
+        const yaw = Math.PI + this.slots[index].heading;
+        const s = Math.sin(yaw);
+        const c = Math.cos(yaw);
+        // Body +x is the aircraft's left.
+        const bx = box.max.x + outM;
+        out.set(at.x + bx * c + seatZ * s, KUZ_HANGAR_FLOOR_Y, at.z - bx * s + seatZ * c);
+        return true;
     }
 
     /** Leave a slot empty (its aircraft is out, e.g. on the hangar spawn) or fill it again. */

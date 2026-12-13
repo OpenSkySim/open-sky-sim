@@ -42,6 +42,7 @@ import {
     DEFAULT_ARRESTOR_HOOK_HINGE,
     latchedHookTipWorld,
 } from './arrestorCables';
+import { bodyBounds } from '../models/modelBounds';
 import { LAND_WIRE_ID_BASE, LandArrestorWire } from './landArrestorWires';
 import { copySurfaceInputs, newSurfaceInputs, slatDeployment, spinAngle, SurfaceInputs, surfaceValue } from './surfaceInputs';
 
@@ -132,6 +133,10 @@ export class PlayerEntity implements Entity {
     /** Where the pilots sit under this airframe's canopy (body frame); none without a canopy to sit under. */
     private pilotSeats: THREE.Vector3[] = [];
     private readonly _pilotPos = new THREE.Vector3();
+    /** The pilot has climbed out (on foot, Game.onFoot): no seated pilot, and the jet held where it stands. */
+    private pilotOut = false;
+    /** The airframe's bounds (body frame, m, unscaled), from its LOD 0 meshes. */
+    private bodyBox = new THREE.Box3(new THREE.Vector3(-5, -2, -5), new THREE.Vector3(5, 2, 5));
     private shadowPosition = new THREE.Vector3();
     private shadowQuaternion = new THREE.Quaternion();
     private shadowScale = new THREE.Vector3();
@@ -335,6 +340,7 @@ export class PlayerEntity implements Entity {
             this.fx.onBodyModelLoaded(model);
             this.trackAircraftModel(model);
             this.pilotSeats = pilotSeatsForBody(model, def, def.body).map(s => new THREE.Vector3(...s));
+            this.bodyBox = bodyBounds(model);
         }));
         const shadowModel = this.models.getModel(def.shadow);
         this.modelShadow = new LODHelper(shadowModel, 5);
@@ -1102,7 +1108,7 @@ export class PlayerEntity implements Entity {
                     this.renderTailhook(targetWidth, camera, palette, lists);
                 }
                 // The pilots, under the canopy glass.
-                if (!crashed) {
+                if (!crashed && !this.pilotOut) {
                     this.pilotSeats.forEach((seat, i) => {
                         this.modelPilots[i] ??= this.newPilotModel();
                         this._pilotPos.copy(seat)
@@ -1334,7 +1340,35 @@ export class PlayerEntity implements Entity {
 
     setSimulationPaused(paused: boolean): void {
         this.simulationPaused = paused;
-        this.combatSim?.setInputEnabled(PLAYER_SIM_ID, !paused);
+        this.combatSim?.setInputEnabled(PLAYER_SIM_ID, !paused && !this.pilotOut);
+    }
+
+    /**
+     * The pilot climbs out (true) or back in. While out the seated pilot is
+     * not drawn and the jet is held where it stands, as for the menu's pause,
+     * while the rest of the world goes on.
+     */
+    setPilotOut(out: boolean): void {
+        this.pilotOut = out;
+        this.combatSim?.setInputEnabled(PLAYER_SIM_ID, !this.simulationPaused && !out);
+    }
+
+    get isPilotOut(): boolean {
+        return this.pilotOut;
+    }
+
+    /** The first crew seat (body frame, unscaled), or none for an aircraft with no canopy to sit under. */
+    getPilotSeat(out: THREE.Vector3): THREE.Vector3 | undefined {
+        const seat = this.pilotSeats[0];
+        return seat ? out.copy(seat) : undefined;
+    }
+
+    /** The airframe's bounds, body frame (m, scaled): span along X, height along Y, length along Z. */
+    getBodyBox(out: THREE.Box3): THREE.Box3 {
+        out.copy(this.bodyBox);
+        out.min.multiply(this.obj.scale);
+        out.max.multiply(this.obj.scale);
+        return out;
     }
 
     setShowcaseMode(enabled: boolean): void {

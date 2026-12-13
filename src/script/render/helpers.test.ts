@@ -111,3 +111,51 @@ describe('LODHelper.setHideStaticAtClipStart', () => {
         assert.equal(bay.visible, true);
     });
 });
+
+describe('LODHelper.poseClips (named clips)', () => {
+    /** A figure: two limbs, each clip moving both (tracks named after the glTF node). */
+    function figure(): { model: Model; leg: THREE.Mesh; arm: THREE.Mesh } {
+        const leg = new THREE.Mesh();
+        leg.name = 'Leg';
+        const arm = new THREE.Mesh();
+        arm.name = 'Arm_1';
+        arm.userData.animNode = 'Arm'; // one primitive of a multi-material node
+        const clip = (name: string, legX: number, armX: number) => new THREE.AnimationClip(name, 2, [
+            new THREE.VectorKeyframeTrack('Leg.position', [0, 2], [0, 0, 0, legX, 0, 0]),
+            new THREE.VectorKeyframeTrack('Arm.position', [0, 2], [0, 0, 0, armX, 0, 0]),
+        ]);
+        const model: Model = {
+            lod: [{ flats: [], volumes: [leg, arm] }],
+            animations: [clip('Walk', 2, 4), clip('Run', 20, 40)],
+            maxSize: 2,
+            center: new THREE.Vector3(),
+        };
+        return { model, leg, arm };
+    }
+
+    it('poses every mesh from the clip at the given time', () => {
+        const { model, leg, arm } = figure();
+        const helper = new LODHelper(model, undefined, { namedClips: true });
+        assert.equal(helper.clipDuration('Run'), 2);
+        helper.poseClips([{ clip: 'Walk', time: 1, weight: 1 }]);
+        assert.ok(Math.abs(leg.position.x - 1) < 1e-9);
+        assert.ok(Math.abs(arm.position.x - 2) < 1e-9, 'multi-material node addressed by its node name');
+    });
+
+    it('wraps the time into the clip and blends by weight', () => {
+        const { model, leg } = figure();
+        const helper = new LODHelper(model, undefined, { namedClips: true });
+        helper.poseClips([{ clip: 'Walk', time: 5, weight: 1 }]); // 5 s = 1 s into the 2 s loop
+        assert.ok(Math.abs(leg.position.x - 1) < 1e-9);
+        helper.poseClips([{ clip: 'Walk', time: 1, weight: 0.5 }, { clip: 'Run', time: 1, weight: 0.5 }]);
+        assert.ok(Math.abs(leg.position.x - 5.5) < 1e-9, `${leg.position.x}`);
+    });
+
+    it('switches clips cleanly', () => {
+        const { model, leg } = figure();
+        const helper = new LODHelper(model, undefined, { namedClips: true });
+        helper.poseClips([{ clip: 'Run', time: 1, weight: 1 }]);
+        helper.poseClips([{ clip: 'Walk', time: 1, weight: 1 }, { clip: 'Run', time: 1, weight: 0 }]);
+        assert.ok(Math.abs(leg.position.x - 1) < 1e-9, `${leg.position.x}`);
+    });
+});

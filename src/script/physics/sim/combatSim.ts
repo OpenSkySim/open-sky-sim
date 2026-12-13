@@ -1546,6 +1546,10 @@ export class CombatSim implements ProjectileSink {
                 // on neutral inputs - no power, flaps down, no trim - it was
                 // let go wherever that took it: the barricade arrival came out
                 // of a long hold ballooning over the net.
+                // Held parked on the deck (the pilot has climbed out), it still
+                // rides the ship: frozen in world space the carrier would sail
+                // out from under it.
+                this.applyKinematicCarrierPark(a);
                 continue;
             }
             if (a.model.isCrashed()) {
