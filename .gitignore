@@ -41,7 +41,8 @@ dist
 # Editor / agent / scratch folders
 /.agents/
 /.ai/
-/.claude/
+/.claude/*
+!/.claude/skills/
 /.cursor/
 /.idea/
 /.tmp/
