@@ -1,0 +1,331 @@
+"""The walking pilot's suit: one closed, symmetric, low-poly mesh, modelled standing.
+
+build_walker.py calls build_suit() with the standing rest skeleton (arms
+hanging a little out from the sides, legs straight) and the gloves' and
+boots' rest boxes, and skins the result to the parts' bones.
+
+Built as rings:
+
+- Torso: 12 vertices a ring (0 at the front centre, 6 at the back centre,
+  30 degrees apart), at the crotch, hips, waist, chest (armpits),
+  shoulders, shoulder tops and collar, capped at the neck inside the head.
+- Arms: 8 vertices a ring. Each grows out of an 8-vertex hole in the torso's
+  side (chest, shoulder and shoulder-top rings, columns 2 to 4, column 3 of
+  the shoulder ring left out), with a ring at the deltoid rounding the turn
+  from shoulder to arm, one under it and three round the elbow, to a squared cuff on the glove's top face, closed inside the
+  glove.
+- Legs: 8 vertices a ring. Each grows out of its half of the crotch ring
+  (columns 0 to 6) and one crotch vertex the legs share, with rings at the
+  upper thigh (full, set in toward the crotch, flat where the thighs meet), above and at the knee, the calf and the lower shin, to a cuff
+  on the boot's top, closed inside the boot.
+
+Only the left half and the centre line are built: bmesh's mirror makes the
+right half and welds the centre line, so the mesh is symmetric across x = 0
+by construction, with no doubled vertex on the centre line. Every edge is
+shared by exactly two faces (checked: build_suit raises otherwise).
+
+Standing frame: feet on z = 0, -Y forward, +Z up, +X the pilot's left, metres.
+"""
+import math
+
+import bmesh
+from mathutils import Vector
+
+# Per vertex, what it is (int layer 'suit_role'): the weights follow from it (build_walker.skin_weights).
+ROLE_LAYER = 'suit_role'
+TORSO, CROTCH_SIDE, CROTCH_CENTRE, ARMPIT, SHOULDER, SHOULDER_TOP, ARM, LEG, DELTOID = range(9)
+
+TORSO_N = 12
+LIMB_N = 8
+TORSO_SQUARENESS = 2.6  # superellipse exponent: 2 is an ellipse, higher is boxier
+LIMB_SQUARENESS = 2.2
+CUFF_SQUARENESS = 4.0   # the cuffs meet the blocky gloves and boots squarely
+
+
+def superellipse(c, s, p):
+    """Point on a unit superellipse of exponent p at direction (c, s): (x, y)."""
+    def f(t):
+        return math.copysign(abs(t) ** (2 / p), t)
+    return f(c), f(s)
+
+
+def torso_ring(z, w, d_front, d_back, y0):
+    """Left half and centre of a torso ring: columns 0 (front centre) to 6 (back centre), 30 degrees apart."""
+    out = []
+    for k in range(7):
+        a = math.radians(30 * k)
+        x, y = superellipse(math.sin(a), -math.cos(a), TORSO_SQUARENESS)
+        out.append(Vector((0.0 if k in (0, 6) else w * x, y0 + y * (d_front if y < 0 else d_back), z)))
+    return out
+
+
+def limb_ring(centre, e1, e2, r1, r2, p=LIMB_SQUARENESS):
+    """8 vertices round a limb: 0 outward (e1), counting toward e2 (the back), 45 degrees apart."""
+    out = []
+    for i in range(LIMB_N):
+        a = math.radians(45 * i)
+        x, y = superellipse(math.cos(a), math.sin(a), p)
+        out.append(centre + e1 * (r1 * x) + e2 * (r2 * y))
+    return out
+
+
+# ---- Shape (standing, metres) --------------------------------------------------
+# Torso rings: (name, height from (joint, offset), half width, front depth, back depth, centre y).
+# The collar's centre y is from the neck's, the others' from the body's axis (y = 0).
+TORSO_RINGS = (
+    ('crotch', ('hip_c', -0.06), 0.165, 0.095, 0.105, 0.005),
+    ('hips', ('hip_c', 0.03), 0.172, 0.095, 0.118, 0.010),
+    ('waist', ('hip_c', 0.13), 0.146, 0.092, 0.085, 0.005),
+    ('chest', ('shoulder_L', -0.09), 0.165, 0.120, 0.098, 0.012),
+    ('shoulder', ('shoulder_L', -0.01), 0.170, 0.118, 0.095, 0.010),
+    ('shoulder_top', ('shoulder_L', 0.0325), 0.160, 0.110, 0.075, 0.020),
+    ('collar', ('neck', 0.0), 0.060, 0.045, 0.062, 0.0),  # round the base of the neck
+)
+# Seen from the side the collar's top is nearly flat, rising this much (m) from its front to its back.
+COLLAR_RISE_BACK_M = 0.013
+NECK_CAP_UP_M = 0.05
+
+# The arm hole (left), relative to the shoulder joint: (ring, column) -> offset (x out, y back, z up).
+# Its top rounds over the shoulder: highest toward the neck, falling to the deltoid's outer edge.
+ARM_HOLE = {
+    ('shoulder_top', 3): (0.0325, 0.0, 0.0375),
+    ('shoulder_top', 2): (0.0025, -0.050, 0.0425), ('shoulder_top', 4): (0.0025, 0.049, 0.0425),
+    ('shoulder', 2): (-0.0275, -0.067, -0.010), ('shoulder', 4): (-0.0275, 0.061, -0.010),
+    ('chest', 2): (-0.045, -0.055, -0.090), ('chest', 3): (-0.040, 0.0, -0.100), ('chest', 4): (-0.045, 0.050, -0.090),
+}
+# The hole in the order of the first arm ring's vertices: outward, then round toward the back.
+ARM_HOLE_LOOP = (('shoulder_top', 3), ('shoulder_top', 4), ('shoulder', 4), ('chest', 4),
+                 ('chest', 3), ('chest', 2), ('shoulder', 2), ('shoulder_top', 2))
+ARM_HOLE_ROLE = {'shoulder_top': SHOULDER_TOP, 'shoulder': SHOULDER, 'chest': ARMPIT}
+
+# Between the shoulder (the arm hole) and the first upper arm ring, the deltoid: a ring halfway between
+# them, pushed out from the arm's axis by this much (m) on its outer side, fading to none at the armpit.
+DELTOID_BULGE_M = 0.014
+# Upper arm rings: (distance down from the shoulder joint, half width out, half depth, shift out).
+UPPER_ARM_RINGS = ((0.11, 0.051, 0.054, 0.008),)
+# Round the elbow: (distance from the elbow joint, + is down the forearm, half width, half depth).
+ELBOW_RINGS = ((-0.04, 0.043, 0.044), (0.0, 0.044, 0.045), (0.06, 0.044, 0.043))
+# The gloves: blocky, square to the forearm, palm to the thigh. Rings of four corners: (distance from the
+# elbow along the forearm, half width out, half depth front, half depth back, shift out); the first is the
+# glove's top face, the gauntlet the sleeve's cuff meets.
+GLOVE_RINGS = (
+    (0.235, 0.030, 0.042, 0.042, 0.0),     # gauntlet top
+    (0.300, 0.026, 0.052, 0.044, -0.002),  # over the thumb
+    (0.345, 0.022, 0.047, 0.047, -0.004),  # knuckles
+    (0.420, 0.016, 0.040, 0.040, -0.010),  # fingertips, curled in a little
+)
+# The sleeve's cuff: this far above the glove's top face, this fraction of the face's size.
+CUFF_ABOVE_GLOVE_M = 0.008
+CUFF_OF_GLOVE = 0.85
+# Inside the glove/boot, the tube closes on a centre vertex this far in.
+CAP_IN_M = 0.03
+
+# Leg rings (left leg, round its axis): (height from (joint, offset), half width, half depth, shift back).
+# The thighs (the rings above the knee) are this much fuller, their tops this far in from the hip joints,
+# fading to none at the knee; where they meet, their inner sides flatten this far off the centre line.
+THIGH_SCALE = 1.2
+THIGH_IN_M = 0.03
+THIGH_INNER_MIN_X = 0.006
+LEG_RINGS = (
+    (('hip_L', -0.17), 0.080 * THIGH_SCALE, 0.085 * THIGH_SCALE, 0.0),
+    (('knee_L', 0.07), 0.057 * THIGH_SCALE, 0.060 * THIGH_SCALE, 0.0),
+    (('knee_L', 0.0), 0.057, 0.058, -0.003),
+    (('knee_L', -0.16), 0.055, 0.058, 0.010),
+    (('ankle_L', 0.12), 0.044, 0.046, 0.0),
+)
+# The trouser cuff on the boot's top: this far above it, half width and depth (m), shift back.
+TROUSER_CUFF = (0.015, 0.047, 0.052, -0.005)
+# The crotch vertex the legs share: this far under the crotch ring.
+CROTCH_DROP_M = 0.05
+
+
+def forearm_frame(j, s):
+    """The rest forearm of side s: elbow, direction down it, square to it outward (in the arm's plane), back."""
+    el = j['elbow_' + s]
+    fore = (j['hand_' + s] - el).normalized()
+    sx = 1 if s == 'L' else -1
+    out = Vector((-fore.z * sx, 0, fore.x * sx)).normalized()
+    return el, fore, out, Vector((0, 1, 0))
+
+
+def glove_faces(j, s):
+    """A blocky glove at rest for side s, as faces (lists of corners), mirror images left and right."""
+    el, fore, out, back = forearm_frame(j, s)
+    rings = []
+    for d, w, front, rear, shift in GLOVE_RINGS:
+        c = el + fore * d + out * shift
+        rings.append([c + out * w - back * front, c + out * w + back * rear,
+                      c - out * w + back * rear, c - out * w - back * front])
+    faces = [rings[0][::-1], rings[-1]]
+    for a, b in zip(rings, rings[1:]):
+        for i in range(4):
+            faces.append([a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]])
+    if s == 'R':  # mirrored: keep the faces turned outward
+        faces = [f[::-1] for f in faces]
+    return faces
+
+
+def glove_top(j):
+    """The left glove's top face: centre, half width out, half depth."""
+    el, fore, out, _back = forearm_frame(j, 'L')
+    d, w, front, rear, shift = GLOVE_RINGS[0]
+    return el + fore * d + out * shift, w, (front + rear) / 2
+
+
+def build_suit(j, boot_top):
+    """The suit, standing, as a bmesh with the int layer ROLE_LAYER.
+
+    j: standing rest joints (build_walker.standing_skeleton); the sleeves run
+    to the gloves' top faces (glove_faces). boot_top: the boots' top as z (m).
+    """
+    bm = bmesh.new()
+    role = bm.verts.layers.int.new(ROLE_LAYER)
+
+    def vert(co, r):
+        v = bm.verts.new(co)
+        v[role] = r
+        return v
+
+    def quads(a, b):
+        """Faces between two equal-length vertex rows, open at the ends."""
+        for i in range(len(a) - 1):
+            bm.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
+
+    def tube(a, b):
+        """Faces between two closed rings of the same count, vertex i to vertex i."""
+        n = len(a)
+        for i in range(n):
+            bm.faces.new((a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]))
+
+    def cap(ring, centre, r):
+        c = vert(centre, r)
+        n = len(ring)
+        for i in range(n):
+            bm.faces.new((ring[i], ring[(i + 1) % n], c))
+
+    # Torso: the left half, its centre-line columns 0 and 6 at x = 0.
+    sh = j['shoulder_L']
+    rows = {}
+    for name, (joint, off), w, df, db, y0 in TORSO_RINGS:
+        pts = torso_ring(j[joint].z + off, w, df, db, y0 + (j['neck'].y if name == 'collar' else 0.0))
+        if name == 'collar':
+            front, back = min(p.y for p in pts), max(p.y for p in pts)
+            for p in pts:
+                p.z += COLLAR_RISE_BACK_M * (p.y - front) / (back - front)
+        row = []
+        for k, p in enumerate(pts):
+            if (name, k) == ('shoulder', 3):
+                row.append(None)  # the middle of the arm hole
+                continue
+            if (name, k) in ARM_HOLE:
+                o = ARM_HOLE[(name, k)]
+                row.append(vert(sh + Vector(o), ARM_HOLE_ROLE[name]))
+                continue
+            r = TORSO
+            if name == 'crotch':
+                r = CROTCH_CENTRE if k in (0, 6) else CROTCH_SIDE
+            row.append(vert(p, r))
+        rows[name] = row
+    names = [r[0] for r in TORSO_RINGS]
+    for lo, hi in zip(names, names[1:]):
+        a, b = rows[lo], rows[hi]
+        for i in range(6):
+            if None in (a[i], a[i + 1], b[i], b[i + 1]):
+                continue  # the arm hole
+            bm.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
+    collar = rows['collar']
+    neck_cap = vert(Vector((0, j['neck'].y + 0.01, j['neck'].z + NECK_CAP_UP_M)), TORSO)
+    for i in range(6):
+        bm.faces.new((collar[i], collar[i + 1], neck_cap))
+
+    # Left arm: out of the hole, hanging along its rest direction.
+    upper = (j['elbow_L'] - sh).normalized()
+    out = Vector((-upper.z, 0, upper.x))  # square to the arm, outward (the arm hangs down and a little out)
+    back = Vector((0, 1, 0))
+    rings = [[rows[n][k] for n, k in ARM_HOLE_LOOP]]
+    for d, r1, r2, shift in UPPER_ARM_RINGS:
+        rings.append([vert(p, ARM) for p in limb_ring(sh + upper * d + out * shift, out, back, r1, r2)])
+    # The deltoid, rounding the turn from the shoulder down the arm.
+    hole, first = rings[0], rings[1]
+    deltoid = []
+    for i, (a, b) in enumerate(zip(hole, first)):
+        m = (a.co + b.co) / 2
+        axis_pt = sh + upper * (m - sh).dot(upper)
+        radial = m - axis_pt
+        radial = radial.normalized() if radial.length > 1e-9 else out
+        outer = (1 + math.cos(math.radians(45 * i))) / 2  # 1 on the outside, 0 at the armpit
+        deltoid.append(vert(m + radial * DELTOID_BULGE_M * outer, DELTOID))
+    rings.insert(1, deltoid)
+    el = j['elbow_L']
+    g_centre, g_half_w, g_half_d = glove_top(j)
+    fore_len = (g_centre - el).length
+    _el, fore, fore_out, _back = forearm_frame(j, 'L')
+
+    def along_fore(d):
+        return el + fore * d if d >= 0 else el + upper * d
+    for d, r1, r2 in ELBOW_RINGS:
+        e1 = fore_out if d > 0 else out
+        rings.append([vert(p, ARM) for p in limb_ring(along_fore(d), e1, back, r1, r2)])
+    cuff_c = el + fore * (fore_len - CUFF_ABOVE_GLOVE_M)
+    cuff = (g_half_w * CUFF_OF_GLOVE, g_half_d * CUFF_OF_GLOVE)
+    rings.append([vert(p, ARM) for p in limb_ring(cuff_c, fore_out, back, *cuff, p=CUFF_SQUARENESS)])
+    for a, b in zip(rings, rings[1:]):
+        tube(a, b)
+    cap(rings[-1], el + fore * (fore_len + CAP_IN_M), ARM)
+
+    # Left leg: out of its half of the crotch ring and the shared crotch vertex.
+    cr = rows['crotch']
+    crotch = vert(Vector((0, cr[0].co.y * 0.5 + cr[6].co.y * 0.5, cr[0].co.z - CROTCH_DROP_M)), CROTCH_CENTRE)
+    hip = j['hip_L']
+    # The crotch ring's half in the order of the leg rings: outward (column 3), then toward the back.
+    rings = [[cr[3], cr[4], cr[5], cr[6], crotch, cr[0], cr[1], cr[2]]]
+    leg_out, leg_back = Vector((1, 0, 0)), Vector((0, 1, 0))
+    knee = j['knee_L']
+    for (joint, off), r1, r2, shift in LEG_RINGS:
+        z = j[joint].z + off
+        inward = THIGH_IN_M * min(1.0, max(0.0, (z - knee.z) / (hip.z - 0.17 - knee.z)))
+        c = Vector((hip.x - inward, shift, z))
+        pts = limb_ring(c, leg_out, leg_back, r1, r2)
+        for p in pts:
+            p.x = max(p.x, THIGH_INNER_MIN_X)
+        rings.append([vert(p, LEG) for p in pts])
+    above, r1, r2, shift = TROUSER_CUFF
+    c = Vector((hip.x, shift, boot_top + above))
+    rings.append([vert(p, LEG) for p in limb_ring(c, leg_out, leg_back, r1, r2, p=CUFF_SQUARENESS)])
+    for a, b in zip(rings, rings[1:]):
+        tube(a, b)
+    cap(rings[-1], Vector((hip.x, shift, boot_top - CAP_IN_M)), LEG)
+
+    # The right half: mirrored across x = 0, the centre line welded.
+    centre = [v for v in bm.verts if abs(v.co.x) < 1e-9]
+    for v in centre:
+        v.co.x = 0.0
+    bmesh.ops.mirror(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], axis='X', merge_dist=1e-6)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    check_closed(bm)
+    return bm
+
+
+def check_closed(bm):
+    """Raise unless the mesh is closed, manifold, welded and symmetric across x = 0."""
+    bad = [e for e in bm.edges if len(e.link_faces) != 2]
+    if bad:
+        raise ValueError(f'suit: {len(bad)} edges not shared by two faces, e.g. '
+                         f'{[tuple(round(c, 3) for c in v.co) for v in bad[0].verts]}')
+    loose = [v for v in bm.verts if not v.link_faces]
+    if loose:
+        raise ValueError(f'suit: {len(loose)} loose vertices')
+    key = {tuple(round(c, 6) for c in v.co) for v in bm.verts}
+    if len(key) != len(bm.verts):
+        seen, dup = set(), []
+        for v in bm.verts:
+            k = tuple(round(c, 6) for c in v.co)
+            if k in seen:
+                dup.append(k)
+            seen.add(k)
+        raise ValueError(f'suit: {len(dup)} vertices on top of each other, e.g. {dup[:3]}')
+    unmirrored = [k for k in key if (round(-k[0], 6) + 0.0, k[1], k[2]) not in key]
+    if unmirrored:
+        raise ValueError(f'suit: {len(unmirrored)} vertices without a mirror, e.g. {unmirrored[0]}')
+    if not all(f.normal.length > 0 for f in bm.faces):
+        raise ValueError('suit: degenerate face')

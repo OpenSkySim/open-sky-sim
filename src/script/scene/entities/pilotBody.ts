@@ -4,8 +4,8 @@
  *
  * The figure's parts (pilotWalk.ts) are its bones: the clips pose them as
  * rigid meshes, and head, gloves and boots are drawn from them; the other
- * bones carry only a hidden marker. Body is stored as the seated pilot, the
- * pose the Sit clip gives the parts, and each of its vertices follows up to
+ * bones carry only a hidden marker. Body is stored standing, in the pose the
+ * Rest clip gives the parts, and each of its vertices follows up to
  * three bones by weight (vertex attributes _SKIN_BONES and _SKIN_WEIGHTS,
  * built by blender/pilot/build_walker.py): a vertex near a joint follows both
  * bones, so the suit bends there. It stays flat-shaded like every model:
@@ -70,7 +70,7 @@ export class PilotBodySkin {
 
     /**
      * `geometry` from skinnableBodyGeometry; `bind` the bones' matrices (in
-     * PILOT_BONES order) in the pose the body is stored in: the Sit clip's.
+     * PILOT_BONES order) in the pose the body is stored in: the Rest clip's.
      */
     constructor(readonly geometry: THREE.BufferGeometry, bind: readonly THREE.Matrix4[]) {
         const position = geometry.getAttribute('position');

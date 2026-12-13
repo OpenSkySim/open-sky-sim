@@ -19,10 +19,15 @@ export const PILOT_CLIP_WALK = 'Walk';
 export const PILOT_CLIP_RUN = 'Run';
 /**
  * A still pose: the figure as the seated pilot, in assets/pilot.glb's frame
- * (origin at the eye point), so drawn where that model is drawn it looks the
- * same but for its slimmer arms (blender/pilot/walker_arms.py).
+ * (origin at the eye point), so drawn where that model is drawn its head and
+ * boots are where that model has them.
  */
 export const PILOT_CLIP_SIT = 'Sit';
+/**
+ * A still pose: standing, legs straight, arms hanging a little out from the
+ * sides, every part unrotated. The suit (pilotBody.ts) is stored in it.
+ */
+export const PILOT_CLIP_REST = 'Rest';
 
 /**
  * Ground covered by one cycle (two steps) of each clip (m): twice the foot's

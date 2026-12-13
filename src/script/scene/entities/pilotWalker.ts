@@ -8,7 +8,7 @@ import { ModelManager } from '../models/models';
 import { Scene, SceneLayers } from '../scene';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
 import {
-    PILOT_CLIP_IDLE, PILOT_CLIP_RUN, PILOT_CLIP_SIT, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_MODEL_URL,
+    PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_MODEL_URL,
     PILOT_WALK_SPEED_MPS, PilotGait,
 } from './pilotWalk';
 
@@ -59,9 +59,9 @@ export class PilotWalkerEntity implements Entity {
     private attachBody(meshes: THREE.Object3D[], clips: THREE.AnimationClip[]): void {
         const node = (o: THREE.Object3D) => (o.userData.animNode as string | undefined) ?? o.name;
         const body = meshes.find(o => node(o) === PILOT_BODY_NODE) as THREE.Mesh | undefined;
-        const sit = clips.find(c => c.name === PILOT_CLIP_SIT);
+        const rest = clips.find(c => c.name === PILOT_CLIP_REST);
         const bones = PILOT_BONES.map(name => meshes.find(o => node(o) === name));
-        const bind = sit ? PILOT_BONES.map(name => clipNodeMatrix(sit, name)) : [];
+        const bind = rest ? PILOT_BONES.map(name => clipNodeMatrix(rest, name)) : [];
         if (!body || bones.some(b => !b) || bind.length !== PILOT_BONES.length || bind.some(m => !m)) {
             console.error('pilot walker: no skinnable Body in', PILOT_WALK_MODEL_URL);
             return;

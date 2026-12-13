@@ -5,12 +5,11 @@ Run from the repository root, then export with export_pilot_walk.py:
     blender -b blender/pilot/pilot.blend -P blender/pilot/build_walker.py
     blender -b blender/pilot/pilot_walk.blend -P blender/pilot/export_pilot_walk.py
 
-The walking pilot IS the seated pilot: this script takes the seated figure's
-own meshes (Suit, Helmet, Face, MaskHose, PaddingGlovesBoots; not the seat)
-with new arms (walker_arms.py: slimmer, equally long, grown out of the suit's
-shoulder) and stands it up. pilot.blend is left as it is; the result is saved
-as pilot_walk.blend. Re-running replaces pilot_walk.blend, so an edit to the
-seated pilot carries over to the walking one.
+The walking pilot wears the seated pilot's head and boots (Helmet, Face,
+MaskHose, PaddingGlovesBoots), stood up, and a suit and gloves of its own
+(walker_body.py): the suit one closed, symmetric low-poly mesh, modelled
+standing. pilot.blend is left as it is;
+the result is saved as pilot_walk.blend.
 
 1. Skeleton: the seated figure's joints (SEATED_JOINTS, measured off the
    mesh) give each bone its seated position and length, and a standing pose
@@ -18,14 +17,13 @@ seated pilot carries over to the walking one.
 2. Parts: one per bone (BONES), the parts the game animates, each with its
    origin at its joint. Head, gloves and boots are rigid, the seated mesh
    moved to standing; the other parts carry only a hidden marker.
-3. Body: the suit is one continuous mesh, kept seated, its trouser legs
-   joined to the torso at the hips, with rings added along the legs. Each
+3. Body: the suit (walker_body.py), stored in the rest pose (the Rest
+   clip: legs straight, arms hanging a little out from the sides). Each
    vertex follows up to three bones by weight, blended across each joint,
    and the game bends it to the parts' pose every frame
    (src/script/scene/entities/pilotBody.ts), so no joint shows. It stays
    flat-shaded.
-4. The Sit clip puts the parts back where they sat: the body's bind pose, so
-   sitting it is the seated pilot (with the walker's arms and hips).
+4. The Sit clip puts the parts back where they sat in the seated pilot.
 
 Frame: origin on the ground between the feet, -Y forward, +Z up, metres
 (the glTF exporter turns that into the game's +Z forward, +Y up).
@@ -34,7 +32,7 @@ The game flattens every node's transform when it loads a model (models.ts)
 and plays a clip per mesh, by node name (render/helpers.ts). So the parts are
 NOT parented: the forward kinematics below poses the jointed figure in
 Python, and each part is keyed with its resulting world transform. Each clip
-(Idle, Walk, Run, Sit) is an NLA track of the same name on every part, which the
+(Rest, Idle, Walk, Run, Sit) is an NLA track of the same name on every part, which the
 exporter (NLA_TRACKS mode) merges into one glTF animation per clip.
 
 Every part is keyed on every frame of every clip (Sit is one still frame), so switching clips never
@@ -49,12 +47,14 @@ import bmesh
 from mathutils import Matrix, Quaternion, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from walker_arms import ARM_LAYER, remodel_arms  # noqa: E402
+from walker_body import (  # noqa: E402
+    ARMPIT, ARM, CROTCH_CENTRE, CROTCH_SIDE, DELTOID, LEG, ROLE_LAYER, SHOULDER, SHOULDER_TOP, TORSO, build_suit,
+    glove_faces)
 
 FPS = 24
 OUT_BLEND = os.path.join(os.getcwd(), 'blender', 'pilot', 'pilot_walk.blend')
 
-# Moved rigidly with a bone (head, gloves, boots); the Suit becomes the skinned Body.
+# Moved rigidly with a bone (head, gloves, boots); the walker's suit is its own (walker_body.py).
 RIGID_OBJECTS = ('Helmet', 'Face', 'MaskHose', 'PaddingGlovesBoots')
 HEAD_OBJECTS = {'Helmet', 'Face', 'MaskHose'}
 SUIT_MATERIAL = 'VEHICLE_PILOT_SUIT'
@@ -66,9 +66,8 @@ BONES = ('Pelvis', 'Torso', 'Head', 'UpperArmL', 'ForearmL', 'UpperArmR', 'Forea
 # ---- 1. Skeleton -------------------------------------------------------------
 
 # Joints of the seated figure (pilot.blend frame: origin at the eye point,
-# -Y forward, +Z up, +X the pilot's left), measured off its mesh. The arm
-# joints are where walker_arms.py hangs the arms, puts the elbow balls and the
-# left glove: keep them the same as its JOINTS.
+# -Y forward, +Z up, +X the pilot's left), measured off its mesh. The
+# left hand is put as far down the forearm as the right, so both arms are as long.
 SEATED_JOINTS = {
     'hip_c': Vector((0.0, 0.05, -0.72)),
     'neck': Vector((0.0, 0.12, -0.18)),
@@ -84,13 +83,14 @@ SEATED_SOLE_Z = -1.07
 # The pelvis joint (what the pelvis part turns about) sits this far up the spine from the hips.
 WAIST_ABOVE_HIP = 0.09
 PELVIS_ABOVE_HIP = 0.03
-# Standing, the legs and arms hang straight; the hips stay this far apart (m).
+# The rest pose: legs straight down, the hips this far apart (m); arms straight, this far out from the sides.
 STAND_HIP_X = 0.10
-# The seated trousers are bulky: the thighs are narrowed side to side, to this at the hip, back to full at the knee.
-THIGH_WIDTH_AT_HIP = 0.95
-# The suit's waist is widened side to side: by this at the hem, fading out this far up the spine (m).
-WAIST_WIDEN = 1.15
-WAIST_WIDEN_UP_M = 0.35
+ARM_REST_OUT_DEG = 6.0
+# Standing, the neck (and the head on it) sits this much higher and further forward than the seated spine puts it (m).
+NECK_RAISE_M = -0.005
+NECK_FORWARD_M = 0.0
+# Standing, the shoulders (and the arms hanging from them) sit this much lower than the seated torso puts them (m).
+SHOULDER_DROP_M = 0.04
 
 # Bones: name -> (seated head joint, seated tail joint, part it belongs to).
 
@@ -126,22 +126,23 @@ def standing_skeleton():
         'hip_c': Vector((0, 0, hip_z)),
         'waist': Vector((0, 0, hip_z + WAIST_ABOVE_HIP)),
         'pelvis': Vector((0, 0, hip_z + PELVIS_ABOVE_HIP)),
-        'neck': Vector((0, 0, hip_z + spine_len)),
+        'neck': Vector((0, -NECK_FORWARD_M, hip_z + spine_len + NECK_RAISE_M)),
     }
     # The torso stands upright: rotate the seated spine onto +Z about the hips.
     spine_seated = (j['neck'] - j['hip_c']).normalized()
     r_torso = spine_seated.rotation_difference(Vector((0, 0, 1)))
     for s, sx in (('L', 1), ('R', -1)):
-        # The shoulders stay where they are on the torso; the arms hang from them.
-        sh = st['hip_c'] + r_torso @ (j['shoulder_' + s] - j['hip_c'])
+        # The shoulders stay where they are on the torso; the arms hang from them, a little out.
+        sh = st['hip_c'] + r_torso @ (j['shoulder_' + s] - j['hip_c']) - Vector((0, 0, SHOULDER_DROP_M))
+        a = math.radians(ARM_REST_OUT_DEG)
+        arm = Vector((sx * math.sin(a), 0, -math.cos(a)))
         st['shoulder_' + s] = sh
-        st['elbow_' + s] = sh - Vector((0, 0, L('shoulder_' + s, 'elbow_' + s)))
-        st['hand_' + s] = st['elbow_' + s] - Vector((0, 0, L('elbow_' + s, 'hand_' + s)))
+        st['elbow_' + s] = sh + arm * L('shoulder_' + s, 'elbow_' + s)
+        st['hand_' + s] = st['elbow_' + s] + arm * L('elbow_' + s, 'hand_' + s)
         st['hip_' + s] = Vector((sx * STAND_HIP_X, 0, hip_z))
         st['knee_' + s] = Vector((sx * STAND_HIP_X, 0, knee_z))
         st['ankle_' + s] = Vector((sx * STAND_HIP_X, 0, ankle_up))
 
-    down = Vector((0, 0, -1))
     xf = {}  # bone -> (rotation, seated pivot, standing pivot)
     xf['Pelvis'] = (r_torso, j['hip_c'], st['hip_c'])
     xf['Torso'] = (r_torso, j['hip_c'], st['hip_c'])
@@ -149,7 +150,7 @@ def standing_skeleton():
     xf['Head'] = (Quaternion(), j['neck'], st['neck'])
     for s in ('L', 'R'):
         def limb(a, b):
-            return (j[b] - j[a]).normalized().rotation_difference(down), j[a], st[a]
+            return (j[b] - j[a]).normalized().rotation_difference((st[b] - st[a]).normalized()), j[a], st[a]
         xf['UpperArm' + s] = limb('shoulder_' + s, 'elbow_' + s)
         xf['Forearm' + s] = limb('elbow_' + s, 'hand_' + s)
         xf['Thigh' + s] = limb('hip_' + s, 'knee_' + s)
@@ -220,8 +221,29 @@ def rigid_pieces():
     return pieces
 
 
+# The face's neck, head-local at rest, below the jaw: squeezed front to back toward this y, by this much.
+NECK_BELOW_Z = 0.035
+NECK_AXIS_Y = 0.015
+NECK_SQUEEZE = 0.45
+
+
+def stand_neck(bm, names):
+    """Stand the face's neck up under the head.
+
+    Seated, the neck runs down and back into the reclined torso; standing
+    upright, that slant would stick out behind the collar. Below the jaw,
+    every skin-only vertex is drawn toward a column under the head.
+    """
+    skin = names.index('VEHICLE_PILOT_SKIN')
+    for v in bm.verts:
+        if v.co.z < NECK_BELOW_Z and v.link_faces and all(f.material_index == skin for f in v.link_faces):
+            v.co.y = NECK_AXIS_Y + (v.co.y - NECK_AXIS_Y) * NECK_SQUEEZE
+
+
 def build_parts(collection, xf, joints):
-    """One object per bone, origin at its joint, its mesh standing; returns parts, pivots and each part's Sit matrix.
+    """One object per bone, origin at its joint, its mesh at rest; returns parts, pivots and each part's Sit matrix.
+
+    At rest every part sits at its pivot, unrotated: the Rest clip, the pose the Body is stored in.
 
     Head, gloves and boots are rigid: the seated mesh's own faces, moved
     from the seat to standing. The other bones carry only a marker, a
@@ -238,6 +260,14 @@ def build_parts(collection, xf, joints):
         pivots['Shin' + s] = joints['knee_' + s]
         pivots['Foot' + s] = joints['ankle_' + s]
     pieces = rigid_pieces()
+    for s in ('L', 'R'):
+        # The seated gloves are the stick and throttle grips: the walker wears its own (walker_body.py),
+        # in the boots' leather, kept here seated like the other pieces.
+        rot, piv_s, piv_t = xf['Forearm' + s]
+        to_seated = (tr(piv_t) @ rot.to_matrix().to_4x4() @ tr(-piv_s)).inverted()
+        mats = [m for _c, m in pieces['Foot' + s]]
+        mat = max(set(mats), key=mats.count)
+        pieces['Forearm' + s] = [([to_seated @ c for c in f], mat) for f in glove_faces(joints, s)]
     parts, seated_matrix = {}, {}
     for bone in BONES:
         rot, piv_s, piv_t = xf[bone]
@@ -252,6 +282,8 @@ def build_parts(collection, xf, joints):
             bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
             # Seated -> standing, rigidly, then into the part's own frame.
             bm.transform(tr(-pivots[bone]) @ to_standing)
+            if bone == 'Head':
+                stand_neck(bm, names)
         else:
             names = [SUIT_MATERIAL]
             bm.faces.new([bm.verts.new(c) for c in ((0, 0, 0), (0.001, 0, 0), (0, 0.001, 0))])
@@ -278,207 +310,58 @@ def smoothstep(x, r):
     return t * t * (3 - 2 * t)
 
 
-def skin_chains():
-    """The suit's shells: kind -> (bones top first, the blend between each two: (point, normal to the lower bone, half width m))."""
-    j = SEATED_JOINTS
-    _bones, waist = seated_bones()
-    down = (j['hip_c'] - j['neck']).normalized()
-
-    def d(a, b):
-        return (j[b] - j[a]).normalized()
-    chains = {'torso': (('Torso', 'Pelvis'), ((waist, down, 0.07),))}
-    for s in ('L', 'R'):
-        upper, fore = d('shoulder_' + s, 'elbow_' + s), d('elbow_' + s, 'hand_' + s)
-        thigh, shin = d('hip_' + s, 'knee_' + s), d('knee_' + s, 'ankle_' + s)
-        chains['arm' + s] = (('Torso', 'UpperArm' + s, 'Forearm' + s), (
-            # Centred a little under the shoulder joint: the suit's shoulder stays on the torso.
-            (j['shoulder_' + s] + upper * 0.02, upper, 0.08),
-            (j['elbow_' + s], (upper + fore).normalized(), 0.045)))
-        chains['leg' + s] = (('Pelvis', 'Thigh' + s, 'Shin' + s, 'Foot' + s), (
-            (j['hip_' + s], (down + thigh).normalized(), 0.07),
-            (j['knee_' + s], (thigh + shin).normalized(), 0.06),
-            # The trouser cuff sits on the boot and follows it.
-            (j['ankle_' + s] - shin * 0.05, shin, 0.03)))
-    return chains
-
-
-def shell_kind(c):
-    s = 'L' if c.x > 0 else 'R'
-    if abs(c.x) < 0.06:
-        return 'torso'
-    return ('arm' if c.z > -0.55 else 'leg') + s
+def skin_weights(co, role, j):
+    """A suit vertex's bones and weights, from what it is (walker_body roles) and where it is at rest."""
+    s = 'L' if co.x > 0 else 'R'
+    if role == TORSO:
+        t = smoothstep(j['waist'].z - co.z, 0.07)  # under the waist, the pelvis takes over
+        return [('Torso', 1 - t), ('Pelvis', t)]
+    if role == CROTCH_CENTRE:
+        return [('Pelvis', 1.0)]
+    if role == CROTCH_SIDE:
+        return [('Pelvis', 0.5), ('Thigh' + s, 0.5)]
+    if role in (ARMPIT, SHOULDER):
+        return [('Torso', 0.5), ('UpperArm' + s, 0.5)]
+    if role == SHOULDER_TOP:
+        return [('Torso', 0.65), ('UpperArm' + s, 0.35)]
+    if role == DELTOID:
+        return [('Torso', 0.2), ('UpperArm' + s, 0.8)]
+    if role == ARM:
+        el = j['elbow_' + s]
+        bend = ((el - j['shoulder_' + s]).normalized() + (j['hand_' + s] - el).normalized()).normalized()
+        t = smoothstep((co - el).dot(bend), 0.045)
+        return [('UpperArm' + s, 1 - t), ('Forearm' + s, t)]
+    if role == LEG:
+        knee = smoothstep(j['knee_' + s].z - co.z, 0.06)
+        # The trouser cuff sits on the boot and follows it.
+        ankle = smoothstep(j['ankle_' + s].z + 0.06 - co.z, 0.03)
+        return [('Thigh' + s, 1 - knee), ('Shin' + s, knee * (1 - ankle)), ('Foot' + s, knee * ankle)]
+    raise ValueError(role)
 
 
-def chain_weights(co, chain):
-    """Weights of the chain's bones at co: each blend hands over smoothly from the bone above to the one below."""
-    bones, blends = chain
-    out, carry = [], 1.0
-    for bone, (p, n, r) in zip(bones, blends):
-        t = smoothstep((co - p).dot(n), r)
-        out.append((bone, carry * (1 - t)))
-        carry *= t
-    out.append((bones[-1], carry))
-    return out
-
-
-def slim_thighs(bm):
-    """Narrow each trouser leg side to side toward the hip, so the hips are no wider than the suit's waist."""
-    j = SEATED_JOINTS
-    shells = shell_of(bm)
-    for v in bm.verts:
-        kind = shell_kind(centre_of(shells[v]))
-        if not kind.startswith('leg'):
-            continue
-        hip, knee = j['hip_' + kind[-1]], j['knee_' + kind[-1]]
-        t = min(1.0, max(0.0, (v.co - hip).dot(knee - hip) / (knee - hip).length_squared))
-        axis_x = hip.x + (knee.x - hip.x) * t
-        v.co.x = axis_x + (v.co.x - axis_x) * (THIGH_WIDTH_AT_HIP + (1 - THIGH_WIDTH_AT_HIP) * t)
-
-
-def widen_waist(bm):
-    """Widen the torso side to side at the hem, fading out up the chest, for a fuller waist and hips."""
-    j = SEATED_JOINTS
-    spine = (j['neck'] - j['hip_c']).normalized()
-    shells = shell_of(bm)
-    hem = min((v.co - j['hip_c']).dot(spine) for v in bm.verts if shell_kind(centre_of(shells[v])) == 'torso')
-    for v in bm.verts:
-        if shell_kind(centre_of(shells[v])) != 'torso':
-            continue
-        t = min(1.0, max(0.0, ((v.co - j['hip_c']).dot(spine) - hem) / WAIST_WIDEN_UP_M))
-        v.co.x *= WAIST_WIDEN + (1 - WAIST_WIDEN) * t * t * (3 - 2 * t)
-
-
-def add_leg_rings(bm):
-    """Rings along thigh and shin (the seated trousers have them only at hip, knee and ankle), so they bend smoothly."""
-    shells = shell_of(bm)
-    legs = [f for f in bm.faces if shell_kind(centre_of(shells[f.verts[0]])).startswith('leg')]
-    bmesh.ops.join_triangles(bm, faces=legs, angle_face_threshold=math.radians(30),
-                             angle_shape_threshold=math.radians(180))
-    j = SEATED_JOINTS
-    axes = [(j['knee_L'] - j['hip_L']).normalized(), (j['ankle_L'] - j['knee_L']).normalized()]
-    axes += [Vector((-a.x, a.y, a.z)) for a in axes]
-    shells = shell_of(bm)
-    long_edges = [e for e in bm.edges
-                  if shell_kind(centre_of(shells[e.verts[0]])).startswith('leg') and e.calc_length() > 0.2
-                  and max(abs((e.verts[1].co - e.verts[0].co).normalized().dot(a)) for a in axes) > 0.8]
-    bmesh.ops.subdivide_edges(bm, edges=long_edges, cuts=3, use_grid_fill=True)
-
-
-def boundary_loops(edges):
-    """Closed loops of the given boundary edges, each as an ordered list of vertices."""
-    left, loops = set(edges), []
-    while left:
-        e = left.pop()
-        loop = [e.verts[0], e.verts[1]]
-        while True:
-            nxt = next((f for f in left if loop[-1] in f.verts), None)
-            if nxt is None:
-                break
-            left.discard(nxt)
-            w = nxt.other_vert(loop[-1])
-            if w is loop[0]:
-                break
-            loop.append(w)
-        loops.append(loop)
-    return loops
-
-
-HIP_RINGS_OFF = 2
-
-
-def join_legs_to_torso(bm, skin, xf, joints):
-    """Close the suit at the hips: each trouser leg, its seated seat end cut away, joins the torso's hem.
-
-    Seated, the torso and the trousers are separate shells: the hem would
-    show as an edge once standing. Each leg's hip ring is bridged to its half
-    of the hem and a crotch vertex between the legs. The pairing is made
-    where it matters, standing: every ring vertex taken there rigidly by its
-    bone, and the rings matched round the leg's axis.
-    """
-    j = SEATED_JOINTS
-    shells = shell_of(bm)
-    kind = {v: shell_kind(centre_of(shells[v])) for v in bm.verts}
-    loops = boundary_loops([e for e in bm.edges if e.is_boundary])
-
-    def standing(v, bone):
-        rot, piv_s, piv_t = xf[bone]
-        return piv_t + rot @ (v - piv_s)
-    hem = next(lp for lp in loops if kind[lp[0]] == 'torso')
-    leg_rings = {}
-    for s, sx in (('L', 1), ('R', -1)):
-        # The seat end of the trousers (the leg's open end nearest the hip) and the oblique,
-        # seat-wide hip ring under it come off: the hem is bridged to the first ring down the thigh.
-        def nearest_hip(loops):
-            return min((lp for lp in loops if kind[lp[0]] == 'leg' + s),
-                       key=lambda lp: (centre_of(lp) - j['hip_' + s]).length)
-        top = nearest_hip(loops)
-        for _ in range(HIP_RINGS_OFF):
-            bmesh.ops.delete(bm, geom=top, context='VERTS')
-            top = nearest_hip(boundary_loops([e for e in bm.edges if e.is_boundary]))
-        leg_rings[s] = [(v, standing(v.co, 'Thigh' + s)) for v in top]
-    # The crotch: between the two hip rings, standing, a little below their centres; it follows the pelvis.
-    mid = sum((p for s in 'LR' for _v, p in leg_rings[s]), Vector()) / sum(len(r) for r in leg_rings.values())
-    crotch_st = Vector((0, mid.y, mid.z - 0.03))
-    rot, piv_s, piv_t = xf['Pelvis']
-    crotch = bm.verts.new(piv_s + rot.inverted() @ (crotch_st - piv_t))
-    skin[crotch] = [('Pelvis', 1.0)]
-    front = min(hem, key=lambda v: v.co.y)
-    back = max(hem, key=lambda v: v.co.y)
-    for s, sx in (('L', 1), ('R', -1)):
-        upper = [(v, standing(v.co, 'Pelvis')) for v in hem if v.co.x * sx > -1e-6] + [(crotch, crotch_st)]
-        ring = leg_rings[s]
-        axis = sum((p for _v, p in ring), Vector()) / len(ring)
-
-        def around(items):
-            return sorted(items, key=lambda it: math.atan2(it[1].y - axis.y, it[1].x - axis.x))
-        u, r = around(upper), around(ring)
-        n = len(u)
-        assert n == len(r), (s, n, len(r))
-        shift = min(range(n), key=lambda k: sum((u[i][1] - r[(i + k) % n][1]).length_squared for i in range(n)))
-        for i in range(n):
-            a, b = u[i][0], u[(i + 1) % n][0]
-            c, d = r[(i + 1 + shift) % n][0], r[(i + shift) % n][0]
-            bm.faces.new((a, b, c, d))
-    assert front.co.x == 0 or abs(front.co.x) < 1e-4 and abs(back.co.x) < 1e-4
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-
-
-def build_body(collection, xf, joints):
-    """The suit as one skinned mesh, seated (the Sit frame), with its bones and weights per vertex.
+def build_body(collection, joints, parts, pivots):
+    """The suit (walker_body.py) as one skinned mesh at rest, with its bones and weights per vertex.
 
     Vertex attributes (exported as glTF custom attributes): _SKIN_BONES, up to
     three indices into BONES; _SKIN_WEIGHTS, their weights, summing to 1. A
     vertex near a joint follows both bones, so the suit bends there instead
     of breaking.
     """
-    src = bpy.data.objects['Suit']
-    bm = bmesh.new()
-    bm.from_mesh(src.data)
-    bm.transform(src.matrix_world)
-    slim_thighs(bm)
-    widen_waist(bm)
-    add_leg_rings(bm)
-    chains = skin_chains()
-    shells = shell_of(bm)
-    arm = bm.verts.layers.int.get(ARM_LAYER)
-
-    def kind(v):
-        # The arms and the sleeves' shoulder pieces they grow from, tagged by walker_arms.py.
-        if arm is not None and v[arm]:
-            return 'arm' + ('L' if v[arm] > 0 else 'R')
-        return shell_kind(centre_of(shells[v]))
-    skin = {v: chain_weights(v.co, chains[kind(v)]) for v in bm.verts}
-    join_legs_to_torso(bm, skin, xf, joints)
+    boot_top = max(v.co.z for v in parts['FootL'].data.vertices) + pivots['FootL'].z
+    bm = build_suit(joints, boot_top)
+    role = bm.verts.layers.int[ROLE_LAYER]
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
     bm.verts.index_update()
     packed = {}
     for v in bm.verts:
-        ws = sorted((w for w in skin[v] if w[1] > 1e-4), key=lambda w: -w[1])[:3]
+        skin = skin_weights(v.co, v[role], joints)
+        ws = sorted((w for w in skin if w[1] > 1e-4), key=lambda w: -w[1])[:3]
         total = sum(w for _b, w in ws)
         packed[v.index] = [(BONES.index(b), w / total) for b, w in ws] + [(0, 0.0)] * (3 - len(ws))
     me = bpy.data.meshes.new('Body')
     bm.to_mesh(me)
     bm.free()
+    me.attributes.remove(me.attributes[ROLE_LAYER])
     me.materials.append(bpy.data.materials[SUIT_MATERIAL])
     bones = me.attributes.new('_SKIN_BONES', 'FLOAT_VECTOR', 'POINT')
     weights = me.attributes.new('_SKIN_WEIGHTS', 'FLOAT_VECTOR', 'POINT')
@@ -529,7 +412,7 @@ class Rig:
         m = {'Pelvis': root, 'Torso': torso, 'Head': head}
         for side, sx in (('L', 1), ('R', -1)):
             upper = torso @ tr(pv['UpperArm' + side] - pv['Torso']) \
-                @ rx(-p['shoulder_' + side]) @ ry(-sx * p['abduct'])  # abduct > 0: arm out from the side
+                @ rx(-p['shoulder_' + side]) @ ry(-sx * p['abduct'])  # abduct > 0: arm further out than at rest
             fore = upper @ tr(pv['Forearm' + side] - pv['UpperArm' + side]) @ rx(-p['elbow_' + side])
             thigh = root @ tr(pv['Thigh' + side] - pv['Pelvis']) @ rx(-p['hip_' + side]) @ ry(-sx * p['splay'])  # splay > 0: foot out from the middle
             shin = thigh @ tr(pv['Shin' + side] - pv['Thigh' + side]) @ rx(p['knee_' + side])
@@ -559,7 +442,7 @@ def gait(phase, hip_amp, knee_stance, knee_swing, shoulder_amp, elbow, elbow_swi
         'shoulder_L': -arm, 'shoulder_R': arm,
         'elbow_L': elbow + elbow_swing * max(0.0, -math.sin(2 * math.pi * phase)),
         'elbow_R': elbow + elbow_swing * max(0.0, math.sin(2 * math.pi * phase)),
-        'abduct': 7.0, 'splay': 2.5,
+        'abduct': 7.0 - ARM_REST_OUT_DEG, 'splay': 2.5,
         'pelvis_yaw': twist * math.sin(2 * math.pi * phase),
         'torso_yaw': -1.6 * twist * math.sin(2 * math.pi * phase),
         'lean': lean, 'breath': 0.0, 'nod': 0.0, 'look': 0.0,
@@ -573,7 +456,7 @@ def idle(phase):
     return {
         'hip_L': 0.0, 'knee_L': 3.0, 'hip_R': 0.0, 'knee_R': 3.0,
         'shoulder_L': 3.0 + 1.0 * b, 'shoulder_R': 3.0 + 1.0 * b,
-        'elbow_L': 12.0, 'elbow_R': 12.0, 'abduct': 8.0 + 0.5 * b, 'splay': 5.0,
+        'elbow_L': 12.0, 'elbow_R': 12.0, 'abduct': 8.0 - ARM_REST_OUT_DEG + 0.5 * b, 'splay': 5.0,
         'pelvis_yaw': 0.0, 'torso_yaw': 0.0, 'lean': 0.0,
         'breath': 1.2 * b, 'nod': -0.8 * b,
         # A slow look to the left and back, once per cycle.
@@ -589,18 +472,22 @@ CLIPS = {
                                  elbow=14, elbow_swing=14, lean=3, twist=5, lift=0.0)),
     'Run': (17, lambda ph: gait(ph, hip_amp=38, knee_stance=18, knee_swing=90, shoulder_amp=34,
                                 elbow=78, elbow_swing=10, lean=10, twist=8, lift=0.05)),
-    'Sit': (1, None),  # a still pose: see key_clips
+    'Sit': (1, None),  # still poses: see key_clips
+    'Rest': (1, None),
 }
 
 
 # Sit: the figure as the seated pilot, in assets/pilot.glb's frame (origin at
-# the eye point), so drawn where that model is drawn it matches it, all but the arms.
+# the eye point), so drawn where that model is drawn its head, gloves and boots match it.
 SIT_CLIP = 'Sit'
+# Rest: every part at its pivot, unrotated; the Body is stored in this pose (the skin's bind pose).
+REST_CLIP = 'Rest'
 
 
-def key_clips(parts, rig, seated_matrix):
+def key_clips(parts, rig, seated_matrix, pivots):
     scene = bpy.context.scene
     scene.render.fps = FPS
+    rest = {name: tr(pivots[name]) for name in parts}
     for ob in parts.values():
         ob.animation_data_create()
     for clip, (frames, pose) in CLIPS.items():
@@ -611,7 +498,8 @@ def key_clips(parts, rig, seated_matrix):
             ob.animation_data.action = act
             actions[name] = act
         for f in range(frames + 1):  # last frame repeats the first: a seamless loop
-            m = seated_matrix if clip == SIT_CLIP else rig.grounded(pose(f / frames))
+            m = (seated_matrix if clip == SIT_CLIP else rest if clip == REST_CLIP
+                 else rig.grounded(pose(f / frames)))
             for name, ob in parts.items():
                 loc, rot, _ = m[name].decompose()
                 ob.location = loc
@@ -624,10 +512,9 @@ def key_clips(parts, rig, seated_matrix):
             track.name = clip
             strip = track.strips.new(clip, 0, actions[name])
             strip.name = clip
-    # Rest pose (what the game draws before any clip is posed): Idle, frame 0.
-    m = rig.grounded(idle(0.0))
+    # Shown in Blender as the Body is stored: the rest pose.
     for name, ob in parts.items():
-        loc, rot, _ = m[name].decompose()
+        loc, rot, _ = rest[name].decompose()
         ob.location = loc
         ob.rotation_quaternion = rot
     scene.frame_start, scene.frame_end = 0, max(f for f, _ in CLIPS.values())
@@ -645,19 +532,18 @@ def sole_points(parts):
 
 
 def main():
-    remodel_arms()  # on this copy of pilot.blend only: it is saved as pilot_walk.blend
     joints, bones, xf = standing_skeleton()
     coll = bpy.data.collections.new('PilotStanding')
     bpy.context.scene.collection.children.link(coll)
     parts, pivots, seated_matrix = build_parts(coll, xf, joints)
-    body = build_body(coll, xf, joints)
+    body = build_body(coll, joints, parts, pivots)
     for name in RIGID_OBJECTS + ('Suit', 'EjectionSeat'):
         bpy.data.objects.remove(bpy.data.objects[name])
     rig = Rig(joints, pivots, sole_points(parts))
-    key_clips(parts, rig, seated_matrix)
+    key_clips(parts, rig, seated_matrix, pivots)
     bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND, copy=False)
     tris = sum(sum(len(p.vertices) - 2 for p in ob.data.polygons) for ob in list(parts.values()) + [body])
-    print('built', OUT_BLEND, 'parts', len(parts), 'body vertices', len(body.data.vertices), 'triangles', tris,
+    print('built', OUT_BLEND, 'parts', len(parts), 'body vertices', len(body.data.vertices), 'body triangles', len(body.data.polygons), 'triangles', tris,
           'hip', round(joints['hip_c'].z, 3), 'neck', round(joints['neck'].z, 3))
 
 
