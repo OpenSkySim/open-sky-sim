@@ -53,6 +53,7 @@ import sys
 import bpy
 import bmesh
 from mathutils import Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from walker_body import (  # noqa: E402
@@ -316,6 +317,8 @@ def bare_head(bm, names, throat):
 
 # The walker's helmet against the seated pilot's (helmeted_head).
 HELMET_SCALE = 1.15
+# The helmet's lining (helmet_lining): its inside this far off the head (m), so it rests on it.
+LINING_OFF_HEAD_M = 0.003
 
 
 def helmeted_head(bm, names, throat):
@@ -337,6 +340,51 @@ def helmeted_head(bm, names, throat):
         v.co = mid + (v.co - mid) * HELMET_SCALE
     # No hair (nor the crown under it): all above the helmet's rim, and it pokes through the helmet.
     add_bare_head(bm, names, hair=False)
+    helmet_lining(bm, names)
+
+
+def helmet_lining(bm, names):
+    """Pad the helmet inside: a lining from the shell in to the head, all round.
+
+    The helmet is a single shell, wound outward, a few centimetres clear of the head (more over
+    the crown); through the face opening and from below one looked into it, past the head. Each
+    shell corner gets a lining corner on the head, along the line from the head's middle out to
+    it (the head with its hair, the crown's shape under the helmet, though the hair itself is
+    left out), the lining wound the other way round, facing the head; and where the shell ends
+    (its rim, the face opening's edge) a band closes the gap from shell to lining."""
+    helmet = names.index('VEHICLE_PILOT_HELMET')
+    if 'VEHICLE_PLANE_INTERIOR' not in names:
+        names.append('VEHICLE_PLANE_INTERIOR')
+    pad = names.index('VEHICLE_PLANE_INTERIOR')
+    faces = [f for f in bm.faces if f.material_index == helmet]
+    corners, polys = [], []
+    for c, _mat in bare_head_faces(True):
+        polys.append(list(range(len(corners), len(corners) + len(c))))
+        corners.extend(c)
+    head = BVHTree.FromPolygons(corners, polys)
+    lo = Vector([min(c[i] for c in corners) for i in range(3)])
+    hi = Vector([max(c[i] for c in corners) for i in range(3)])
+    middle = (lo + hi) / 2
+    inner = {}
+    for v in {v for f in faces for v in f.verts}:
+        out = v.co - middle
+        hit, _n, _i, _d = head.ray_cast(middle, out.normalized(), out.length)
+        # A shell corner the head does not reach toward (none should be) keeps the lining at it.
+        on = hit + out.normalized() * LINING_OFF_HEAD_M if hit else v.co.copy()
+        inner[v] = bm.verts.new(on)
+    for f in faces:
+        lining = bm.faces.new([inner[v] for v in reversed(f.verts)])
+        lining.material_index = pad
+    shell = set(faces)
+    for f in faces:
+        for e in f.edges:
+            if sum(1 for g in e.link_faces if g in shell) != 1:
+                continue
+            # The shell runs a -> b along this face; the band runs back along it, b -> a.
+            loop = next(l for l in f.loops if l.edge == e)
+            a, b = loop.vert, loop.link_loop_next.vert
+            band = bm.faces.new([b, a, inner[a], inner[b]])
+            band.material_index = pad
 
 
 def add_bare_head(bm, names, hair=True):
