@@ -327,9 +327,11 @@ export class ModelManager {
                         // The pilot figure is placed under the canopy glass (pilotFit.ts).
                         obj.userData.glass = true;
                     } else {
+                        // '_prop' after it: furniture, never cut away (see propColorName).
+                        const prop = ModelManager.propColorName(matName);
                         // 'IN' ahead of a colour name: under artificial light (see interiorColorName).
-                        const interior = ModelManager.interiorColorName(matName);
-                        const colorName = interior ?? matName;
+                        const interior = ModelManager.interiorColorName(prop ?? matName);
+                        const colorName = interior ?? prop ?? matName;
                         const glow = ModelManager.glowColorFor(colorName);
                         const rawColor = glow ?? ModelManager.rawColorFor(colorName);
                         let category = rawColor
@@ -349,7 +351,7 @@ export class ModelManager {
                             depthWrite: shouldDepthWrite(isFlat, category),
                             // Hide kuz hull below sea level (opaque water alone cannot occlude it).
                             ...(isKuzModel && !isFlat ? { clipBelowY: 0.05 } : {}),
-                            cutaway: isKuzModel,
+                            cutaway: isKuzModel && prop === undefined,
                             interior: interior !== undefined,
                         });
                         // Mod imports and textured scenery often need both sides
@@ -554,6 +556,17 @@ export class ModelManager {
                 }
             }
         }
+    }
+
+    /**
+     * '<colour name>_prop': free-standing furniture (the ready room's chairs,
+     * tables, urn), drawn whole by the on-foot cutaway (cutaway.ts) rather
+     * than sliced with the walls when it stands in front of the camera. The
+     * name without the suffix, or undefined.
+     */
+    private static propColorName(name: string): string | undefined {
+        const m = /^(.+)_prop$/.exec(name);
+        return m ? m[1] : undefined;
     }
 
     /**
