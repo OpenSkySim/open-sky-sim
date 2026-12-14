@@ -118,24 +118,26 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         assert.ok(surface.floorAt(20, 0, 20) - surface.floorAt(-20, 0, 20) > 0.3, 'the model lists to port');
     });
 
-    it('stands on the hangar floor, the gangway and the ready room floor', () => {
+    it('stands on the hangar floor, the corridor and the ready room floor', () => {
         assert.ok(Math.abs(surface.floorAt(10, 2, 4.2) - 4.2) < 0.01, 'hangar');
-        assert.ok(Math.abs(surface.floorAt(20, 11, 8) - 8) < 0.01, 'gangway');
+        assert.ok(Math.abs(surface.floorAt(19.1, 9, 8) - 8) < 0.01, 'corridor at the stair head');
+        assert.ok(Math.abs(surface.floorAt(21.5, 11, 8) - 8) < 0.01, 'corridor to the ready room');
         assert.ok(Math.abs(surface.floorAt(29, 15, 8) - 8) < 0.01, 'ready room');
         // The doors' coamings, stepped over: 0.25 m up.
         assert.ok(Math.abs(surface.floorAt(18.35, 2, 4.2) - 4.45) < 0.02, 'hangar door coaming');
         assert.ok(Math.abs(surface.floorAt(23.8, 11, 8) - 8.25) < 0.02, 'ready room door coaming');
         assert.ok(Math.abs(surface.floorAt(30.4, 22, 10.5) - (8 + 12 * (13.94 - 8) / 30)) < 0.01, 'trunk stair, the 12th step');
-        assert.ok(Math.abs(surface.floorAt(28, 25, 14) - 13.94) < 0.05, 'vestibule, on the deck');
+        assert.ok(Math.abs(surface.floorAt(28, 28.5, 14) - 13.94) < 0.05, 'island corridor, on the deck');
         assert.ok(Math.abs(surface.floorAt(26.0, 28.5, 14) - 14.15) < 0.03, 'island door coaming');
     });
 
-    // Through the starboard door at z 2, up the stair along the hull side, along
-    // the gangway and through the hull side into the room in the sponson.
+    // Through the starboard door at z 2, up the stair in the shaft along the
+    // hangar's wall, along the corridor and through the hull side into the room
+    // in the sponson.
     const UP_FROM_HANGAR: [number, number][] = [
-        [16, 2], [19.5, 2], [23.05, 2.6],   // through the door onto the landing, to the stair foot
-        [23.05, 8.6],                        // up the stair, aft
-        [22.5, 11], [25.4, 11.3],            // along the gangway, through the ready room door
+        [16, 2], [19.1, 2],                  // through the door onto the landing, at the stair foot
+        [19.1, 8.6], [19.1, 11],             // up the stair, aft, on to the corridor's turn
+        [24.5, 11], [25.4, 11.3],            // along the corridor, through the ready room door
         [25.4, 15],                          // into the room, by the door aisle
     ];
 
@@ -156,7 +158,7 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         // where the game has the pilot board (about there; it depends on the model).
         const board: [number, number] = [slot.x - 4.1, slot.z - 5.1];
         const route: [number, number][] = [
-            [25.4, 11.3], [22.5, 11], [23.05, 8.6], [23.05, 2.6], [19.5, 2], [16, 2], board,
+            [25.4, 11.3], [24.5, 11], [19.1, 11], [19.1, 8.6], [19.1, 2], [16, 2], board,
         ];
         assert.ok(follow(c, route, 150), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 4.2) < 0.01, `on the hangar floor: y ${c.y}`);
@@ -171,11 +173,11 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
     });
 
     // Out of the ready room's aft door, up the trunk through the deck into the
-    // island's base, and out of its door onto the flight deck.
+    // island's base, across its corridor and out of its door onto the flight deck.
     const UP_TO_DECK: [number, number][] = [
         [30.4, 16.8], [30.4, 18.8],          // to the aft door, through it onto the trunk's landing
         [30.4, 26.9],                        // up the stair, aft, to the deck
-        [30.4, 28.5], [27.0, 28.5],          // across the vestibule to the island's door
+        [30.4, 28.5], [27.0, 28.5],          // across the corridor to the island's door
         [22.0, 28.5],                        // through it, out onto the flight deck
     ];
 
@@ -219,31 +221,32 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         assert.ok(Math.abs(c.y - 8) < 0.01, `back in the ready room: y ${c.y}`);
     });
 
-    it('keeps the pilot out of the open hatch in the island', () => {
+    it('keeps the pilot in the island\'s corridor', () => {
         const c = pilot();
-        // In the vestibule beside the hatch, walking outboard into its rail.
-        c.place(28.0, 22.0, Math.PI / 2, 13.94);
+        // In the corridor, walking forward into its wall (the island's base past it is closed).
+        c.place(28.0, 28.5, Math.PI, 13.94);
         for (let t = 0; t < 3; t += DT) c.update(DT, { forward: 1, turn: 0, run: false });
-        assert.ok(c.x < 29.6 && Math.abs(c.y - 13.95) < 0.1, `held at the hatch: ${c.x}, ${c.y}`);
+        assert.ok(c.z > 27.5 && Math.abs(c.y - 13.95) < 0.1, `held by the wall: ${c.z}, ${c.y}`);
     });
 
     it('goes through a round door a little off its middle, as a player steers', () => {
         for (const off of [-0.3, 0.3]) {
             const c = pilot();
-            c.place(23.05, 2 + off, -Math.PI / 2, 4.2);
+            c.place(19.4, 2 + off, -Math.PI / 2, 4.2);
             assert.ok(follow(c, [[16, 2 + off]], 20), `off ${off}: stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         }
     });
 
-    it('keeps the pilot off the gangway edge and out of the chairs', () => {
+    it('keeps the pilot in the niche\'s corridor and out of the chairs', () => {
         const c = pilot();
-        // On the gangway beside the stair head, walking forward off its edge: the drop stops them.
-        c.place(20, 9, Math.PI, 8);
+        // In the corridor to the ready room, walking forward into its wall.
+        c.place(21.5, 11, Math.PI, 8);
         for (let t = 0; t < 3; t += DT) c.update(DT, { forward: 1, turn: 0, run: false });
-        assert.ok(c.z > 7.95 && Math.abs(c.y - 8) < 0.01, `held at the edge: ${c.z}, ${c.y}`);
+        assert.ok(c.z > 10.2 && Math.abs(c.y - 8) < 0.01, `held by the wall: ${c.z}, ${c.y}`);
         // In the door aisle, walking into the side of a row of chairs.
         c.place(25.2, 8.2, Math.PI / 2, 8);
         for (let t = 0; t < 4; t += DT) c.update(DT, { forward: 1, turn: 0, run: false });
         assert.ok(c.x < 26.0, `stopped by the end chair: ${c.x}`);
     });
+
 });
