@@ -1,7 +1,7 @@
 import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
 import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
-import { CUTAWAY_PARS_FRAGMENT, cutawayFragment } from './cutaway';
+import { CUTAWAY_PARS_FRAGMENT } from './cutaway';
 
 export const ConstantFragProgram: string = `
   precision highp float;
@@ -38,7 +38,7 @@ ${CUTAWAY_PARS_FRAGMENT}
       discard;
     }
     // Indoors on foot: not between the camera and the pilot (see cutaway.ts).
-${cutawayFragment('vHazeRay')}
+    float cutRim = cutaway(vHazeRay);
     vec3 diffuse;
     if (shadingType == 0) {
       if (shade > 0.9) {
@@ -56,7 +56,7 @@ ${cutawayFragment('vHazeRay')}
       // authored tones are the whole look, and warming them would break it.
       diffuse = TONE_PRIMARY * vLight;
     }
-    gl_FragColor = vec4(hazed(diffuse, vHazeRay), 1.0);
+    gl_FragColor = vec4(cutRim > 0.5 ? CUT_RIM_COLOR : hazed(diffuse, vHazeRay), 1.0);
 ${LOG_DEPTH_FRAGMENT}
   }
 `;

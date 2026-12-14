@@ -70,16 +70,22 @@ export class PilotGait {
 
     constructor(private readonly durations: PilotClipDurations) { }
 
-    /** Advance by `delta` (s) at ground speed `speedMps`; returns the clip poses (reused array). */
-    update(delta: number, speedMps: number): readonly ClipPose[] {
-        const speed = Math.max(0, speedMps);
+    /**
+     * Advance by `delta` (s) at ground speed `speedMps`; returns the clip
+     * poses (reused array). On a stair the pace is slower (`speedScale` of
+     * the flat floor's, so the gait is as it would be at speedMps /
+     * speedScale) and the stride `strideScale` of its usual length.
+     */
+    update(delta: number, speedMps: number, strideScale = 1, speedScale = 1): readonly ClipPose[] {
+        const ground = Math.max(0, speedMps);
+        const speed = ground / Math.max(speedScale, 1e-3);
         const { idle, walk, run } = pilotGaitWeights(speed);
         const stride = PILOT_WALK_STRIDE_M + (PILOT_RUN_STRIDE_M - PILOT_WALK_STRIDE_M) * run / Math.max(walk + run, 1e-9);
         // Walking slower than the walk clip shortens the step, not just the pace.
         const pace = speed / PILOT_WALK_SPEED_MPS;
-        const strideNow = speed < PILOT_WALK_SPEED_MPS ? stride * (0.5 + 0.5 * pace) : stride;
+        const strideNow = (speed < PILOT_WALK_SPEED_MPS ? stride * (0.5 + 0.5 * pace) : stride) * strideScale;
         if (speed >= STAND_SPEED_MPS) {
-            this.phase = (this.phase + delta * speed / strideNow) % 1;
+            this.phase = (this.phase + delta * ground / strideNow) % 1;
         }
         this.idleTime = (this.idleTime + delta) % Math.max(this.durations.idle, 1e-9);
         this.poses[0].time = this.idleTime;

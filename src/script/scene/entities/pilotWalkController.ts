@@ -12,6 +12,7 @@
  * sticking to it.
  */
 import { PILOT_RUN_SPEED_MPS, PILOT_WALK_SPEED_MPS } from './pilotWalk';
+import { stairShare, stairSpeedScale } from './pilotStairs';
 
 /** Highest step the pilot takes in stride (m): a kerb, a low step. */
 export const WALK_MAX_STEP_UP_M = 0.4;
@@ -25,6 +26,8 @@ const ACCEL_MPS2 = 6;
 const TURN_RATE_RAD_S = 150 * Math.PI / 180;
 /** Longest single move checked against the ground (m); longer frames are split. */
 const MAX_SUBSTEP_M = 0.1;
+/** The floor's grade is measured this far ahead of and behind the pilot (m). */
+const GRADE_PROBE_M = 0.6;
 /** Kept between the pilot's centre and an obstacle box (m). */
 export const WALK_BODY_RADIUS_M = 0.3;
 
@@ -69,6 +72,8 @@ export class PilotWalkController {
     speed = 0;
     /** Set when the last update could not go where it was asked. */
     blocked = false;
+    /** The floor's rise per metre along the heading here (a stair's ~0.7), from the last update. */
+    grade = 0;
 
     constructor(private readonly world: WalkWorld) { }
 
@@ -80,6 +85,7 @@ export class PilotWalkController {
         this.heading = heading;
         this.speed = 0;
         this.blocked = false;
+        this.grade = this.gradeHere();
     }
 
     /** Ground speed (m/s), whichever way: what the gait plays at. */
@@ -93,9 +99,11 @@ export class PilotWalkController {
         this.heading = wrapAngle(this.heading + turn * TURN_RATE_RAD_S * delta);
 
         const forward = clamp(intent.forward, -1, 1);
-        const target = forward >= 0
+        // A stair is taken more slowly, a tread at a time.
+        const stair = stairSpeedScale(stairShare(this.grade));
+        const target = stair * (forward >= 0
             ? forward * (intent.run ? PILOT_RUN_SPEED_MPS : PILOT_WALK_SPEED_MPS)
-            : forward * BACK_SPEED_MPS;
+            : forward * BACK_SPEED_MPS);
         const dv = ACCEL_MPS2 * delta;
         this.speed += clamp(target - this.speed, -dv, dv);
 
@@ -116,6 +124,21 @@ export class PilotWalkController {
         // Follow the ground where we stand (it may move or stream in finer).
         const h = this.world.groundAt(this.x, this.z, this.y);
         if (Number.isFinite(h)) this.y = h;
+        this.grade = this.gradeHere();
+    }
+
+    /**
+     * The floor's rise per metre along the heading, from GRADE_PROBE_M behind
+     * to as far ahead. A wall, an edge or no floor there (more than a step
+     * off) counts as level: it is not a slope.
+     */
+    private gradeHere(): number {
+        const dx = Math.sin(this.heading) * GRADE_PROBE_M;
+        const dz = Math.cos(this.heading) * GRADE_PROBE_M;
+        const level = (h: number) => (Number.isFinite(h) && Math.abs(h - this.y) <= WALK_MAX_STEP_UP_M ? h : this.y);
+        const ahead = level(this.world.groundAt(this.x + dx, this.z + dz, this.y));
+        const behind = level(this.world.groundAt(this.x - dx, this.z - dz, this.y));
+        return (ahead - behind) / (2 * GRADE_PROBE_M);
     }
 
     /** Rise per metre from here toward (x, z), over SLOPE_PROBE_M, past any kerb at the near end. */

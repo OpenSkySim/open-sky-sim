@@ -112,6 +112,11 @@ export interface TerrainMaterialSpec {
 
 type SceneMaterialMeshProperties = {
     type: SceneMaterialPrimitiveType.MESH;
+    /**
+     * Cut away between the camera and the pilot on foot (cutaway.ts): the
+     * ship's walls, decks and fittings, lit or flat, never the pilot.
+     */
+    cutaway?: boolean;
 } & (
         {
             shaded: true;
@@ -122,11 +127,6 @@ type SceneMaterialMeshProperties = {
              * ship hull below the waterline. Omit / undefined = no clip.
              */
             clipBelowY?: number;
-            /**
-             * Cut away between the camera and the pilot on foot (cutaway.ts):
-             * the ship's walls, decks and fittings, not the pilot.
-             */
-            cutaway?: boolean;
             /**
              * Colour each vertex from this table by its `tone` attribute
              * instead of from `category`: meshes in many palette colours share
@@ -761,8 +761,6 @@ export class SceneMaterialManager implements KernelTask {
                         ? properties.clipBelowY
                         : -1e30,
                 },
-                // Shared by reference when cut away, like the sun's.
-                ...(properties.cutaway ? CUTAWAY_UNIFORMS : noCutawayUniforms()),
                 ...(properties.terrain ? this.buildTerrainUniforms(properties.terrain) : {}),
                 ...(properties.vertexTones ? this.buildVertexToneUniforms(properties.vertexTones) : {}),
                 ...(properties.prominenceCut ? {
@@ -773,7 +771,10 @@ export class SceneMaterialManager implements KernelTask {
                 vCameraPos: { value: new THREE.Vector3() },
                 vCameraNormal: { value: new THREE.Vector3() },
                 vCameraD: { value: 0 }
-            }
+            },
+            // Shared by reference when cut away, like the sun's.
+            ...(properties.type === SceneMaterialPrimitiveType.MESH && properties.cutaway
+                ? CUTAWAY_UNIFORMS : noCutawayUniforms()),
         };
     }
 

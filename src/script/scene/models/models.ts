@@ -10,6 +10,10 @@ import { aircraftPackStore, isPackUrl, parsePackUrl } from '../../state/aircraft
 import { SHADOW_ALPHA_DITHER, SHADOW_RENDER_ORDER } from '../entities/aircraftShadow';
 
 
+/** The see-through figure's colour, and how much of it the stipple leaves out (xrayMaterial). */
+const XRAY_COLOR = '#9fe0a0';
+const XRAY_DITHER = 0.5;
+
 export interface ModelLodLevel {
     flats: THREE.Object3D[];
     volumes: THREE.Object3D[];
@@ -266,6 +270,14 @@ export class ModelManager {
                 }
                 obj.matrix.copy(obj.matrixWorld);
                 obj.matrix.decompose(obj.position, obj.quaternion, obj.scale);
+                if (isShadowModel && obj.position.y !== 0) {
+                    // A shadow lies where it is placed (aircraftShadow.ts): builders
+                    // that shift every node by the airframe's origin (lp_yak44 +0.84 m,
+                    // lp_ka29 -1.48 m) leave it hovering or sunk under the ground.
+                    // Keep the planform's x/z, drop the height.
+                    obj.position.y = 0;
+                    obj.matrix.compose(obj.position, obj.quaternion, obj.scale);
+                }
                 obj.matrixAutoUpdate = true;
 
                 obj.geometry.computeBoundingBox();
@@ -336,7 +348,8 @@ export class ModelManager {
                             shaded: !isFlat && glow === undefined,
                             depthWrite: shouldDepthWrite(isFlat, category),
                             // Hide kuz hull below sea level (opaque water alone cannot occlude it).
-                            ...(isKuzModel && !isFlat ? { clipBelowY: 0.05, cutaway: true } : {}),
+                            ...(isKuzModel && !isFlat ? { clipBelowY: 0.05 } : {}),
+                            cutaway: isKuzModel,
                             interior: interior !== undefined,
                         });
                         // Mod imports and textured scenery often need both sides
@@ -503,6 +516,33 @@ export class ModelManager {
         const m = /^(#[0-9a-fA-F]{6})(?:_2s)?$/.exec(name);
         return m ? m[1] : undefined;
     }
+
+    /**
+     * A see-through tint for a figure hidden behind something (the pilot on
+     * foot, pilotWalker.ts): drawn only where something nearer already is, as
+     * a flat stipple, the same colour whatever the light. Both sides of every
+     * face, and stippled rather than blended: however many layers of the
+     * figure overlap, a pixel is the tint or not, so it reads as one
+     * silhouette with nothing of its inside showing. One, shared.
+     */
+    xrayMaterial(): THREE.Material {
+        if (!this.xray) {
+            const m = this.materials.build({
+                type: SceneMaterialPrimitiveType.MESH,
+                category: PaletteCategory.VEHICLE_PILOT_HELMET,
+                rawColor: XRAY_COLOR,
+                shaded: false,
+                depthWrite: false,
+                alphaDither: XRAY_DITHER,
+            });
+            m.depthFunc = THREE.GreaterDepth;
+            m.side = THREE.DoubleSide;
+            this.xray = m;
+        }
+        return this.xray;
+    }
+
+    private xray: THREE.Material | undefined;
 
     /** Every material of a loaded model under artificial light, or back under the sun. */
     setInterior(model: Model, interior: boolean): void {

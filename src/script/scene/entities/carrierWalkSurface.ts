@@ -99,8 +99,9 @@ export class CarrierWalkSurface {
      * The floor a pilot whose feet are at `fromY` stands on at (x, z): the
      * highest flat face no more than a step above `fromY`, if there is room
      * to stand on it. NaN where there is none (off the ship, under something low).
+     * With `headroom` false, under something low (a seat, a table) counts too.
      */
-    floorAt(x: number, z: number, fromY: number): number {
+    floorAt(x: number, z: number, fromY: number, headroom = true): number {
         const cell = this.floorCells.get(cellKey(Math.floor(x / CELL_M), Math.floor(z / CELL_M)));
         if (!cell) return NaN;
         const limit = fromY + WALK_MAX_STEP_UP_M + 0.01;
@@ -111,7 +112,7 @@ export class CarrierWalkSurface {
             const y = t.pa * x + t.pb * z + t.pc;
             if (y <= limit && !(y <= best)) best = y;
         }
-        if (!Number.isFinite(best)) return NaN;
+        if (!Number.isFinite(best) || !headroom) return best;
         // Room overhead: no level face just above it.
         for (const i of cell) {
             const t = this.floors[i];

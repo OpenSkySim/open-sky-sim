@@ -1,3 +1,4 @@
+import { CUTAWAY_PARS_FRAGMENT } from './cutaway';
 import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
 import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
@@ -213,9 +214,12 @@ ${BOX_COVERAGE}
 ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 ${DITHER_PARS_FRAGMENT}
+` + (flat ? CUTAWAY_PARS_FRAGMENT : '') + `
   void main() {
     vec2 screen = gl_FragCoord.xy;
 ` + (flat ? `
+    // Indoors on foot: not between the camera and the pilot (see cutaway.ts).
+    float cutRim = cutaway(vHazeRay);
     // Paint drawn as geometry gives way to its texture once a pixel is wider
     // than it can be drawn cleanly at. The larger of the two ground axes, so
     // a grazing view - where the paint is foreshortened to nothing along the
@@ -332,7 +336,7 @@ ${DITHER_PARS_FRAGMENT}
     // near enough for the sun, so it is scaled up and left to clip the way a
     // light does rather than sitting wherever the palette left it.
     diffuse *= overbright;
-    gl_FragColor = vec4(hazed(diffuse, vHazeRay), 1.0);
+    gl_FragColor = vec4(` + (flat ? `cutRim > 0.5 ? CUT_RIM_COLOR : ` : '') + `hazed(diffuse, vHazeRay), 1.0);
 #ifdef POINT_FADE
     if (vPointFade <= 0.0) {
       discard;

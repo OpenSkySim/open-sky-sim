@@ -93,8 +93,10 @@ SEATED_SOLE_Z = -1.07
 # The pelvis joint (what the pelvis part turns about) sits this far up the spine from the hips.
 WAIST_ABOVE_HIP = 0.09
 PELVIS_ABOVE_HIP = 0.03
-# The rest pose: legs straight down, the hips this far apart (m); arms straight, this far out from the sides.
+# The rest pose: legs straight, the hips this far out from the centre line (m), the ankles in closer,
+# so the feet stand close together; arms straight, this far out from the sides.
 STAND_HIP_X = 0.10
+STAND_ANKLE_X = 0.072
 ARM_REST_OUT_DEG = 6.0
 # Standing, the neck (and the head on it) sits this much higher and further forward than the seated spine puts it (m).
 NECK_RAISE_M = -0.005
@@ -159,8 +161,10 @@ def standing_skeleton():
         st['elbow_' + s] = sh + arm * L('shoulder_' + s, 'elbow_' + s)
         st['hand_' + s] = st['elbow_' + s] + arm * L('elbow_' + s, 'hand_' + s)
         st['hip_' + s] = Vector((sx * STAND_HIP_X, 0, hip_z))
-        st['knee_' + s] = Vector((sx * STAND_HIP_X, 0, knee_z))
-        st['ankle_' + s] = Vector((sx * STAND_HIP_X, 0, ankle_up))
+        # The legs lean in from the hips, straight: the knee on the line to the ankle.
+        knee_x = STAND_HIP_X + (STAND_ANKLE_X - STAND_HIP_X) * (hip_z - knee_z) / (hip_z - ankle_up)
+        st['knee_' + s] = Vector((sx * knee_x, 0, knee_z))
+        st['ankle_' + s] = Vector((sx * STAND_ANKLE_X, 0, ankle_up))
 
     xf = {}  # bone -> (rotation, seated pivot, standing pivot)
     xf['Pelvis'] = (r_torso, j['hip_c'], st['hip_c'])

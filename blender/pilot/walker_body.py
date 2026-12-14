@@ -331,17 +331,22 @@ def build_suit(j, boot_top):
     # The crotch ring's half in the order of the leg rings: outward (column 3), then toward the back.
     rings = [[cr[3], cr[4], cr[5], cr[6], crotch, cr[0], cr[1], cr[2]]]
     leg_out, leg_back = Vector((1, 0, 0)), Vector((0, 1, 0))
-    knee = j['knee_L']
+    knee, ankle = j['knee_L'], j['ankle_L']
+
+    def leg_x(z):
+        """The leg's axis at height z: straight from the hip in to the ankle."""
+        return hip.x + (ankle.x - hip.x) * (hip.z - z) / (hip.z - ankle.z)
+
     for (joint, off), r1, r2, shift in LEG_RINGS:
         z = j[joint].z + off
         inward = THIGH_IN_M * min(1.0, max(0.0, (z - knee.z) / (hip.z - 0.17 - knee.z)))
-        c = Vector((hip.x - inward, shift, z))
+        c = Vector((leg_x(z) - inward, shift, z))
         pts = limb_ring(c, leg_out, leg_back, r1, r2)
         for p in pts:
             p.x = max(p.x, THIGH_INNER_MIN_X)
         rings.append([vert(p, LEG) for p in pts])
     above, r1, r2, shift = TROUSER_CUFF
-    c = Vector((hip.x, shift, boot_top + above))
+    c = Vector((leg_x(boot_top + above), shift, boot_top + above))
     rings.append([vert(p, LEG) for p in limb_ring(c, leg_out, leg_back, r1, r2, p=CUFF_SQUARENESS)])
     for a, b in zip(rings, rings[1:]):
         tube(a, b)

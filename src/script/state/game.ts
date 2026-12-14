@@ -87,7 +87,7 @@ import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalke
 import { PilotWalkController, WalkIntent, WalkObstacle, WalkWorld } from '../scene/entities/pilotWalkController';
 import { CarrierWalkSurface } from '../scene/entities/carrierWalkSurface';
 import { ON_FOOT_LOOK_HEIGHT_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
-import { clearCutaway, setCutaway } from '../scene/materials/shaders/cutaway';
+import { CutawayShape, clearCutaway, setCutaway } from '../scene/materials/shaders/cutaway';
 import {
     bakeCollisionMeshFromModel,
     createCarrierMeshCollider,
@@ -681,13 +681,44 @@ const ON_FOOT_KEYS = new Set([
 /** Gamepad stick dead zone for walking. */
 const ON_FOOT_STICK_DEADZONE = 0.2;
 /**
- * The cutaway on foot (syncOnFootCutaway): its radius (m), and how far short
- * of the pilot's chest, towards the camera, it ends (m). Wider than the figure,
- * so a wall at their back is cut too; ending short and above the feet, so the
- * floor they stand on and the walls beside them stay.
+ * The cutaway on foot (syncOnFootCutaway), m: wide enough to clear the walls
+ * round the camera, wider there, and a good stretch of the pilot's own wall;
+ * not so high that the deck under the camera opens.
  */
-const ON_FOOT_CUT_RADIUS_M = 0.7;
-const ON_FOOT_CUT_SHORT_M = 0.5;
+const ON_FOOT_CUT_SHAPE: CutawayShape = { halfWidthAtCamera: 3.2, halfWidthAtEnd: 2.0, halfHeight: 1.1 };
+/** How far into the pilot's room, past the nearest thing in the way, the cut reaches (m). */
+const ON_FOOT_CUT_INTO_ROOM_M = 0.3;
+/**
+ * Points across the pilot the view to them is tested from (m, level, across
+ * the view): their middle and either side, so they count as hidden only when
+ * no part of them is in sight.
+ */
+const ON_FOOT_CUT_PILOT_PROBES_M = [0, -0.6, 0.6] as const;
+/**
+ * A parked aircraft to the on-foot camera (parkedAircraftShare): how high its
+ * footprint reaches over the floor, folded tails and all, and how far round
+ * it the camera keeps (m).
+ */
+const ON_FOOT_PARKED_TOP_M = 6;
+const ON_FOOT_PARKED_MARGIN_M = 0.3;
+/** Step the on-foot camera's line is walked in, looking for the hull's outside (m). */
+const ON_FOOT_HULL_STEP_M = 0.25;
+/**
+ * The hull rule never brings the on-foot camera nearer the pilot's head than
+ * this (m): a wall that close is cut away instead, and the pilot stays in view.
+ */
+const ON_FOOT_HULL_MIN_M = 2.5;
+/**
+ * Indoors the on-foot camera stops at walls, but never nearer the pilot's
+ * head than this (m): closer, the figure would fill the view (and is hidden,
+ * OnFootCameraUpdater's close-up). A wall nearer than this is cut away.
+ */
+const ON_FOOT_WALL_MIN_M = 1.5;
+/** Heights above the pilot's feet the view to them is tested at (m): ankles, waist, head. */
+const ON_FOOT_CUT_PROBE_HEIGHTS_M = [0.2, 1.0, 1.75] as const;
+/** The cutaway opens this fast when the view is blocked and closes this fast once it is clear (per second). */
+const ON_FOOT_CUT_OPEN_PER_S = 12;
+const ON_FOOT_CUT_CLOSE_PER_S = 3;
 
 /**
  * The frame the pilot on foot walks in: the scene's own, or the carrier's
@@ -2818,7 +2849,7 @@ export class Game {
             this.driveWalkerDemo(delta);
             this.updateOnFoot(delta);
             this.scene.update(delta);
-            this.syncOnFootCutaway();
+            this.syncOnFootCutaway(delta);
             this.pumpCombatSim(delta);
             this.syncBarricade(false);
             this.syncBarricadeAirframe();
@@ -8078,6 +8109,7 @@ export class Game {
     private beginOnFoot(onFoot: NonNullable<Game['onFoot']>): void {
         if (!this.onFootWalker) {
             this.onFootWalker = new PilotWalkerEntity(this.models, loadSettings().pilotHelmet);
+            this.onFootWalker.footGround = (x, z, fromY) => this.onFootFloorAt(x, z, fromY);
             this.scene.add(this.onFootWalker);
         }
         this.onFoot = onFoot;
@@ -8214,11 +8246,100 @@ export class Game {
     }
 
     /**
-     * How far along `from` → `to` (scene frame) the on-foot camera can see.
-     * All of it: on the carrier the walls, decks and fittings in the way are
-     * cut away (syncOnFootCutaway) rather than pulling the camera in to the pilot.
+     * The floor a foot of the pilot on foot stands on at (x, z), scene frame,
+     * with their body at `fromY`: the carrier's (a stair's tread) aboard,
+     * the ground elsewhere; NaN where there is none.
      */
-    private onFootCameraClear(_from: THREE.Vector3, _to: THREE.Vector3): number {
+    private onFootFloorAt(x: number, z: number, fromY: number): number {
+        const onFoot = this.onFoot;
+        const walk = this.carrierWalk;
+        if (!onFoot?.frame.onCarrier || !walk) return this.groundHeightAt(x, z);
+        const local = onFoot.frame.toLocal(this._footW.set(x, fromY, z), this._footV);
+        const floor = walk.floorAt(local.x, local.z, local.y);
+        if (!Number.isFinite(floor)) return NaN;
+        return onFoot.frame.toWorld(local.setY(floor), this._footW).y;
+    }
+
+    private readonly _footV = new THREE.Vector3();
+    private readonly _footW = new THREE.Vector3();
+
+    /**
+     * How far along `from` → `to` (scene frame) the on-foot camera may go.
+     * It stops short of a parked aircraft rather than looking out from inside
+     * one. Below decks it stays in the pilot's room: it stops at the first
+     * wall, fitting, deck or deckhead in the way, and inside the ship, not
+     * out over the sea looking in through the hull. Only a room too small to
+     * stand back in (nearer than ON_FOOT_WALL_MIN_M) lets it through a wall,
+     * which is then cut away (syncOnFootCutaway).
+     */
+    private onFootCameraClear(from: THREE.Vector3, to: THREE.Vector3): number {
+        const onFoot = this.onFoot;
+        const walk = this.carrierWalk;
+        if (!onFoot?.frame.onCarrier || !walk) return 1;
+        const a = onFoot.frame.toLocal(from, this._frameV);
+        const b = onFoot.frame.toLocal(to, this._frameW);
+        const parked = this.parkedAircraftShare(a, b, onFoot.controller.y, onFoot.obstacles);
+        if (!this.onFootWalker?.indoors) return parked;
+        const least = Math.min(1, ON_FOOT_WALL_MIN_M / Math.max(a.distanceTo(b), 1e-6));
+        const wall = Math.max(least, walk.clearShare(a.x, a.y, a.z, b.x, b.y, b.z));
+        return Math.min(parked, wall, this.insideHullShare(a, b, walk));
+    }
+
+    /**
+     * How far along a carrier-local line the camera may go before it is in a
+     * parked aircraft: its footprint (the first is the pilot's own aircraft,
+     * which the camera looks over instead: aircraftTopOver), up to
+     * ON_FOOT_PARKED_TOP_M over the pilot's floor at `floorY`.
+     */
+    private parkedAircraftShare(a: THREE.Vector3, b: THREE.Vector3, floorY: number, obstacles: readonly WalkObstacle[]): number {
+        let best = 1;
+        for (let i = 1; i < obstacles.length; i++) {
+            const o = obstacles[i];
+            const s = Math.sin(o.heading), c = Math.cos(o.heading);
+            // Both ends into the footprint's frame: along its length, across it.
+            const ax = a.x - o.x, az = a.z - o.z, bx = b.x - o.x, bz = b.z - o.z;
+            const along0 = ax * s + az * c, along1 = bx * s + bz * c;
+            const across0 = ax * c - az * s, across1 = bx * c - bz * s;
+            const hl = o.halfLength + ON_FOOT_PARKED_MARGIN_M, hw = o.halfWidth + ON_FOOT_PARKED_MARGIN_M;
+            const top = floorY + ON_FOOT_PARKED_TOP_M;
+            // Slab clipping on the three axes: where the line is inside all of them.
+            let t0 = 0, t1 = best;
+            for (const [p0, p1, lo, hi] of [
+                [along0, along1, -hl, hl], [across0, across1, -hw, hw], [a.y, b.y, -Infinity, top],
+            ] as const) {
+                const d = p1 - p0;
+                if (Math.abs(d) < 1e-9) {
+                    if (p0 < lo || p0 > hi) { t0 = 1; t1 = 0; break; }
+                    continue;
+                }
+                let u0 = (lo - p0) / d, u1 = (hi - p0) / d;
+                if (u0 > u1) [u0, u1] = [u1, u0];
+                t0 = Math.max(t0, u0);
+                t1 = Math.min(t1, u1);
+                if (t0 > t1) break;
+            }
+            // Starting inside it (the pilot under its wing): no way round, so not a stop.
+            if (t0 <= t1 && t0 > 0) best = Math.min(best, t0);
+        }
+        return best;
+    }
+
+    /**
+     * How far along a carrier-local line it stays under a deck or deckhead:
+     * inside the ship, not out under open sky. Never less than
+     * ON_FOOT_HULL_MIN_M from its start: a hull wall that close is cut away.
+     */
+    private insideHullShare(a: THREE.Vector3, b: THREE.Vector3, walk: CarrierWalkSurface): number {
+        const length = a.distanceTo(b);
+        const steps = Math.max(1, Math.ceil(length / ON_FOOT_HULL_STEP_M));
+        const least = Math.min(1, ON_FOOT_HULL_MIN_M / Math.max(length, 1e-6));
+        for (let i = 1; i <= steps; i++) {
+            const u = i / steps;
+            const x = a.x + (b.x - a.x) * u;
+            const y = a.y + (b.y - a.y) * u;
+            const z = a.z + (b.z - a.z) * u;
+            if (!Number.isFinite(walk.ceilingAbove(x, z, y))) return Math.max(least, (i - 1) / steps);
+        }
         return 1;
     }
 
@@ -8226,24 +8347,81 @@ export class Game {
      * On foot on the carrier, the ship is not drawn between the camera and the
      * pilot (cutaway.ts): a capsule from the camera to just short of their
      * chest, wide enough for the figure, so a wall, a deck or the hull between
-     * never hides them. Off elsewhere.
+     * never hides them. Only while they are wholly hidden: a chair or a rail
+     * that hides part of them stays (their outline shows through it, the
+     * walker's see-through copy). The hole opens quickly when a wall comes
+     * between and closes gently once it is past, so open rooms and the flight
+     * deck are drawn whole. Off elsewhere.
      */
-    private syncOnFootCutaway(): void {
+    private syncOnFootCutaway(delta: number): void {
         const w = this.onFootWalker;
         if (this.view !== PlayerViewState.ON_FOOT || !this.onFoot?.frame.onCarrier || !w) {
+            this.cutOpen = 0;
             clearCutaway();
             return;
         }
         const cam = this.playerCamera.main.position;
-        const end = this._cutEnd.set(w.position.x, w.position.y + ON_FOOT_LOOK_HEIGHT_M, w.position.z);
-        const toCam = this._cutDir.subVectors(cam, end);
+        const nearest = this.onFootNearestBlock(cam, w.position);
+        const target = Number.isFinite(nearest) ? 1 : 0;
+        // The room's edge: kept while the hole closes, so it shrinks where it stood.
+        if (target === 1) this.cutBack = Math.max(nearest - ON_FOOT_CUT_INTO_ROOM_M, 0.05);
+        const rate = target > this.cutOpen ? ON_FOOT_CUT_OPEN_PER_S : ON_FOOT_CUT_CLOSE_PER_S;
+        this.cutOpen += (target - this.cutOpen) * (1 - Math.exp(-rate * delta));
+        if (target === 0 && this.cutOpen < 0.01) this.cutOpen = 0;
+        // From the camera to just inside the pilot's room, on the line to their chest.
+        const chest = this._cutChest.set(w.position.x, w.position.y + ON_FOOT_LOOK_HEIGHT_M, w.position.z);
+        const toCam = this._cutDir.subVectors(cam, chest);
         const d = toCam.length();
-        end.addScaledVector(toCam, Math.min(ON_FOOT_CUT_SHORT_M, d) / Math.max(d, 1e-6));
-        setCutaway(cam, end, ON_FOOT_CUT_RADIUS_M);
+        const end = this._cutEnd.copy(chest).addScaledVector(toCam, Math.min(this.cutBack, d) / Math.max(d, 1e-6));
+        setCutaway(cam, end, ON_FOOT_CUT_SHAPE, this.cutOpen, chest);
     }
 
+    /**
+     * How far from the pilot (m) the nearest bit of the ship stands between
+     * them and the camera, when it hides them wholly; Infinity while any of
+     * them is in sight. Lines out from their ankles, waist and head (and
+     * either side of them) to the camera, each tested against the carrier's
+     * walls, floors and ceilings (carrier-local): all must be blocked. The
+     * first thing met going out from the pilot is the edge of their room.
+     */
+    private onFootNearestBlock(cam: THREE.Vector3, feet: THREE.Vector3): number {
+        const onFoot = this.onFoot;
+        const walk = this.carrierWalk;
+        if (!onFoot || !walk) return Infinity;
+        // Across the view, level, and the camera's side of the pilot.
+        const side = this._cutSide.set(cam.z - feet.z, 0, feet.x - cam.x);
+        if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+        side.normalize();
+        const b = onFoot.frame.toLocal(cam, this._cutCam);
+        let nearest = Infinity;
+        for (const beside of ON_FOOT_CUT_PILOT_PROBES_M) {
+            for (const h of ON_FOOT_CUT_PROBE_HEIGHTS_M) {
+                const from = this._cutDir.set(feet.x, feet.y + h, feet.z).addScaledVector(side, beside);
+                const a = onFoot.frame.toLocal(from, this._cutTo);
+                // Beside them only if in their room: not past a wall they stand by.
+                if (beside !== 0) {
+                    const mid = onFoot.frame.toLocal(this._cutDir.set(feet.x, feet.y + h, feet.z), this._cutMid);
+                    if (walk.clearShare(mid.x, mid.y, mid.z, a.x, a.y, a.z) < 1) continue;
+                }
+                const share = walk.clearShare(a.x, a.y, a.z, b.x, b.y, b.z);
+                // Some of them in sight: nothing to cut.
+                if (share >= 1) return Infinity;
+                nearest = Math.min(nearest, share * Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z));
+            }
+        }
+        return nearest;
+    }
+
+    /** How open the cutaway is, 0..1, and how far short of the pilot's chest it ends (m) (syncOnFootCutaway). */
+    private cutOpen = 0;
+    private cutBack = 0;
     private readonly _cutEnd = new THREE.Vector3();
+    private readonly _cutChest = new THREE.Vector3();
     private readonly _cutDir = new THREE.Vector3();
+    private readonly _cutCam = new THREE.Vector3();
+    private readonly _cutSide = new THREE.Vector3();
+    private readonly _cutTo = new THREE.Vector3();
+    private readonly _cutMid = new THREE.Vector3();
 
     private readonly _walkIntent: WalkIntent = { forward: 0, turn: 0, run: false };
 
@@ -8279,6 +8457,7 @@ export class Game {
         onFoot.frame.toWorld(this._frameV.set(c.x, c.y, c.z), w.position);
         w.heading = c.heading + onFoot.frame.yaw();
         w.speedMps = c.groundSpeed;
+        w.grade = c.grade;
         w.indoors = onFoot.frame.onCarrier && kuzIndoors(c.x, c.y, c.z);
         if (c.groundSpeed < 0.05 && this.onFootHintUntil < performance.now()) {
             const ladder = this.ladderPoint(onFoot.obstacle, onFoot.frame, this._ladder);
@@ -9038,7 +9217,8 @@ export class Game {
             if (x !== undefined && z !== undefined) c.place(x, z, heading ?? c.heading, y);
             return {
                 onCarrier: f.frame.onCarrier, local: [c.x, c.y, c.z], heading: c.heading, blocked: c.blocked,
-                indoors: this.onFootWalker?.indoors,
+                indoors: this.onFootWalker?.indoors, hidden: this.onFootWalker?.hidden, cutOpen: this.cutOpen, cutBack: this.cutBack,
+                feet: this.onFootWalker?.debugFeet().ankles.map(a => [a[1], this.onFootFloorAt(a[0], a[2], a[1] + 0.3)]),
                 walker: this.onFootWalker?.position.toArray(), obstacles: f.obstacles.length,
                 board: f.toHangarRun && this.hangarBoardingPoint(this._ladder) ? this._ladder.toArray() : undefined,
                 camera: this.playerCamera.main.position.toArray(),
