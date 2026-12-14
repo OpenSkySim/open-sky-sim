@@ -87,7 +87,7 @@ import { CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene
 import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalker';
 import { PilotWalkController, WalkIntent, WalkObstacle, WalkWorld } from '../scene/entities/pilotWalkController';
 import { CarrierWalkSurface } from '../scene/entities/carrierWalkSurface';
-import { ON_FOOT_AIM_HEIGHT_M, ON_FOOT_LOOK_HEIGHT_M, ON_FOOT_MIN_BEHIND_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
+import { ON_FOOT_AIM_HEIGHT_M, ON_FOOT_LOOK_HEIGHT_M, ON_FOOT_MIN_BEHIND_M, ON_FOOT_NEAR_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
 import { CutawayShape, clearCutaway, setCutaway } from '../scene/materials/shaders/cutaway';
 import {
     bakeCollisionMeshFromModel,
@@ -6801,6 +6801,11 @@ export class Game {
         this.resetOrbit();
         this.setCockpitPadlock(false);
         restoreMainCameraParameters(this.playerCamera.main);
+        // A URL can put it anywhere, a ready room among the chairs included: the
+        // flight views' 2 m near plane would slice off whatever stands closer
+        // (a chair drawn as its own inside, the floor gone). The on-foot one.
+        this.playerCamera.main.near = ON_FOOT_NEAR_M;
+        this.playerCamera.main.updateProjectionMatrix();
         this.fixedCameraUpdater.setPose(this.cameraRouteWorld(route), route.headingDeg, route.pitchDeg);
         this.view = PlayerViewState.FIXED;
         this.player.exteriorView = true;
