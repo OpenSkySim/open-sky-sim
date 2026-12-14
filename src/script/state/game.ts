@@ -2907,8 +2907,10 @@ export class Game {
             }
             this.advanceCarrier(delta);
             this.syncCarrierSystems();
-            // A pilot on foot on the carrier goes along with it, even standing still.
+            // A pilot on foot on the carrier goes along with it, even standing still;
+            // and the pilots aboard stand at their spots, seen from a URL's camera too.
             this.syncOnFootWalker();
+            this.syncCrew();
             this.scene.update(delta);
             // A flight paused under the map waits whole: its AI too.
             if (!(this.mapView && this.mapReturn?.state === GameState.PLAYER)) {
@@ -8266,7 +8268,8 @@ export class Game {
             walker.speedMps = 0;
             walker.grade = 0;
             walker.indoors = kuzIndoors(spot.x, spot.y, spot.z);
-            walker.enabled = this.state === GameState.PLAYER && walker.position.distanceTo(camera) < CREW_SHOWN_WITHIN_M;
+            // In flight, or from a URL's camera (or behind the menus): wherever the camera is near.
+            walker.enabled = walker.position.distanceTo(camera) < CREW_SHOWN_WITHIN_M;
         }
     }
 
