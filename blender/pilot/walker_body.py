@@ -77,8 +77,9 @@ def limb_ring(centre, e1, e2, r1, r2, p=LIMB_SQUARENESS):
 # Torso rings: (name, height from (joint, offset), half width, front depth, back depth, centre y).
 # The collar's centre y is from collar_base's (the suit's neck), the others' from the body's axis (y = 0).
 TORSO_RINGS = (
-    ('crotch', ('hip_c', -0.06), 0.184, 0.112, 0.130, 0.008),  # the seat's fullness too
-    ('waist', ('hip_c', 0.13), 0.178, 0.118, 0.108, 0.005),
+    # The crotch and waist as wide as the thighs' tops (build_walker.py's STAND_HIP_X).
+    ('crotch', ('hip_c', -0.06), 0.169, 0.112, 0.130, 0.008),  # the seat's fullness too
+    ('waist', ('hip_c', 0.13), 0.168, 0.118, 0.108, 0.005),
     # The chest, shoulders and shoulder tops as wide as the arms hanging from them
     # (build_walker.py's SHOULDER_OUT_M); the chest not under the waist's width.
     ('chest', ('shoulder_L', -0.19), 0.165, 0.140, 0.115, 0.012),

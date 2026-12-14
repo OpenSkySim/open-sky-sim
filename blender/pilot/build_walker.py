@@ -95,9 +95,10 @@ SEATED_SOLE_Z = -1.07
 # The pelvis joint (what the pelvis part turns about) sits this far up the spine from the hips.
 WAIST_ABOVE_HIP = 0.09
 PELVIS_ABOVE_HIP = 0.03
-# The rest pose: legs straight, the hips this far out from the centre line (m), the ankles in closer,
-# so the feet stand close together; arms straight, this far out from the sides.
-STAND_HIP_X = 0.10
+# The rest pose: legs straight, the hips this far out from the centre line (m), the ankles in a little
+# closer, so the legs hang nearly straight down and the feet stand close together; arms straight, this
+# far out from the sides. (walker_body.py's crotch and waist rings are as wide as the hips.)
+STAND_HIP_X = 0.085
 # The boots (10 cm wide) two centimetres apart, the trouser legs just clear of each other.
 STAND_ANKLE_X = 0.062
 ARM_REST_OUT_DEG = 6.0
