@@ -122,7 +122,7 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         assert.ok(Math.abs(surface.floorAt(10, 2, 4.2) - 4.2) < 0.01, 'hangar');
         assert.ok(Math.abs(surface.floorAt(19.1, 9, 8) - 8) < 0.01, 'corridor at the stair head');
         assert.ok(Math.abs(surface.floorAt(21.5, 11, 8) - 8) < 0.01, 'corridor to the ready room');
-        assert.ok(Math.abs(surface.floorAt(29, 15, 8) - 8) < 0.01, 'ready room');
+        assert.ok(Math.abs(surface.floorAt(30.6, 15, 8) - 8) < 0.01, 'ready room, the outboard aisle');
         // The doors' coamings, stepped over: 0.25 m up.
         assert.ok(Math.abs(surface.floorAt(18.35, 2, 4.2) - 4.45) < 0.02, 'hangar door coaming');
         assert.ok(Math.abs(surface.floorAt(23.8, 11, 8) - 8.25) < 0.02, 'ready room door coaming');
@@ -185,7 +185,7 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         const c = pilot();
         const s = KUZ_READY_ROOM_START;
         c.place(s.x, s.z, s.heading, s.y);
-        assert.ok(follow(c, [[30.4, 14.5], ...UP_TO_DECK], 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
+        assert.ok(follow(c, [[30.4, 16.4], ...UP_TO_DECK], 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 13.86) < 0.08, `on the flight deck: y ${c.y}`);
     });
 
@@ -197,7 +197,7 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         const changes: string[] = [];
         let indoors = true;
         let outAtX = NaN;
-        assert.ok(follow(c, [[30.4, 14.5], ...UP_TO_DECK], 120, p => {
+        assert.ok(follow(c, [[30.4, 16.4], ...UP_TO_DECK], 120, p => {
             const now = kuzIndoors(p.x, p.y, p.z);
             if (now !== indoors) {
                 changes.push(`${now ? 'in' : 'out'} at ${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`);
@@ -216,7 +216,7 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
     it('walks back in from the flight deck and down to the ready room', () => {
         const c = pilot();
         c.place(22.0, 28.5, Math.PI / 2, 13.9);
-        const route = [...UP_TO_DECK].reverse().slice(1).concat([[30.4, 14.5]]) as [number, number][];
+        const route = [...UP_TO_DECK].reverse().slice(1).concat([[30.4, 16.4]]) as [number, number][];
         assert.ok(follow(c, route, 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 8) < 0.01, `back in the ready room: y ${c.y}`);
     });
@@ -244,7 +244,7 @@ describe('carrier ready room walk (assets/kuz.glb)', () => {
         for (let t = 0; t < 3; t += DT) c.update(DT, { forward: 1, turn: 0, run: false });
         assert.ok(c.z > 10.2 && Math.abs(c.y - 8) < 0.01, `held by the wall: ${c.z}, ${c.y}`);
         // In the door aisle, walking into the side of a row of chairs.
-        c.place(25.2, 8.2, Math.PI / 2, 8);
+        c.place(25.2, 12.8, Math.PI / 2, 8);
         for (let t = 0; t < 4; t += DT) c.update(DT, { forward: 1, turn: 0, run: false });
         assert.ok(c.x < 26.0, `stopped by the end chair: ${c.x}`);
     });

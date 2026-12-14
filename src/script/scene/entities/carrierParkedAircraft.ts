@@ -163,7 +163,8 @@ const KUZ_BELOW_DECK_Y = 12.5;
 /** The island's base, inboard to outboard wall, and the vestibule's ceiling. */
 const KUZ_ISLAND_BASE = { x0: 25.95, x1: 33.95, z0: -24.6, z1: 38.7, ceilingY: 16.79 } as const;
 
-export const KUZ_READY_ROOM_START = { x: 27.5, y: 8.0, z: 12.8, heading: Math.atan2(-3.55, -1.8) };
+/** In the ready room, behind the chairs by the door aisle, turned to the door out to the hangar. */
+export const KUZ_READY_ROOM_START = { x: 25.4, y: 8.0, z: 16.6, heading: Math.atan2(-1.45, -5.6) };
 
 /**
  * An aircraft on the carrier the F2 view can follow: its pose now, the camera
