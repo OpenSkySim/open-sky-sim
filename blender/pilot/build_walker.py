@@ -97,7 +97,8 @@ PELVIS_ABOVE_HIP = 0.03
 # The rest pose: legs straight, the hips this far out from the centre line (m), the ankles in closer,
 # so the feet stand close together; arms straight, this far out from the sides.
 STAND_HIP_X = 0.10
-STAND_ANKLE_X = 0.072
+# The boots (10 cm wide) two centimetres apart, the trouser legs just clear of each other.
+STAND_ANKLE_X = 0.062
 ARM_REST_OUT_DEG = 6.0
 # Standing, the neck (and the head on it) sits this much higher and further forward than the seated spine puts it (m).
 NECK_RAISE_M = -0.005
