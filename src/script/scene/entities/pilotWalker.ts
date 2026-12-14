@@ -8,6 +8,7 @@ import { Model, ModelManager } from '../models/models';
 import { Scene, SceneLayers } from '../scene';
 import { updateUniforms } from '../utils';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
+import { ARM_LIMITS, ClipPoseKeeper, LEG_LIMITS, LimbParts, limitLimbParts } from './pilotJoints';
 import { FootGround, LegParts, PilotFootPlacer, stairShare, stairSpeedScale, stairStrideScale } from './pilotStairs';
 import {
     PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_BARE_MODEL_URL,
@@ -47,15 +48,18 @@ function skinFigure(url: string, meshes: THREE.Object3D[], clips: THREE.Animatio
  * position, facing a heading, posed for its ground speed. Whoever moves it
  * sets position, heading and speedMps before the scene updates.
  */
-/** Figures given their see-through copies already (addXray). */
-const xrays = new WeakSet<Model>();
+/** Each figure's see-through copies (addXray), once made. */
+const xrays = new WeakMap<Model, THREE.Object3D[]>();
 
 /**
  * How far the see-through copy is brought towards the camera (m): further than
- * one limb can be behind another, so the figure never shows through itself,
- * only through what stands in front of it.
+ * one limb's front can be behind another, so the figure never shows through
+ * itself, only through what stands in front of it. Seen from the side, the far
+ * arm is half a metre behind the near sleeve; in a running stride seen from
+ * ahead, the back boot is further still behind the front shin (0.6 let both
+ * through, as patches on the hip and thigh).
  */
-const XRAY_PULL_M = 0.6;
+const XRAY_PULL_M = 1.0;
 
 /** Drawn after everything opaque in its pass (addXray). */
 const XRAY_RENDER_ORDER = 1000;
@@ -74,7 +78,8 @@ const _xrayScale = new THREE.Matrix4();
  * XRAY_PULL_M nearer: it covers the same pixels as the figure, but its depth
  * clears the figure's own far side.
  */
-function addXray(model: Model, material: THREE.Material): void {
+function addXray(model: Model, material: THREE.Material): THREE.Object3D[] {
+    const copies: THREE.Object3D[] = [];
     for (const level of model.lod) {
         for (const part of level.volumes) {
             const mesh = part as THREE.Mesh;
@@ -95,8 +100,10 @@ function addXray(model: Model, material: THREE.Material): void {
                 this.matrixWorld.premultiply(_xrayScale);
             };
             mesh.add(copy);
+            copies.push(copy);
         }
     }
+    return copies;
 }
 
 export class PilotWalkerEntity implements Entity {
@@ -109,8 +116,6 @@ export class PilotWalkerEntity implements Entity {
     heading = 0;
     /** Ground speed (m/s), which sets the gait. */
     speedMps = 0;
-    /** Not drawn (still walking): the camera is inside the figure, up against a wall. */
-    hidden = false;
     /** The floor's rise per metre along the heading (a stair's ~0.7): the gait shortens and slows on a stair. */
     grade = 0;
     /**
@@ -121,6 +126,10 @@ export class PilotWalkerEntity implements Entity {
     footGround: FootGround | undefined;
     /** Each leg's parts (left, right), and what puts their feet on the floor (pilotStairs.ts). */
     private legs: LegParts[] = [];
+    /** Legs and arms, held to their joints' ranges each frame (pilotJoints.ts). */
+    private limbs: LimbParts[] = [];
+    /** The clips' pose of the limbs' parts, put back before they are bent again (see ClipPoseKeeper). */
+    private keeper: ClipPoseKeeper | undefined;
     private readonly feet = new PilotFootPlacer();
     /** Where the model is drawn: the feet's position, the body at its eased height. */
     private readonly drawPosition = new THREE.Vector3();
@@ -138,6 +147,7 @@ export class PilotWalkerEntity implements Entity {
     private readonly quaternion = new THREE.Quaternion();
     private readonly scale = new THREE.Vector3(1, 1, 1);
     private _helmet: boolean;
+    private _xray = true;
     /** The model asked for last: a model loading for an earlier choice is dropped when it comes. */
     private url = '';
 
@@ -155,6 +165,21 @@ export class PilotWalkerEntity implements Entity {
 
     get helmet(): boolean {
         return this._helmet;
+    }
+
+    /**
+     * The outline shown through whatever hides the figure (addXray): on for
+     * the pilot you walk, off for the others standing about.
+     */
+    set xray(on: boolean) {
+        if (on === this._xray) return;
+        this._xray = on;
+        const copies = this.model && xrays.get(this.model);
+        for (const c of copies ?? []) c.visible = on;
+    }
+
+    get xray(): boolean {
+        return this._xray;
     }
 
     private load(): void {
@@ -184,10 +209,14 @@ export class PilotWalkerEntity implements Entity {
             this.body = skin?.body;
             this.bones = skin?.bones ?? [];
             this.legs = legParts(model);
-            if (!xrays.has(model)) {
-                xrays.add(model);
-                addXray(model, models.xrayMaterial());
+            this.limbs = limbParts(model);
+            this.keeper = new ClipPoseKeeper(this.limbs.flatMap(l => [...l.upper, ...l.lower, ...l.end]));
+            let copies = xrays.get(model);
+            if (copies === undefined) {
+                copies = addXray(model, models.xrayMaterial());
+                xrays.set(model, copies);
             }
+            for (const c of copies) c.visible = this._xray;
         });
     }
 
@@ -213,9 +242,13 @@ export class PilotWalkerEntity implements Entity {
         if (this.lod && this.gait) {
             const stair = stairShare(this.grade);
             this.lod.poseClips(this.gait.update(delta, this.speedMps, stairStrideScale(stair), stairSpeedScale(stair)));
+            // Bent from the clips' pose each frame, never from last frame's bend.
+            this.keeper?.begin();
             if (this.footGround && this.legs.length === 2) {
                 this.drawPosition.y = this.feet.place(delta, this.legs, this.position, this.heading, stair, this.footGround);
             }
+            for (const limb of this.limbs) limitLimbParts(limb);
+            this.keeper?.end();
             if (this.body) {
                 for (let i = 0; i < this.bones.length; i++) {
                     this.bones[i].updateMatrix();
@@ -233,8 +266,15 @@ export class PilotWalkerEntity implements Entity {
         return { ankles, bodyY: this.drawPosition.y };
     }
 
+    /** Debug: each limb's joints in the model frame (upper, middle, end), left leg, left arm, right leg, right arm. */
+    debugLimbs(): number[][][] {
+        return this.limbs.map(l => [l.upper[0].position, l.lower[0].position,
+            l.end[0]?.position ?? l.lowerAxis.clone().applyQuaternion(l.lower[0].quaternion).multiplyScalar(0.3).add(l.lower[0].position)]
+            .map(p => p.toArray().map(n => +n.toFixed(2))));
+    }
+
     render3D(targetWidth: number, _targetHeight: number, camera: THREE.Camera, lists: Map<string, THREE.Scene>, palette: Palette): void {
-        if (!this.lod || this.hidden) return;
+        if (!this.lod) return;
         this.quaternion.setFromAxisAngle(UP, this.heading);
         this.lod.addToRenderList(
             this.drawPosition, this.quaternion, this.scale,
@@ -255,6 +295,42 @@ function legParts(model: Model): LegParts[] {
     const moved = (bone: string) => volumes.filter(o => ((o.userData.animNode as string | undefined) ?? o.name) === bone);
     const legs = ['L', 'R'].map(s => ({ thigh: moved('Thigh' + s), shin: moved('Shin' + s), foot: moved('Foot' + s) }));
     return legs.every(l => l.thigh.length && l.shin.length && l.foot.length) ? legs : [];
+}
+
+/**
+ * The legs and arms to hold to their joints' ranges: each bone's meshes, the
+ * left (+X) side first; a limb missing a part is left out.
+ */
+function limbParts(model: Model): LimbParts[] {
+    const volumes = model.lod[0]?.volumes ?? [];
+    const moved = (bone: string) => volumes.filter(o => ((o.userData.animNode as string | undefined) ?? o.name) === bone);
+    const limbs: LimbParts[] = [];
+    for (const [s, side] of [['L', 1], ['R', -1]] as const) {
+        const thigh = moved('Thigh' + s), shin = moved('Shin' + s), foot = moved('Foot' + s);
+        if (thigh.length && shin.length && foot.length) {
+            limbs.push({ upper: thigh, lower: shin, end: foot, lowerAxis: new THREE.Vector3(0, -1, 0), side, limits: LEG_LIMITS });
+        }
+        const upperArm = moved('UpperArm' + s), forearm = moved('Forearm' + s);
+        const axis = forearmAxis(forearm);
+        if (upperArm.length && forearm.length && axis) {
+            limbs.push({ upper: upperArm, lower: forearm, end: [], lowerAxis: axis, side, limits: ARM_LIMITS });
+        }
+    }
+    return limbs;
+}
+
+/** The forearm's own axis, elbow to hand, in its local frame: towards the middle of its mesh (the hand is part of it). */
+function forearmAxis(forearm: THREE.Object3D[]): THREE.Vector3 | undefined {
+    const box = new THREE.Box3();
+    for (const o of forearm) {
+        const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+        if (!g) continue;
+        g.boundingBox ?? g.computeBoundingBox();
+        if (g.boundingBox) box.union(g.boundingBox);
+    }
+    if (box.isEmpty()) return undefined;
+    const axis = box.getCenter(new THREE.Vector3());
+    return axis.lengthSq() > 1e-8 ? axis.normalize() : undefined;
 }
 
 /**

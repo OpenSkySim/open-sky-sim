@@ -12,8 +12,9 @@ assets/pilot_walk_bare.glb:
     blender -b blender/pilot/pilot.blend -P blender/pilot/build_walker.py -- bare
     blender -b blender/pilot/pilot_walk_bare.blend -P blender/pilot/export_pilot_walk.py
 
-The walking pilot wears the seated pilot's head and boots (Helmet, Face,
-MaskHose, PaddingGlovesBoots), stood up, and a suit and gloves of its own
+The walking pilot wears the seated pilot's helmet, mask and boots (Helmet, Face,
+MaskHose, PaddingGlovesBoots), stood up, over the bare variant's head (the same
+face, without its hair; the seated face shell goes), and a suit and gloves of its own
 (walker_body.py): the suit one closed, symmetric low-poly mesh, modelled
 standing. pilot.blend is left as it is;
 the result is saved as pilot_walk.blend.
@@ -109,8 +110,9 @@ HEAD_FORWARD_M = 0.04
 SHOULDER_DROP_M = 0.04
 # The walker's bare hands are in the face's skin.
 HAND_MATERIAL = 'VEHICLE_PILOT_SKIN'
-# ... and this much further out to each side, for a pilot's broad build (m).
-SHOULDER_OUT_M = 0.02
+# ... and this much further in to each side (m): the arms hang close to the body
+# (walker_body.py's shoulder rings are narrowed to match).
+SHOULDER_OUT_M = -0.01
 
 # Bones: name -> (seated head joint, seated tail joint, part it belongs to).
 
@@ -308,7 +310,37 @@ def bare_head(bm, names, throat):
     shell go, and the head of walker_head.py takes their place. names gains its materials."""
     keep = set(throat)
     bmesh.ops.delete(bm, geom=[f for f in bm.faces if f not in keep], context='FACES')
-    for corners, mat in bare_head_faces():
+    add_bare_head(bm, names)
+
+
+# The walker's helmet against the seated pilot's (helmeted_head).
+HELMET_SCALE = 1.15
+
+
+def helmeted_head(bm, names, throat):
+    """The helmeted variant's head: the bare variant's head, the same face, under the seated
+    pilot's helmet, mask and hose. Only the seated face shell (its skin, but the throat) goes."""
+    skin = names.index('VEHICLE_PILOT_SKIN')
+    keep = set(throat)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index == skin and f not in keep],
+                     context='FACES')
+    # The helmet (and its padding) HELMET_SCALE times the seated one's size, about its own centre;
+    # the mask and hose stay on the face.
+    gear = names.index('VEHICLE_PILOT_GEAR')
+    held = {v for f in bm.faces if f.material_index == gear or f in keep for v in f.verts}
+    shell = {v for f in bm.faces if f.material_index != gear and f not in keep for v in f.verts} - held
+    lo = Vector([min(v.co[i] for v in shell) for i in range(3)])
+    hi = Vector([max(v.co[i] for v in shell) for i in range(3)])
+    mid = (lo + hi) / 2
+    for v in shell:
+        v.co = mid + (v.co - mid) * HELMET_SCALE
+    # No hair (nor the crown under it): all above the helmet's rim, and it pokes through the helmet.
+    add_bare_head(bm, names, hair=False)
+
+
+def add_bare_head(bm, names, hair=True):
+    """walker_head.py's head into the Head part's mesh; names gains its materials."""
+    for corners, mat in bare_head_faces(hair):
         if mat not in names:
             names.append(mat)
         f = bm.faces.new([bm.verts.new(c) for c in corners])
@@ -404,6 +436,8 @@ def build_parts(collection, xf, joints):
                 throat = stand_neck(bm, names)
                 if BARE:
                     bare_head(bm, names, throat)
+                else:
+                    helmeted_head(bm, names, throat)
         else:
             names = [SUIT_MATERIAL]
             bm.faces.new([bm.verts.new(c) for c in ((0, 0, 0), (0.001, 0, 0), (0, 0.001, 0))])

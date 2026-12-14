@@ -79,9 +79,11 @@ def limb_ring(centre, e1, e2, r1, r2, p=LIMB_SQUARENESS):
 TORSO_RINGS = (
     ('crotch', ('hip_c', -0.06), 0.184, 0.112, 0.130, 0.008),  # the seat's fullness too
     ('waist', ('hip_c', 0.13), 0.178, 0.118, 0.108, 0.005),
-    ('chest', ('shoulder_L', -0.19), 0.185, 0.140, 0.115, 0.012),
-    ('shoulder', ('shoulder_L', -0.01), 0.188, 0.135, 0.108, 0.010),
-    ('shoulder_top', ('shoulder_L', 0.0325), 0.175, 0.121, 0.082, 0.020),
+    # The chest, shoulders and shoulder tops as wide as the arms hanging from them
+    # (build_walker.py's SHOULDER_OUT_M); the chest not under the waist's width.
+    ('chest', ('shoulder_L', -0.19), 0.165, 0.140, 0.115, 0.012),
+    ('shoulder', ('shoulder_L', -0.01), 0.158, 0.135, 0.108, 0.010),
+    ('shoulder_top', ('shoulder_L', 0.0325), 0.145, 0.121, 0.082, 0.020),
     ('collar', ('collar_base', 0.0), 0.067, 0.069, 0.069, 0.0),  # round the base of the neck
 )
 # Seen from the side the collar's top is nearly flat, rising this much (m) from its front to its back.

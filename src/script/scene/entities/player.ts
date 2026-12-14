@@ -1363,6 +1363,13 @@ export class PlayerEntity implements Entity {
         return seat ? out.copy(seat) : undefined;
     }
 
+    /** The seated pilot's eye (scene frame), as drawn; undefined with no one in the seat (out, crashed, no canopy). */
+    getSeatedPilotWorld(out: THREE.Vector3): THREE.Vector3 | undefined {
+        const seat = this.pilotSeats[0];
+        if (!seat || this.pilotOut || this.isCrashed || this.hiddenForSequence) return undefined;
+        return out.copy(seat).multiply(this.obj.scale).applyQuaternion(this.displayQuaternion).add(this.displayPosition);
+    }
+
     /** The airframe's bounds, body frame (m, scaled): span along X, height along Y, length along Z. */
     getBodyBox(out: THREE.Box3): THREE.Box3 {
         out.copy(this.bodyBox);

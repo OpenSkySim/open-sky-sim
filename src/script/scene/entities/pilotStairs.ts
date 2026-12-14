@@ -4,7 +4,7 @@
  * on the tread under it, a two-bone leg solve (hip fixed, knee in the clip's
  * own bending plane, foot at its tread). On a stair the stride shortens to
  * about a tread a step, the pace slows (PilotWalkController), and the body
- * rides the lower foot, eased, instead of jumping a tread at a time.
+ * rides the stair's slope, eased, instead of jumping a tread at a time.
  *
  * Model frame (the walker's own, as the clips pose the parts): feet on y = 0,
  * +Z forward, +Y up. The parts are not parented (models.ts flattens them),
@@ -33,7 +33,16 @@ const FOOT_SOLE_M = 0.04;
  */
 const FOOT_SEARCH_ABOVE_M = 0.35;
 const FOOT_REACH_M = 0.6;
-/** How fast the body's height follows the lower foot (per second). */
+/**
+ * The body rides the floor averaged over this length along the heading (m),
+ * a stair's tread: over a stair that is the slope through each tread's
+ * middle, so the body climbs smoothly with the treads, not a riser at a time
+ * after them, and never sinks to the trailing foot a tread or two down. A
+ * foot further down than the leg reaches stretches towards it, heel lifting.
+ */
+const BODY_TREAD_M = 0.27;
+const BODY_SAMPLES = 5;
+/** How fast the body's height follows its floor (per second). */
 const BODY_EASE_PER_S = 14;
 /** The body height eases unless it is off by more than this (m): a jump (placed, respawned). */
 const BODY_JUMP_M = 1;
@@ -81,10 +90,13 @@ export function solveLeg(hip: THREE.Vector3, knee: THREE.Vector3, ankle: THREE.V
     if (l1 < 1e-6 || l2 < 1e-6 || d < 1e-6) return false;
     dir.multiplyScalar(1 / d);
     d = Math.min(Math.max(d, Math.abs(l1 - l2) + LEG_SLACK_M), l1 + l2 - LEG_SLACK_M);
-    // The bending plane: the knee's offset off the hip-ankle line in the pose.
+    // The bending plane: the knee's offset off the hip-ankle line in the pose,
+    // kept to the leg's own fore-and-aft plane: a knee bends forward, not out
+    // to the side (which, with the foot drawn up near the hip, splays it wide).
     _a.subVectors(ankle, hip).normalize();
     const pole = _pole.subVectors(knee, hip);
     pole.addScaledVector(_a, -pole.dot(_a));
+    pole.x = 0;
     if (pole.lengthSq() < 1e-8) pole.set(0, 0, 1);
     // ... made square to the new hip-ankle line.
     pole.addScaledVector(dir, -pole.dot(dir));
@@ -139,7 +151,6 @@ export class PilotFootPlacer {
         const scale = stairStrideScale(share);
         if (!Number.isFinite(this.bodyY) || Math.abs(this.bodyY - position.y) > BODY_JUMP_M) this.bodyY = position.y;
         // Where each foot will stand: its ankle's spot, the stride shortened on a stair.
-        let lowest = Infinity;
         for (let i = 0; i < legs.length; i++) {
             const hip = legs[i].thigh[0]?.position;
             const ankle = legs[i].foot[0]?.position;
@@ -153,11 +164,16 @@ export class PilotFootPlacer {
                 position.y + FOOT_SEARCH_ABOVE_M);
             if (!Number.isFinite(g) || Math.abs(g - position.y) > FOOT_REACH_M) g = position.y;
             this.ground[i] = g;
-            lowest = Math.min(lowest, g);
         }
-        if (!Number.isFinite(lowest)) lowest = position.y;
-        // The body rides the lower foot (that leg straight), eased.
-        this.bodyY += (lowest - this.bodyY) * (1 - Math.exp(-BODY_EASE_PER_S * delta));
+        // The body rides the floor under it, smoothed over a tread, eased.
+        let sum = 0;
+        for (let k = 0; k < BODY_SAMPLES; k++) {
+            const along = BODY_TREAD_M * ((k + 0.5) / BODY_SAMPLES - 0.5);
+            const h = footGround(position.x + along * sin, position.z + along * cos, position.y + FOOT_SEARCH_ABOVE_M);
+            sum += Number.isFinite(h) && Math.abs(h - position.y) <= FOOT_REACH_M ? h : position.y;
+        }
+        const ride = sum / BODY_SAMPLES;
+        this.bodyY += (ride - this.bodyY) * (1 - Math.exp(-BODY_EASE_PER_S * delta));
         for (let i = 0; i < legs.length; i++) {
             const g = this.ground[i];
             if (Number.isFinite(g)) this.bendLeg(legs[i], g - this.bodyY, scale, share);

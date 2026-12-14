@@ -10,6 +10,13 @@
  * built by blender/pilot/build_walker.py): a vertex near a joint follows both
  * bones, so the suit bends there. It stays flat-shaded like every model:
  * each face's normal is recomputed after each pose.
+ *
+ * The bones' moves are blended as dual quaternions, not as matrices: a
+ * vertex between two bones turns part way round their joint instead of
+ * being averaged between where each would carry it. Averaged, a bent knee
+ * or elbow (or a twisted forearm) pulls its ring of the suit in towards the
+ * bone, down to a fifth of its width at a deep bend; turned, every arm and
+ * leg keeps its thickness through every pose.
  */
 import * as THREE from 'three';
 
@@ -64,9 +71,16 @@ export class PilotBodySkin {
     private readonly bones: Uint8Array;
     private readonly weights: Float32Array;
     private readonly bindInverse: THREE.Matrix4[];
-    /** Per bone, its pose times its inverse bind pose: 12 numbers (the matrix's top three rows), column-major as Matrix4. */
+    /**
+     * Per bone, its pose times its inverse bind pose (a turn and a move) as a
+     * unit dual quaternion: 8 numbers, the turn's x, y, z, w then the dual
+     * part's x, y, z, w.
+     */
     private readonly skin: Float32Array;
     private readonly matrix = new THREE.Matrix4();
+    private readonly turn = new THREE.Quaternion();
+    private readonly move = new THREE.Vector3();
+    private readonly scale = new THREE.Vector3();
 
     /**
      * `geometry` from skinnableBodyGeometry; `bind` the bones' matrices (in
@@ -98,39 +112,62 @@ export class PilotBodySkin {
             }
         }
         this.bindInverse = bind.map(m => m.clone().invert());
-        this.skin = new Float32Array(PILOT_BONES.length * 12);
+        this.skin = new Float32Array(PILOT_BONES.length * 8);
     }
 
     /** Bend the body to the bones' matrices (`poses`, PILOT_BONES order, the model's frame). */
     update(poses: readonly THREE.Matrix4[]): void {
         const s = this.skin;
         for (let b = 0; b < PILOT_BONES.length; b++) {
-            const e = this.matrix.multiplyMatrices(poses[b], this.bindInverse[b]).elements;
-            // Columns 0..3, rows 0..2.
-            for (let c = 0; c < 4; c++) {
-                s[b * 12 + c * 3] = e[c * 4];
-                s[b * 12 + c * 3 + 1] = e[c * 4 + 1];
-                s[b * 12 + c * 3 + 2] = e[c * 4 + 2];
-            }
+            this.matrix.multiplyMatrices(poses[b], this.bindInverse[b]).decompose(this.move, this.turn, this.scale);
+            const q = this.turn, t = this.move;
+            const o = b * 8;
+            s[o] = q.x; s[o + 1] = q.y; s[o + 2] = q.z; s[o + 3] = q.w;
+            // Dual part: half the move (as a pure quaternion) times the turn.
+            s[o + 4] = 0.5 * (t.x * q.w + t.y * q.z - t.z * q.y);
+            s[o + 5] = 0.5 * (-t.x * q.z + t.y * q.w + t.z * q.x);
+            s[o + 6] = 0.5 * (t.x * q.y - t.y * q.x + t.z * q.w);
+            s[o + 7] = -0.5 * (t.x * q.x + t.y * q.y + t.z * q.z);
         }
         const position = this.geometry.getAttribute('position') as THREE.BufferAttribute;
         const out = position.array as Float32Array;
         const rest = this.rest;
         for (let i = 0; i < position.count; i++) {
-            const x = rest[i * 3];
-            const y = rest[i * 3 + 1];
-            const z = rest[i * 3 + 2];
-            let px = 0;
-            let py = 0;
-            let pz = 0;
+            // Blend the bones' dual quaternions by weight, each on the same side as the first (q and -q are one turn).
+            let qx = 0, qy = 0, qz = 0, qw = 0, dx = 0, dy = 0, dz = 0, dw = 0;
+            let fx = 0, fy = 0, fz = 0, fw = 0;
             for (let k = 0; k < INFLUENCES; k++) {
                 const w = this.weights[i * INFLUENCES + k];
                 if (w === 0) continue;
-                const o = this.bones[i * INFLUENCES + k] * 12;
-                px += w * (s[o] * x + s[o + 3] * y + s[o + 6] * z + s[o + 9]);
-                py += w * (s[o + 1] * x + s[o + 4] * y + s[o + 7] * z + s[o + 10]);
-                pz += w * (s[o + 2] * x + s[o + 5] * y + s[o + 8] * z + s[o + 11]);
+                const o = this.bones[i * INFLUENCES + k] * 8;
+                if (fx === 0 && fy === 0 && fz === 0 && fw === 0) {
+                    fx = s[o]; fy = s[o + 1]; fz = s[o + 2]; fw = s[o + 3];
+                }
+                const sw = fx * s[o] + fy * s[o + 1] + fz * s[o + 2] + fw * s[o + 3] < 0 ? -w : w;
+                qx += sw * s[o]; qy += sw * s[o + 1]; qz += sw * s[o + 2]; qw += sw * s[o + 3];
+                dx += sw * s[o + 4]; dy += sw * s[o + 5]; dz += sw * s[o + 6]; dw += sw * s[o + 7];
             }
+            const len = Math.hypot(qx, qy, qz, qw);
+            const x = rest[i * 3];
+            const y = rest[i * 3 + 1];
+            const z = rest[i * 3 + 2];
+            if (len < 1e-9) {
+                out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z;
+                continue;
+            }
+            qx /= len; qy /= len; qz /= len; qw /= len;
+            dx /= len; dy /= len; dz /= len; dw /= len;
+            // Turn the rest position: v + 2 q×(q×v + w v).
+            const cx = qy * z - qz * y + qw * x;
+            const cy = qz * x - qx * z + qw * y;
+            const cz = qx * y - qy * x + qw * z;
+            let px = x + 2 * (qy * cz - qz * cy);
+            let py = y + 2 * (qz * cx - qx * cz);
+            let pz = z + 2 * (qx * cy - qy * cx);
+            // Then move it: 2 (w d - dw q + q × d).
+            px += 2 * (qw * dx - dw * qx + qy * dz - qz * dy);
+            py += 2 * (qw * dy - dw * qy + qz * dx - qx * dz);
+            pz += 2 * (qw * dz - dw * qz + qx * dy - qy * dx);
             out[i * 3] = px;
             out[i * 3 + 1] = py;
             out[i * 3 + 2] = pz;

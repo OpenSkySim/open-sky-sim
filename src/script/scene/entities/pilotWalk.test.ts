@@ -135,6 +135,78 @@ describe('assets/pilot_walk.glb', () => {
         }
     });
 
+    it('keeps every arm and leg as thick as it is, however a knee or elbow bends or a forearm twists', async () => {
+        const gltf = await load();
+        const body = gltf.scene.getObjectByName(PILOT_BODY_NODE) as THREE.Mesh;
+        body.geometry = skinnableBodyGeometry(body.geometry);
+        const restClip = gltf.animations.find(c => c.name === PILOT_CLIP_REST)!;
+        const bind = PILOT_BONES.map(b => clipNodeMatrix(restClip, b)!);
+        const rest = (body.geometry.getAttribute('position').array as Float32Array).slice();
+        const boneOf = body.geometry.getAttribute('_skin_bones'), weightOf = body.geometry.getAttribute('_skin_weights');
+        const skin = new PilotBodySkin(body.geometry, bind);
+        const index = (name: string) => PILOT_BONES.indexOf(name as typeof PILOT_BONES[number]);
+        const at = (b: string) => new THREE.Vector3().setFromMatrixPosition(bind[index(b)]);
+        const vertex = (a: ArrayLike<number>, i: number) => new THREE.Vector3(a[i * 3], a[i * 3 + 1], a[i * 3 + 2]);
+
+        // A limb's rings: its vertices (all their weight on its two bones), grouped by how far along it they sit at rest.
+        function rings(upper: string, lower: string): number[][] {
+            const a = at(upper), b = at(lower);
+            const along = b.clone().sub(a).normalize();
+            const groups = new Map<number, number[]>();
+            for (let i = 0; i < rest.length / 3; i++) {
+                let w = 0;
+                for (let k = 0; k < 3; k++) {
+                    const bone = boneOf.getComponent(i, k);
+                    if (bone === index(upper) || bone === index(lower)) w += weightOf.getComponent(i, k);
+                }
+                if (w < 0.999) continue;
+                const key = Math.round(vertex(rest, i).sub(a).dot(along) / 0.01);
+                (groups.get(key) ?? groups.set(key, []).get(key)!).push(i);
+            }
+            return [...groups.values()].filter(g => g.length >= 3);
+        }
+        /** A ring's size: its vertices' mean distance from their middle. */
+        function size(positions: ArrayLike<number>, ring: number[]): number {
+            const middle = new THREE.Vector3();
+            for (const i of ring) middle.add(vertex(positions, i));
+            middle.multiplyScalar(1 / ring.length);
+            return ring.reduce((sum, i) => sum + vertex(positions, i).distanceTo(middle), 0) / ring.length;
+        }
+        /** The rest pose with `moved` turned by `turn` about the joint at `joint`'s origin. */
+        function posed(joint: string, moved: string[], turn: THREE.Matrix4): THREE.Matrix4[] {
+            const j = at(joint);
+            const about = new THREE.Matrix4().makeTranslation(j.x, j.y, j.z).multiply(turn)
+                .multiply(new THREE.Matrix4().makeTranslation(-j.x, -j.y, -j.z));
+            return bind.map((m, b) => moved.includes(PILOT_BONES[b]) ? m.clone().premultiply(about) : m.clone());
+        }
+
+        const cases: { what: string; upper: string; lower: string; moved: string[]; turn: THREE.Matrix4 }[] = [];
+        for (const side of ['L', 'R']) {
+            for (const deg of [60, 100, 135]) {
+                const r = deg * Math.PI / 180;
+                cases.push({ what: `knee ${side} ${deg}°`, upper: 'Thigh' + side, lower: 'Shin' + side,
+                    moved: ['Shin' + side, 'Foot' + side], turn: new THREE.Matrix4().makeRotationX(r) });
+                cases.push({ what: `elbow ${side} ${deg}°`, upper: 'UpperArm' + side, lower: 'Forearm' + side,
+                    moved: ['Forearm' + side], turn: new THREE.Matrix4().makeRotationX(-r) });
+            }
+            // The forearm twisted half a turn about its own length (roughly the figure's up in the rest pose).
+            cases.push({ what: `forearm ${side} twisted`, upper: 'UpperArm' + side, lower: 'Forearm' + side,
+                moved: ['Forearm' + side], turn: new THREE.Matrix4().makeRotationY(Math.PI / 2) });
+        }
+        for (const c of cases) {
+            const limb = rings(c.upper, c.lower);
+            assert.ok(limb.length >= 3, `${c.what}: rings ${limb.length}`);
+            skin.update(posed(c.lower, c.moved, c.turn));
+            const out = body.geometry.getAttribute('position').array as Float32Array;
+            for (const ring of limb) {
+                const before = size(rest, ring);
+                if (before < 1e-3) continue;
+                const ratio = size(out, ring) / before;
+                assert.ok(Math.abs(ratio - 1) < 0.02, `${c.what}: a ring at ${(ratio * 100).toFixed(0)}% of its width`);
+            }
+        }
+    });
+
     it('has a closed suit: every edge shared by exactly two triangles', async () => {
         const { body } = await walker();
         const pos = body.geometry.getAttribute('position');
@@ -166,7 +238,7 @@ describe('assets/pilot_walk.glb', () => {
         }
     });
 
-    it('sits as the seated pilot (assets/pilot.glb): head and boots exactly', async () => {
+    it('sits as the seated pilot (assets/pilot.glb): mask, hose and boots exactly', async () => {
         const worldVerts = (root: THREE.Object3D, keep: (o: THREE.Object3D, v: THREE.Vector3) => boolean) => {
             root.updateMatrixWorld(true);
             const out: THREE.Vector3[] = [];
@@ -181,15 +253,15 @@ describe('assets/pilot_walk.glb', () => {
             return out;
         };
         const seated = await load(PILOT_MODEL_URL);
-        // The head (but the face's neck, stood up under it: build_walker.py stand_neck) and the boots
-        // (the walker's suit and gloves are its own).
-        const HEAD = new Set(['Helmet', 'MaskHose']);
-        const want = worldVerts(seated.scene, (o, v) => HEAD.has(o.name) || (o.name === 'Face' && v.y > -0.14)
+        // The mask and hose, and the boots: the walker's face is the bare variant's and its helmet
+        // larger (build_walker.py helmeted_head), its suit and gloves its own.
+        const HEAD = new Set(['MaskHose']);
+        const want = worldVerts(seated.scene, (o, v) => HEAD.has(o.name)
             || (o.name === 'PaddingGlovesBoots' && v.y < -0.85));
         const { gltf, pose } = await walker();
         pose(PILOT_CLIP_SIT, 0);
         const got = worldVerts(gltf.scene, o => o.name !== PILOT_BODY_NODE);
-        assert.ok(want.length >= 100, `${want.length} seated head and boot vertices`);
+        assert.ok(want.length >= 40, `${want.length} seated mask, hose and boot vertices`);
         for (const v of want) {
             const d = Math.min(...got.map(g => g.distanceTo(v)));
             assert.ok(d < 1e-4, `seated vertex ${v.toArray()} is ${d} m from the sitting walker`);

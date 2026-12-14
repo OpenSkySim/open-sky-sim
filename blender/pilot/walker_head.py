@@ -115,8 +115,11 @@ def _front_y(ring, x):
     return front[-1].y
 
 
-def bare_head_faces():
-    """The bare head as faces: lists of (corners, material name), each face wound outward."""
+def bare_head_faces(hair=True):
+    """The bare head as faces: lists of (corners, material name), each face wound outward.
+
+    hair=False leaves the hair, and the skull's crown under it, out: for the head
+    under a helmet, which hides them and which they would poke through."""
     rings = [_ring(z, w, f, b, y0) for _name, z, w, f, b, y0 in HEAD_RINGS]
     ring = dict(zip((r[0] for r in HEAD_RINGS), rings))
     for k in EYE_SOCKET_STEPS:
@@ -147,7 +150,7 @@ def bare_head_faces():
     for k in range(n):
         add([rings[0][(k + 1) % n], rings[0][k], CHIN_CAP], SKIN, centre)
         add([rings[-1][k], rings[-1][(k + 1) % n], CROWN_CAP], HAIR, centre)
-    faces[:] = _raise_hair(faces)
+    faces[:] = _raise_hair(faces) if hair else [f for f in faces if f[1] != HAIR]
 
     def solid(corners, sides, material):
         inside = sum(corners, Vector()) / len(corners)

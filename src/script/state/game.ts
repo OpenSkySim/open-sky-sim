@@ -83,10 +83,11 @@ import { ExteriorDataEntity } from '../scene/entities/overlay/exteriorData';
 import { HUDEntity } from '../scene/entities/overlay/hud';
 import { PerfHudEntity } from '../scene/entities/overlay/perfHud';
 import { PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
+import { CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
 import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalker';
 import { PilotWalkController, WalkIntent, WalkObstacle, WalkWorld } from '../scene/entities/pilotWalkController';
 import { CarrierWalkSurface } from '../scene/entities/carrierWalkSurface';
-import { ON_FOOT_LOOK_HEIGHT_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
+import { ON_FOOT_AIM_HEIGHT_M, ON_FOOT_LOOK_HEIGHT_M, ON_FOOT_MIN_BEHIND_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
 import { CutawayShape, clearCutaway, setCutaway } from '../scene/materials/shaders/cutaway';
 import {
     bakeCollisionMeshFromModel,
@@ -661,6 +662,15 @@ enum PlayerViewState {
 const ON_FOOT_EXIT_MAX_SPEED_MPS = 0.5;
 /** Boarding (C) from this close to the ladder point (m). */
 const ON_FOOT_BOARD_RADIUS_M = 3;
+/** A press and release this close (page px) is a click on a pilot, not a drag. */
+const PILOT_CLICK_SLOP_PX = 5;
+/** Your own pilot in the cockpit, for the pointer: a ball this big round their eye (m). */
+const SEATED_PILOT_PICK_RADIUS_M = 0.6;
+/** The pilots aboard are drawn (and posed) only this near the camera (m). */
+const CREW_SHOWN_WITHIN_M = 250;
+/** A standing pilot, as a box to walk round (m): half its width and depth. */
+const CREW_HALF_WIDTH_M = 0.3;
+const CREW_HALF_DEPTH_M = 0.2;
 /** The fuselage's half-width as a share of the airframe's length, and its bounds (m): the box the pilot walks round. */
 const ON_FOOT_FUSELAGE_HALF_WIDTH_SHARE = 0.075;
 const ON_FOOT_FUSELAGE_HALF_WIDTH_MIN_M = 0.8;
@@ -691,7 +701,7 @@ const ON_FOOT_CUT_INTO_ROOM_M = 0.3;
 /**
  * Points across the pilot the view to them is tested from (m, level, across
  * the view): their middle and either side, so they count as hidden only when
- * no part of them is in sight.
+ * none of their head is in sight.
  */
 const ON_FOOT_CUT_PILOT_PROBES_M = [0, -0.6, 0.6] as const;
 /**
@@ -710,12 +720,16 @@ const ON_FOOT_HULL_STEP_M = 0.25;
 const ON_FOOT_HULL_MIN_M = 2.5;
 /**
  * Indoors the on-foot camera stops at walls, but never nearer the pilot's
- * head than this (m): closer, the figure would fill the view (and is hidden,
- * OnFootCameraUpdater's close-up). A wall nearer than this is cut away.
+ * head than this (m), so it stays a third-person view: a wall nearer than
+ * this is cut away.
  */
-const ON_FOOT_WALL_MIN_M = 1.5;
-/** Heights above the pilot's feet the view to them is tested at (m): ankles, waist, head. */
-const ON_FOOT_CUT_PROBE_HEIGHTS_M = [0.2, 1.0, 1.75] as const;
+const ON_FOOT_WALL_MIN_M = ON_FOOT_MIN_BEHIND_M;
+/**
+ * Heights above the pilot's feet the view to them is tested at (m): ankles,
+ * waist, head. They count as in sight when their head is.
+ */
+const ON_FOOT_CUT_HEAD_M = 1.75;
+const ON_FOOT_CUT_PROBE_HEIGHTS_M = [0.2, 1.0, ON_FOOT_CUT_HEAD_M] as const;
 /** The cutaway opens this fast when the view is blocked and closes this fast once it is clear (per second). */
 const ON_FOOT_CUT_OPEN_PER_S = 12;
 const ON_FOOT_CUT_CLOSE_PER_S = 3;
@@ -1056,6 +1070,16 @@ export class Game {
     private readonly _frameW = new THREE.Vector3();
     /** Drawn while on foot; made on the first climb-out and kept. */
     private onFootWalker: PilotWalkerEntity | undefined;
+    /**
+     * The other pilots aboard the carrier, standing about below decks
+     * (KUZ_CREW_SPOTS, carrier-local): a click on one takes it over.
+     */
+    private crew: { walker: PilotWalkerEntity; spot: CrewSpot }[] = [];
+    /** Where the left button went down on the view (page px), for a click that is not a drag. */
+    private pilotClickDown: { x: number; y: number } | undefined;
+    private readonly pilotPickRaycaster = new THREE.Raycaster();
+    private readonly _pickNdc = new THREE.Vector2();
+    private readonly _pickSeat = new THREE.Vector3();
     private readonly heldWalkKeys = new Set<string>();
     private onFootHint: HTMLDivElement | undefined;
     private readonly _ladder = new THREE.Vector3();
@@ -1162,6 +1186,8 @@ export class Game {
     private viewYaw: number = 0;
     private viewPitch: number = 0;
     private viewZoom: number = 1;
+    /** The on-foot camera, told the orbit each frame (it places the orbit itself). */
+    private onFootCameraUpdater: OnFootCameraUpdater | undefined;
     /** F2 exterior view: the aircraft Num Enter locked the camera on, behind the player. */
     private exteriorLockAircraft: AiAircraftEntity | undefined;
     /** Aircraft already locked in this Num Enter cycle; the cycle ends (unlocks) once all are. */
@@ -1316,14 +1342,13 @@ export class Game {
         this.fixedCameraUpdater = new FixedCameraUpdater(this.player, this.playerCamera.main);
         this.cameraUpdaters.set(PlayerViewState.FIXED, this.fixedCameraUpdater);
         this.cameraUpdaters.set(PlayerViewState.CHASE, new ChaseCameraUpdater(this.player, this.playerCamera.main));
-        this.cameraUpdaters.set(PlayerViewState.ON_FOOT, new OnFootCameraUpdater(this.player, this.playerCamera.main,
+        this.cameraUpdaters.set(PlayerViewState.ON_FOOT, this.onFootCameraUpdater = new OnFootCameraUpdater(this.player, this.playerCamera.main,
             () => this.onFoot && this.onFootWalker
                 ? { position: this.onFootWalker.position, heading: this.onFootWalker.heading }
                 : undefined,
             (x, z) => this.onFootCameraGroundAt(x, z),
             (x, z) => this.aircraftTopOver(x, z),
-            (from, to) => this.onFootCameraClear(from, to),
-            close => { if (this.onFootWalker) this.onFootWalker.hidden = close; }));
+            (from, to) => this.onFootCameraClear(from, to)));
         this.flyByCameraUpdater = new FlyByCameraUpdater(
             this.player, this.playerCamera.main, (x, z) => this.groundHeightAt(x, z));
         this.cameraUpdaters.set(PlayerViewState.FLY_BY, this.flyByCameraUpdater);
@@ -2848,6 +2873,7 @@ export class Game {
             this.syncCarrierSystems();
             this.driveWalkerDemo(delta);
             this.updateOnFoot(delta);
+            this.syncCrew();
             this.scene.update(delta);
             this.syncOnFootCutaway(delta);
             this.pumpCombatSim(delta);
@@ -4063,11 +4089,14 @@ export class Game {
 
         if (this.state === GameState.PLAYER || this.state === GameState.SPAWN_MENU
             || this.state === GameState.FIXED_CAMERA) {
+            // On foot the orbit is the camera's own to place, clear of walls and deckheads.
+            this.onFootCameraUpdater?.setOrbit(this.viewYaw, this.viewPitch, this.viewZoom);
             this.cameraUpdater.update(0);
             // Fly-by and tower stand still on the ground or in the air; an orbit
             // round the aircraft would carry them along with it.
             if (!this.cockpitPadlock
                 && this.view !== PlayerViewState.FLY_BY && this.view !== PlayerViewState.TOWER
+                && this.view !== PlayerViewState.ON_FOOT
                 && (this.viewYaw !== 0 || this.viewPitch !== 0 || this.viewZoom !== 1)) {
                 this.orbitCameraAroundAircraft();
             }
@@ -4402,7 +4431,7 @@ export class Game {
             this._orbitPivot.copy(this.kuz.position);
         } else if (this.view === PlayerViewState.ON_FOOT && this.onFootWalker) {
             this._orbitPivot.copy(this.onFootWalker.position);
-            this._orbitPivot.y += ON_FOOT_LOOK_HEIGHT_M;
+            this._orbitPivot.y += ON_FOOT_AIM_HEIGHT_M;
         } else {
             this._orbitPivot.copy(this.player.getDisplayPosition());
         }
@@ -4944,6 +4973,20 @@ export class Game {
             }
         }, { capture: true });
 
+        // A click on a pilot takes them over: one standing aboard, or your own in the cockpit (climbs out).
+        document.addEventListener('pointerdown', (event: PointerEvent) => {
+            this.pilotClickDown = event.button === 0 && event.target instanceof HTMLCanvasElement
+                ? { x: event.clientX, y: event.clientY } : undefined;
+        });
+        document.addEventListener('pointerup', (event: PointerEvent) => {
+            const down = this.pilotClickDown;
+            this.pilotClickDown = undefined;
+            if (!down || event.button !== 0 || Math.hypot(event.clientX - down.x, event.clientY - down.y) > PILOT_CLICK_SLOP_PX) {
+                return;
+            }
+            this.clickPilot(event.clientX, event.clientY);
+        });
+
         document.addEventListener('keyup', (event: KeyboardEvent) => {
             this.heldOrbitKeys.delete(event.code);
             this.heldFixedCameraKeys.delete(event.code);
@@ -4960,6 +5003,11 @@ export class Game {
         document.addEventListener('mousemove', (event: MouseEvent) => {
             this.updateShowcasePointerFromEvent(event);
             this.onCoverTooltipMove(event);
+            if (event.target instanceof HTMLCanvasElement) {
+                // A hand over a pilot you can take over.
+                const cursor = event.buttons === 0 && this.pilotAt(event.clientX, event.clientY) !== undefined ? 'pointer' : '';
+                if (event.target.style.cursor !== cursor) event.target.style.cursor = cursor;
+            }
         });
         document.addEventListener('mousedown', (event: MouseEvent) => {
             if (event.button !== 0 || this.view !== PlayerViewState.SHOWCASE) {
@@ -8189,14 +8237,132 @@ export class Game {
     }
 
     /** Back aboard, at once (boarding, a respawn). */
+    /**
+     * The pilots aboard, once the carrier's floors are in: shown standing at
+     * their spots (moving with the ship), and only within sight of it.
+     */
+    private syncCrew(): void {
+        if (!this.carrierWalk) return;
+        if (this.crew.length === 0) {
+            this.crew = KUZ_CREW_SPOTS.map((spot, i) => {
+                // Some with their helmets off.
+                const walker = new PilotWalkerEntity(this.models, i % 2 === 0);
+                walker.xray = false;
+                walker.footGround = (x, z, fromY) => this.carrierFloorAt(x, z, fromY);
+                this.scene.add(walker);
+                return { walker, spot: { ...spot } };
+            });
+        }
+        const frame = this.carrierWalkFrame;
+        const camera = this.playerCamera.main.position;
+        for (const { walker, spot } of this.crew) {
+            frame.toWorld(this._frameV.set(spot.x, spot.y, spot.z), walker.position);
+            walker.heading = spot.heading + frame.yaw();
+            walker.speedMps = 0;
+            walker.grade = 0;
+            walker.indoors = kuzIndoors(spot.x, spot.y, spot.z);
+            walker.enabled = this.state === GameState.PLAYER && walker.position.distanceTo(camera) < CREW_SHOWN_WITHIN_M;
+        }
+    }
+
+    /**
+     * The pilot under the pointer (page px), if there is one to take over:
+     * the index of one standing aboard, in plain sight (or seen through the
+     * cutaway), or 'seat' for your own in the cockpit, seen from outside.
+     */
+    private pilotAt(clientX: number, clientY: number): number | 'seat' | undefined {
+        if (this.state !== GameState.PLAYER || this.replaying || this.view === PlayerViewState.SHOWCASE) return undefined;
+        const container = document.getElementById('container');
+        if (!container) return undefined;
+        const rect = container.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return undefined;
+        this._pickNdc.set((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
+        const camera = this.playerCamera.main;
+        this.pilotPickRaycaster.setFromCamera(this._pickNdc, camera);
+        const { origin, direction } = this.pilotPickRaycaster.ray;
+        const shown = this.crew.filter(m => m.walker.enabled);
+        const hit = pickStandingPilot(origin, direction, shown.map(m => m.walker.position));
+        if (hit >= 0 && this.crewInSight(shown[hit].spot, origin)) return this.crew.indexOf(shown[hit]);
+        const seat = !this.onFoot && this.view !== PlayerViewState.COCKPIT_FRONT ? this.player.getSeatedPilotWorld(this._pickSeat) : undefined;
+        if (seat && pickPoint(origin, direction, [seat], SEATED_PILOT_PICK_RADIUS_M) === 0) return 'seat';
+        return undefined;
+    }
+
+    /** No wall, deck or deckhead between the camera (scene frame) and the pilot at `spot`'s chest, or the cutaway is open. */
+    private crewInSight(spot: CrewSpot, eye: THREE.Vector3): boolean {
+        const walk = this.carrierWalk;
+        if (!walk || this.cutOpen > 0.5) return true;
+        const from = this.carrierWalkFrame.toLocal(eye, this._frameW);
+        return walk.clearShare(from.x, from.y, from.z, spot.x, spot.y + 1.3, spot.z) > 0.97;
+    }
+
+    /** A click on the view: take over the pilot under it, if any. */
+    private clickPilot(clientX: number, clientY: number): void {
+        const at = this.pilotAt(clientX, clientY);
+        if (at === undefined) return;
+        if (at === 'seat') {
+            this.climbOut();
+        } else {
+            this.takeOverCrew(at);
+        }
+    }
+
+    /**
+     * Walk as the pilot standing at crew spot `i`: you are in their boots,
+     * and the pilot you were stands where you left them. From the cockpit,
+     * you climb out first (only where you could anyway).
+     */
+    private takeOverCrew(i: number): void {
+        const member = this.crew[i];
+        if (!member) return;
+        if (!this.onFoot) {
+            this.climbOut();
+            if (!this.onFoot) return;
+        }
+        const onFoot = this.onFoot;
+        const walker = this.onFootWalker;
+        if (!onFoot.frame.onCarrier || !walker) {
+            this.showOnFootHint('Aboard the carrier only', 2);
+            return;
+        }
+        const c = onFoot.controller;
+        const left: CrewSpot = { x: c.x, y: c.y, z: c.z, heading: c.heading };
+        c.place(member.spot.x, member.spot.z, member.spot.heading, member.spot.y + 0.3);
+        // Swap the figures: each keeps its own look (helmet) and gait.
+        this.onFootWalker = member.walker;
+        this.onFootWalker.footGround = (x, z, fromY) => this.onFootFloorAt(x, z, fromY);
+        this.onFootWalker.enabled = true;
+        this.onFootWalker.xray = true;
+        member.walker = walker;
+        member.walker.xray = false;
+        member.walker.footGround = (x, z, fromY) => this.carrierFloorAt(x, z, fromY);
+        member.spot = left;
+        this.closeOnFootMenu();
+        this.refreshOnFootObstacles();
+        this.syncOnFootWalker();
+        this.syncCrew();
+        this.resetOrbit();
+    }
+
+    /** The carrier's floor under (x, z), scene frame, for a figure whose body is at `fromY`; NaN where there is none. */
+    private carrierFloorAt(x: number, z: number, fromY: number): number {
+        const walk = this.carrierWalk;
+        if (!walk) return NaN;
+        const frame = this.carrierWalkFrame;
+        const local = frame.toLocal(this._crewW.set(x, fromY, z), this._crewV);
+        const floor = walk.floorAt(local.x, local.z, local.y);
+        if (!Number.isFinite(floor)) return NaN;
+        return frame.toWorld(local.setY(floor), this._crewW).y;
+    }
+
+    private readonly _crewV = new THREE.Vector3();
+    private readonly _crewW = new THREE.Vector3();
+
     private endOnFoot(): void {
         if (!this.onFoot) return;
         this.onFoot = undefined;
         this.heldWalkKeys.clear();
-        if (this.onFootWalker) {
-            this.onFootWalker.enabled = false;
-            this.onFootWalker.hidden = false;
-        }
+        if (this.onFootWalker) this.onFootWalker.enabled = false;
         this.player.setPilotOut(false);
         this.closeOnFootMenu();
         // The on-foot camera's close near plane is no good for the flight views.
@@ -8229,6 +8395,11 @@ export class Game {
         onFoot.obstacles.length = 1;
         if (onFoot.frame.onCarrier) {
             this.parkedAircraft?.footprints(onFoot.obstacles);
+            // The other pilots, on your level: walked round, not through.
+            for (const { spot } of this.crew) {
+                if (Math.abs(spot.y - onFoot.controller.y) > 1) continue;
+                onFoot.obstacles.push({ x: spot.x, z: spot.z, heading: spot.heading, halfWidth: CREW_HALF_WIDTH_M, halfLength: CREW_HALF_DEPTH_M });
+            }
         }
     }
 
@@ -8404,8 +8575,12 @@ export class Game {
                     if (walk.clearShare(mid.x, mid.y, mid.z, a.x, a.y, a.z) < 1) continue;
                 }
                 const share = walk.clearShare(a.x, a.y, a.z, b.x, b.y, b.z);
-                // Some of them in sight: nothing to cut.
-                if (share >= 1) return Infinity;
+                // Their head in sight: nothing to cut (a rail or a table may hide their legs).
+                // Only their legs in sight (a low deckhead hides the rest): it is cut away.
+                if (share >= 1) {
+                    if (h === ON_FOOT_CUT_HEAD_M) return Infinity;
+                    continue;
+                }
                 nearest = Math.min(nearest, share * Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z));
             }
         }
@@ -9208,6 +9383,34 @@ export class Game {
             land: this.planetTerrain.isLandAtWorld(x, z), dem: this.planetTerrain.heightAtWorld(x, z),
             drawn: this.planetTerrain.drawnHeightAtWorld(x, z),
         });
+        // The on-foot camera's cost: ms per update, over `n` updates where it stands now.
+        // Debug: where your seated pilot's eye is on the page (px), if they are in the seat.
+        (globalThis as Record<string, unknown>).__seatPage = () => {
+            const seat = this.player.getSeatedPilotWorld(new THREE.Vector3());
+            if (!seat) return undefined;
+            const r = document.getElementById('container')!.getBoundingClientRect();
+            const p = seat.project(this.playerCamera.main);
+            return [r.left + (p.x + 1) / 2 * r.width, r.top + (1 - p.y) / 2 * r.height].map(Math.round);
+        };
+        // Debug: the pilots aboard, each with where their chest is on the page (px), and whether shown.
+        (globalThis as Record<string, unknown>).__crew = () => {
+            const container = document.getElementById('container')!.getBoundingClientRect();
+            return this.crew.map(({ walker, spot }) => {
+                const p = walker.position.clone().add(new THREE.Vector3(0, 1.2, 0)).project(this.playerCamera.main);
+                return {
+                    spot: [spot.x, spot.y, spot.z].map(n => +n.toFixed(2)), shown: walker.enabled, helmet: walker.helmet,
+                    page: [container.left + (p.x + 1) / 2 * container.width, container.top + (1 - p.y) / 2 * container.height].map(Math.round),
+                    ahead: p.z < 1,
+                };
+            });
+        };
+        (globalThis as Record<string, unknown>).__onFootCameraMs = (n = 200) => {
+            const u = this.onFootCameraUpdater;
+            if (!u) return undefined;
+            const t0 = performance.now();
+            for (let i = 0; i < n; i++) u.update(1 / 60);
+            return (performance.now() - t0) / n;
+        };
         // The pilot on foot: carrier-local or scene position, the drawn walker, the floor under them.
         // With arguments, stand them at (x, z) in their frame, facing `heading`, on the level at `y`.
         (globalThis as Record<string, unknown>).__onFoot = (x?: number, y?: number, z?: number, heading?: number) => {
@@ -9217,7 +9420,9 @@ export class Game {
             if (x !== undefined && z !== undefined) c.place(x, z, heading ?? c.heading, y);
             return {
                 onCarrier: f.frame.onCarrier, local: [c.x, c.y, c.z], heading: c.heading, blocked: c.blocked,
-                indoors: this.onFootWalker?.indoors, hidden: this.onFootWalker?.hidden, cutOpen: this.cutOpen, cutBack: this.cutBack,
+                indoors: this.onFootWalker?.indoors, cutOpen: this.cutOpen, cutBack: this.cutBack,
+                limbs: this.onFootWalker?.debugLimbs(),
+                bodyY: this.onFootWalker?.debugFeet().bodyY,
                 feet: this.onFootWalker?.debugFeet().ankles.map(a => [a[1], this.onFootFloorAt(a[0], a[2], a[1] + 0.3)]),
                 walker: this.onFootWalker?.position.toArray(), obstacles: f.obstacles.length,
                 board: f.toHangarRun && this.hangarBoardingPoint(this._ladder) ? this._ladder.toArray() : undefined,

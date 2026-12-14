@@ -522,8 +522,11 @@ export class ModelManager {
     /**
      * A see-through tint for a figure hidden behind something (the pilot on
      * foot, pilotWalker.ts): drawn only where something nearer already is, as
-     * a flat stipple, the same colour whatever the light. Both sides of every
-     * face, and stippled rather than blended: however many layers of the
+     * a flat stipple, the same colour whatever the light. Front faces only:
+     * they alone cover the closed figure's silhouette, and its back faces,
+     * the far side of the body, would lie deeper behind the near side than
+     * the copy is pulled forward, and show through it (a far arm as a patch
+     * on the hip). Stippled rather than blended: however many layers of the
      * figure overlap, a pixel is the tint or not, so it reads as one
      * silhouette with nothing of its inside showing. One, shared.
      */
@@ -538,7 +541,7 @@ export class ModelManager {
                 alphaDither: XRAY_DITHER,
             });
             m.depthFunc = THREE.GreaterDepth;
-            m.side = THREE.DoubleSide;
+            m.side = THREE.FrontSide;
             this.xray = m;
         }
         return this.xray;
