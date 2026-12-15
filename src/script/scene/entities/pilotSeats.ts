@@ -12,10 +12,11 @@ const READY_ROOM_FWD_Z = 7.8;
 const CHAIR_ROWS_Z = [2.6, 3.8, 5.0, 6.2, 7.4].map(dz => READY_ROOM_FWD_Z + dz);
 const CHAIR_COLUMNS_X = [26.1, 27.1, 28.1, 29.1];
 /**
- * How far behind a chair's middle the hips go (m): back against its back,
- * which stands 0.2 m behind the middle, the suit's back 0.15 m behind the hips.
+ * How far behind a chair's middle the hips go (m): sat right back, the seat
+ * of the suit against the chair's back (0.2 m behind the middle at the
+ * seat), the back leant on it (the Chair clip).
  */
-const SEAT_HIPS_BACK_M = 0.05;
+export const SEAT_HIPS_BACK_M = 0.1;
 /** Where a pilot stands to sit down or after getting up: this far in front of the chair's middle (m), clear of the row ahead. */
 const SEAT_STAND_FRONT_M = 0.55;
 
@@ -36,6 +37,16 @@ export function seatStandSpot(seat: CrewSpot): CrewSpot {
         heading: seat.heading,
     };
 }
+
+/**
+ * A ready room chair as built (tools/build_kuz_ready_room.py): its seat's
+ * top above the floor, its back's front face behind the chair's middle at
+ * the seat, and how far that face leans back over the back's height (m).
+ */
+export const CHAIR_SEAT_TOP_M = 0.52;
+export const CHAIR_BACK_BEHIND_M = 0.2;
+export const CHAIR_BACK_LEAN_M = 0.27;
+export const CHAIR_BACK_HEIGHT_M = 0.73;
 
 /** A seat's height above its floor (m): what the pointer aims at. */
 export const SEAT_PICK_HEIGHT_M = 0.5;

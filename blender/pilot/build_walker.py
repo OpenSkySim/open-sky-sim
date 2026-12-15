@@ -693,17 +693,33 @@ def idle(phase):
     }
 
 
+# The ready room's chair back leans back about 20 degrees (tools/build_kuz_ready_room.py CHAIR_BACK_LEAN_M):
+# seated, the back leans into it, this far (degrees, the pelvis and the chest together; the suit's
+# back, rounding from the hips up, comes out at about the chair's slope).
+CHAIR_LEAN_BACK_DEG = 24.0
+# The upper arms forward of the chest (degrees), and the elbows bent, so the hands rest on the thighs.
+CHAIR_SHOULDER_DEG = 24.0
+CHAIR_ELBOW_DEG = 40.0
+
+
 def chair(phase):
-    """Sitting on a chair (the ready room's, seat 0.52 m up): the thighs forward and a little down to
-    the knees, the shins straight down to the boots on the floor, the hands on the thighs, the back
-    leant into the chair's; breathing, and now and then a look round."""
+    """Sitting back in a chair (the ready room's, seat 0.52 m up), at ease: the back leant into the
+    chair's, the thighs on the seat and the shins straight down to the boots on the floor as when
+    sitting up, the hands on the thighs, the head up to the front; breathing, and now and then a
+    look round."""
     b = math.sin(2 * math.pi * phase)
+    lean = -CHAIR_LEAN_BACK_DEG
+    # The pelvis tips back with the lean (the rig gives it 0.4 of it), which would lift the thighs off
+    # the seat: the hips bend that much less, as for the 6 degrees the pose sat up with before.
+    hip = 80.0 + 0.4 * (lean + 6.0)
+    shoulder = CHAIR_SHOULDER_DEG
     return {
-        'hip_L': 80.0, 'knee_L': 80.0, 'hip_R': 80.0, 'knee_R': 80.0,
-        'shoulder_L': 24.0 + 0.6 * b, 'shoulder_R': 24.0 + 0.6 * b,
-        'elbow_L': 40.0, 'elbow_R': 40.0, 'abduct': 2.0 - ARM_REST_OUT_DEG, 'splay': 5.0,
-        'pelvis_yaw': 0.0, 'torso_yaw': 0.0, 'lean': -6.0,
-        'breath': 1.0 * b, 'nod': 3.0 - 0.6 * b,
+        'hip_L': hip, 'knee_L': 80.0, 'hip_R': hip, 'knee_R': 80.0,
+        'shoulder_L': shoulder + 0.6 * b, 'shoulder_R': shoulder + 0.6 * b,
+        'elbow_L': CHAIR_ELBOW_DEG, 'elbow_R': CHAIR_ELBOW_DEG, 'abduct': 4.0 - ARM_REST_OUT_DEG, 'splay': 5.0,
+        'pelvis_yaw': 0.0, 'torso_yaw': 0.0, 'lean': lean,
+        # The rig turns the head back up by 0.8 of the lean; a little more, to look at the board.
+        'breath': 1.0 * b, 'nod': 4.0 - 0.6 * b,
         'look': -12.0 * math.sin(math.pi * phase) ** 4,
         'bob': 0.0,
     }

@@ -5,8 +5,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
 import { PILOT_MODEL_URL } from './pilotFit';
+import { CHAIR_BACK_BEHIND_M, CHAIR_BACK_HEIGHT_M, CHAIR_BACK_LEAN_M, CHAIR_SEAT_TOP_M, SEAT_HIPS_BACK_M } from './pilotSeats';
 import {
-    PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_SIT, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_MODEL_URL,
+    PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_SIT, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_MODEL_URL,
     PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M, PilotGait, TURN_STEP_WEIGHT, pilotGaitWeights,
 } from './pilotWalk';
 
@@ -106,6 +107,35 @@ describe('assets/pilot_walk.glb', () => {
             assert.ok(clip, name);
             const moved = new Set(clip.tracks.map(t => t.name.split('.')[0]));
             assert.deepEqual([...moved].sort(), parts, name);
+        }
+    });
+
+    it('sits back in a ready room chair: the suit\'s back on the chair\'s, not through it, the hands on the thighs', async () => {
+        const { gltf, body, pose } = await walker();
+        pose(PILOT_CLIP_CHAIR, 0);
+        body.geometry.computeBoundingSphere();
+        body.geometry.computeBoundingBox();
+        (body.material as THREE.Material).side = THREE.DoubleSide;
+        body.updateMatrixWorld(true);
+        // Model frame, the origin on the floor under the hips, +Z forward: the chair's middle SEAT_HIPS_BACK_M ahead.
+        const chairBack = (y: number) => SEAT_HIPS_BACK_M - CHAIR_BACK_BEHIND_M
+            - CHAIR_BACK_LEAN_M * (y - CHAIR_SEAT_TOP_M) / CHAIR_BACK_HEIGHT_M;
+        const ray = new THREE.Raycaster();
+        for (const y of [0.6, 0.7, 0.8, 0.9, 1.0]) {
+            let back = Infinity;
+            for (const x of [-0.1, -0.05, 0, 0.05, 0.1]) {
+                ray.set(new THREE.Vector3(x, y, -2), new THREE.Vector3(0, 0, 1));
+                const hit = ray.intersectObject(body, false)[0];
+                if (hit) back = Math.min(back, hit.point.z);
+            }
+            const gap = back - chairBack(y);
+            assert.ok(gap > -0.01 && gap < 0.04, `${y} m up: the back ${(gap * 100).toFixed(1)} cm off the chair's`);
+        }
+        // The hands down on the thighs, ahead of the hips.
+        for (const side of ['L', 'R']) {
+            const box = new THREE.Box3().setFromObject(gltf.scene.getObjectByName('Forearm' + side)!);
+            assert.ok(box.min.y > CHAIR_SEAT_TOP_M + 0.08 && box.min.y < CHAIR_SEAT_TOP_M + 0.22, `${side} hand at ${box.min.y}`);
+            assert.ok(box.max.z > 0.2, `${side} hand ahead of the hips: ${box.max.z}`);
         }
     });
 

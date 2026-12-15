@@ -24,7 +24,7 @@ export const KUZ_CREW_SPOTS: readonly CrewSpot[] = [
     { x: 28.5, y: 8, z: 17.2, heading: Math.PI },
     { x: 15.5, y: 4.2, z: 10, heading: -Math.PI / 2 },
     { x: -5.5, y: 4.2, z: 18, heading: Math.PI / 2 },
-    { x: 27.1, y: 8, z: 11.65, heading: Math.PI, seated: true },
+    { x: 27.1, y: 8, z: 11.7, heading: Math.PI, seated: true },
 ];
 
 /** A standing pilot, for the pointer: a column this wide (radius) and tall from the feet (m). */
