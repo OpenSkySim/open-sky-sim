@@ -660,7 +660,8 @@ def idle(phase):
     return {
         'hip_L': 0.0, 'knee_L': 3.0, 'hip_R': 0.0, 'knee_R': 3.0,
         'shoulder_L': 3.0 + 1.0 * b, 'shoulder_R': 3.0 + 1.0 * b,
-        'elbow_L': 12.0, 'elbow_R': 12.0, 'abduct': 8.0 - ARM_REST_OUT_DEG + 0.5 * b, 'splay': 5.0,
+        # The legs not splayed: standing, the boots as close together as in the rest pose.
+        'elbow_L': 12.0, 'elbow_R': 12.0, 'abduct': 8.0 - ARM_REST_OUT_DEG + 0.5 * b, 'splay': 0.0,
         'pelvis_yaw': 0.0, 'torso_yaw': 0.0, 'lean': 0.0,
         'breath': 1.2 * b, 'nod': -0.8 * b,
         # A slow look to the left and back, once per cycle.

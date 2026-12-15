@@ -18,8 +18,22 @@ export const STAIR_STRIDE_M = 0.6;
 /** Grade (rise per metre along the heading) from which the floor counts as a stair, and by which it fully does. */
 const STAIR_GRADE_FROM = 0.15;
 const STAIR_GRADE_FULL = 0.4;
-/** A stair's swing lifts the foot this much more than the flat walk's, over the nosings. */
+/**
+ * Going up a stair, the swing lifts the foot this much more than the flat
+ * walk's, over the nosings; going down it steps off its own tread's edge and
+ * needs none of that: lifted as on the flat it stays a step, not a squat.
+ */
 const STAIR_EXTRA_LIFT = 0.8;
+/**
+ * Going up a stair the body rides the floor this far ahead of the walker (m),
+ * over the tread the leading foot steps onto: the leg on the lower tread
+ * stays nearly straight and the leading one bends a riser's worth, the way
+ * one climbs upright, rather than the body sinking to the middle of the two
+ * treads with both knees folded. Going down, with the swing no higher than on
+ * the flat, the body riding the middle already keeps one leg straight; riding
+ * higher only leaves the leading foot short of its tread.
+ */
+const RIDE_AHEAD_UP_STAIR_M = 0.18;
 /**
  * Where under the foot its floor is found, ahead of the ankle (m): the
  * middle of the sole. The ball would find the next tread up with the toes
@@ -41,6 +55,8 @@ const FOOT_REACH_M = 0.6;
  * foot further down than the leg reaches stretches towards it, heel lifting.
  */
 const BODY_TREAD_M = 0.27;
+/** Up or down a stair is told from the floor this far ahead and behind (m): more than a tread. */
+const STAIR_WAY_M = 0.4;
 const BODY_SAMPLES = 5;
 /** How fast the body's height follows its floor (per second). */
 const BODY_EASE_PER_S = 14;
@@ -139,6 +155,8 @@ export class PilotFootPlacer {
     /** The clips' planted ankle height (model frame), learnt from the pose: the foot on the ground. */
     private restAnkleY = Infinity;
     private readonly ground = [0, 0];
+    /** Going down the stair (along the heading), as last seen. */
+    private down = false;
 
     /**
      * Place both feet. `position` and `heading`: where the walker stands (its
@@ -165,10 +183,17 @@ export class PilotFootPlacer {
             if (!Number.isFinite(g) || Math.abs(g - position.y) > FOOT_REACH_M) g = position.y;
             this.ground[i] = g;
         }
-        // The body rides the floor under it, smoothed over a tread, eased.
+        // Up or down the stair along the heading: the floor ahead against the floor behind, far
+        // enough apart never to be one tread; where they are level, the way it went before.
+        const before = this.floorAlong(position, sin, cos, STAIR_WAY_M, footGround);
+        const after = this.floorAlong(position, sin, cos, -STAIR_WAY_M, footGround);
+        if (before !== after) this.down = before < after;
+        const down = share > 0 && this.down;
+        // The body rides the floor under it (going up, a little ahead), smoothed over a tread, eased.
+        const ahead = down ? 0 : RIDE_AHEAD_UP_STAIR_M * share;
         let sum = 0;
         for (let k = 0; k < BODY_SAMPLES; k++) {
-            const along = BODY_TREAD_M * ((k + 0.5) / BODY_SAMPLES - 0.5);
+            const along = BODY_TREAD_M * ((k + 0.5) / BODY_SAMPLES - 0.5) + ahead;
             const h = footGround(position.x + along * sin, position.z + along * cos, position.y + FOOT_SEARCH_ABOVE_M);
             sum += Number.isFinite(h) && Math.abs(h - position.y) <= FOOT_REACH_M ? h : position.y;
         }
@@ -176,13 +201,22 @@ export class PilotFootPlacer {
         this.bodyY += (ride - this.bodyY) * (1 - Math.exp(-BODY_EASE_PER_S * delta));
         for (let i = 0; i < legs.length; i++) {
             const g = this.ground[i];
-            if (Number.isFinite(g)) this.bendLeg(legs[i], g - this.bodyY, scale, share);
+            if (Number.isFinite(g)) this.bendLeg(legs[i], g - this.bodyY, scale, down ? 0 : share);
         }
         return this.bodyY;
     }
 
-    /** Bend one leg so its foot stands `rise` (m) over the model's ground plane, its stride scaled by `scale`. */
-    private bendLeg(leg: LegParts, rise: number, scale: number, share: number): void {
+    /** The floor `along` (m) ahead along the heading (behind if negative), the walker's own height where there is none of theirs. */
+    private floorAlong(position: THREE.Vector3, sin: number, cos: number, along: number, footGround: FootGround): number {
+        const h = footGround(position.x + along * sin, position.z + along * cos, position.y + FOOT_SEARCH_ABOVE_M);
+        return Number.isFinite(h) && Math.abs(h - position.y) <= FOOT_REACH_M ? h : position.y;
+    }
+
+    /**
+     * Bend one leg so its foot stands `rise` (m) over the model's ground plane, its stride scaled by
+     * `scale`; `lift`: how much of a stair's extra swing lift to add (0 going down).
+     */
+    private bendLeg(leg: LegParts, rise: number, scale: number, lift: number): void {
         const thigh = leg.thigh[0], shin = leg.shin[0], foot = leg.foot[0];
         if (!thigh || !shin || !foot) return;
         if (Math.abs(rise) < 1e-3 && scale > 0.999) return;
@@ -190,8 +224,8 @@ export class PilotFootPlacer {
         _knee.copy(shin.position);
         _ankle.copy(foot.position);
         // The swing's lift over the planted height, more on a stair, on top of the tread's.
-        const lift = Math.max(0, _ankle.y - this.restAnkleY) * (1 + STAIR_EXTRA_LIFT * share);
-        _target.set(_ankle.x, this.restAnkleY + lift + rise, _hip.z + (_ankle.z - _hip.z) * scale);
+        const swing = Math.max(0, _ankle.y - this.restAnkleY) * (1 + STAIR_EXTRA_LIFT * lift);
+        _target.set(_ankle.x, this.restAnkleY + swing + rise, _hip.z + (_ankle.z - _hip.z) * scale);
         if (!solveLeg(_hip, _knee, _ankle, _target, _newKnee, _newAnkle)) return;
         // The thigh turns about the hip onto the new knee; the shin is moved to the knee and turned onto the ankle.
         _q.setFromUnitVectors(_a.subVectors(_knee, _hip).normalize(), _b.subVectors(_newKnee, _hip).normalize());
