@@ -87,6 +87,7 @@ import { CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene
 import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalker';
 import { PilotWalkController, WalkIntent, WalkObstacle, WalkWorld } from '../scene/entities/pilotWalkController';
 import { CarrierWalkSurface } from '../scene/entities/carrierWalkSurface';
+import { CarrierMachinery, isCarrierMovingNode } from '../scene/entities/carrierMachinery';
 import { ON_FOOT_AIM_HEIGHT_M, ON_FOOT_LOOK_HEIGHT_M, ON_FOOT_MIN_BEHIND_M, ON_FOOT_NEAR_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
 import { CutawayShape, clearCutaway, setCutaway } from '../scene/materials/shaders/cutaway';
 import {
@@ -664,6 +665,8 @@ const ON_FOOT_EXIT_MAX_SPEED_MPS = 0.5;
 const ON_FOOT_BOARD_RADIUS_M = 3;
 /** A press and release this close (page px) is a click on a pilot, not a drag. */
 const PILOT_CLICK_SLOP_PX = 5;
+/** A click on a lift or door counts if nothing of the ship stands in the way up to this short of the face hit (m). */
+const MACHINE_PICK_CLEAR_M = 0.15;
 /** Your own pilot in the cockpit, for the pointer: a ball this big round their eye (m). */
 const SEATED_PILOT_PICK_RADIUS_M = 0.6;
 /** The pilots aboard are drawn (and posed) only this near the camera (m). */
@@ -1037,6 +1040,15 @@ export class Game {
     } | undefined;
     /** Every level of the carrier to walk on (deck, hangar), once kuz.glb is in. */
     private carrierWalk: CarrierWalkSurface | undefined;
+    /** The carrier's lifts and lift doors, moved by a click; and every kuz.glb mesh, which can hide them from one. */
+    private carrierMachinery: CarrierMachinery | undefined;
+    private carrierNodes: THREE.Object3D[] = [];
+    private machineClickDown: { x: number; y: number } | undefined;
+    private readonly machinePickRaycaster = new THREE.Raycaster();
+    private readonly _machineNdc = new THREE.Vector2();
+    private readonly _machineEye = new THREE.Vector3();
+    private readonly _machineAhead = new THREE.Vector3();
+    private readonly _machineDir = new THREE.Vector3();
     private readonly sceneWalkFrame: WalkFrame = {
         onCarrier: false,
         toLocal: (v, out) => out.copy(v),
@@ -4988,6 +5000,21 @@ export class Game {
             }
             this.clickPilot(event.clientX, event.clientY);
         });
+        // A click on a lift, a lift door or a button on the box beside one sends it the other way.
+        document.addEventListener('pointerdown', (event: PointerEvent) => {
+            this.machineClickDown = event.button === 0 && event.target instanceof HTMLCanvasElement
+                ? { x: event.clientX, y: event.clientY } : undefined;
+        });
+        document.addEventListener('pointerup', (event: PointerEvent) => {
+            const down = this.machineClickDown;
+            this.machineClickDown = undefined;
+            if (!down || event.button !== 0 || Math.hypot(event.clientX - down.x, event.clientY - down.y) > PILOT_CLICK_SLOP_PX) {
+                return;
+            }
+            if (this.pilotAt(event.clientX, event.clientY) !== undefined) return;
+            const machine = this.machineAt(event.clientX, event.clientY);
+            if (machine) this.carrierMachinery?.toggle(machine);
+        });
 
         document.addEventListener('keyup', (event: KeyboardEvent) => {
             this.heldOrbitKeys.delete(event.code);
@@ -5007,7 +5034,8 @@ export class Game {
             this.onCoverTooltipMove(event);
             if (event.target instanceof HTMLCanvasElement) {
                 // A hand over a pilot you can take over.
-                const cursor = event.buttons === 0 && this.pilotAt(event.clientX, event.clientY) !== undefined ? 'pointer' : '';
+                const cursor = event.buttons === 0 && (this.pilotAt(event.clientX, event.clientY) !== undefined
+                    || this.machineAt(event.clientX, event.clientY) !== undefined) ? 'pointer' : '';
                 if (event.target.style.cursor !== cursor) event.target.style.cursor = cursor;
             }
         });
@@ -8296,6 +8324,33 @@ export class Game {
         return undefined;
     }
 
+    /** The carrier's lift or lift door under the pointer (page px), if one is in plain sight there. */
+    private machineAt(clientX: number, clientY: number): ReturnType<CarrierMachinery['pick']> {
+        const machinery = this.carrierMachinery;
+        if (!machinery || this.state !== GameState.PLAYER || this.replaying || this.view === PlayerViewState.SHOWCASE) {
+            return undefined;
+        }
+        const container = document.getElementById('container');
+        if (!container) return undefined;
+        const rect = container.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return undefined;
+        this._machineNdc.set((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
+        this.machinePickRaycaster.setFromCamera(this._machineNdc, this.playerCamera.main);
+        // Into the ship's frame: the parts' own faces, and the walk surface to see past nothing.
+        const { origin, direction } = this.machinePickRaycaster.ray;
+        const eye = this.carrierWalkFrame.toLocal(origin, this._machineEye);
+        const ahead = this.carrierWalkFrame.toLocal(this._machineAhead.copy(origin).add(direction), this._machineDir).sub(eye).normalize();
+        const walk = this.carrierWalk;
+        return machinery.pick(eye, ahead, hit => {
+            if (!walk || this.cutOpen > 0.5) return true;
+            // Up to just short of it: the part itself is in the walk surface too.
+            const d = hit.distanceTo(eye);
+            const back = Math.max(0, d - MACHINE_PICK_CLEAR_M) / Math.max(d, 1e-6);
+            return walk.clearShare(eye.x, eye.y, eye.z,
+                eye.x + (hit.x - eye.x) * back, eye.y + (hit.y - eye.y) * back, eye.z + (hit.z - eye.z) * back) >= 1;
+        });
+    }
+
     /** No wall, deck or deckhead between the camera (scene frame) and the pilot at `spot`'s chest, or the cutaway is open. */
     private crewInSight(spot: CrewSpot, eye: THREE.Vector3): boolean {
         const walk = this.carrierWalk;
@@ -9228,17 +9283,22 @@ export class Game {
         this.parkedAircraft = parked;
         scene.add(parked);
         if (kuzCollision) {
-            // The forward lift, its own node in kuz.glb so the hangar spawn can raise it.
-            const liftMeshes: THREE.Object3D[] = [];
-            for (const level of kuzModel.lod) {
-                for (const obj of [...level.flats, ...level.volumes]) {
-                    if (obj.name.startsWith('lift_fwd')) liftMeshes.push(obj);
-                }
+            // The lifts and lift doors, their own nodes in kuz.glb: moved by a click or the hangar spawn.
+            this.carrierNodes = kuzModel.lod.flatMap(level => [...level.flats, ...level.volumes]);
+            const machinery = new CarrierMachinery(this.carrierNodes);
+            this.carrierMachinery = machinery;
+            scene.add(machinery);
+            // Walking: the fixed ship, and each moving part apart, where it is now.
+            const fixed = bakeCollisionMeshFromModel(kuzModel, undefined, Infinity, name => !isCarrierMovingNode(name));
+            const walk = new CarrierWalkSurface(fixed ? fixed.triangles : kuzCollision.triangles);
+            for (const { prefix, offset } of machinery.walkParts()) {
+                const part = bakeCollisionMeshFromModel(kuzModel, undefined, Infinity, name => name.startsWith(prefix));
+                if (part) walk.addMovingPart(part.triangles, offset);
             }
-            this.carrierWalk = new CarrierWalkSurface(kuzCollision.triangles);
+            this.carrierWalk = walk;
             this.hangarSpawn = new CarrierHangarSpawnEntity(
                 this.models, () => this.carrierPose(), new CarrierDeckSurface(kuzCollision.triangles),
-                () => liftMeshes, (i, hidden) => parked.setSlotHidden(i, hidden));
+                rise => machinery.holdLift('lift_fwd', rise), (i, hidden) => parked.setSlotHidden(i, hidden));
             scene.add(this.hangarSpawn);
         }
 

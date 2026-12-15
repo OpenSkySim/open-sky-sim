@@ -55,11 +55,14 @@ export function createCarrierMeshCollider(
  * An optional `root` transform (e.g. the placed entity's rotation/scale) is
  * applied on top, keeping the soup in the entity-local frame around its origin.
  * `maxLods` limits the bake to the most detailed levels (default: all of them).
+ * `include`, if given, picks the meshes by node name (the carrier's moving
+ * lifts and doors are baked apart from the rest; see carrierMachinery.ts).
  */
 export function bakeCollisionMeshFromModel(
     model: Model,
     root?: THREE.Matrix4,
     maxLods = Infinity,
+    include?: (name: string) => boolean,
 ): AircraftCollisionMesh | undefined {
     const flat: number[] = [];
     const vA = new THREE.Vector3();
@@ -77,6 +80,9 @@ export function bakeCollisionMeshFromModel(
             return;
         }
         const mesh = obj as THREE.Mesh;
+        if (include && !include(mesh.name)) {
+            return;
+        }
         const geom = mesh.geometry;
         const pos = geom.getAttribute('position');
         if (!pos) {

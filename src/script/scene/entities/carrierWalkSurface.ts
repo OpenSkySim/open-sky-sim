@@ -10,6 +10,10 @@
  *
  * Everything is carrier-local (kuz.glb frame: y up, bow -z), from the same
  * triangle soup as the deck collision (carrierDeck.ts bakeCollisionMeshFromModel).
+ *
+ * The parts that move (the lifts, the lift doors: carrierMachinery.ts) are
+ * added apart with {@link addMovingPart}, each its own soup and an offset its
+ * owner keeps current: every query takes them where they are now.
  */
 
 import { WALK_BODY_RADIUS_M, WALK_MAX_STEP_UP_M } from './pilotWalkController';
@@ -46,7 +50,15 @@ interface WallTri {
     e2: [number, number, number];
 }
 
+/** Where a moving part is now, from where its triangles were baked (m, carrier-local). */
+export interface WalkPartOffset {
+    x: number;
+    y: number;
+    z: number;
+}
+
 export class CarrierWalkSurface {
+    private readonly parts: { surface: CarrierWalkSurface; offset: WalkPartOffset }[] = [];
     private readonly floors: FloorTri[] = [];
     private readonly walls: WallTri[] = [];
     private readonly floorCells = new Map<number, number[]>();
@@ -87,6 +99,15 @@ export class CarrierWalkSurface {
         this.floorStamp = new Uint32Array(this.floors.length);
     }
 
+    /**
+     * A part that moves (`triangles` as baked, 9 floats each), found at
+     * `offset` from there by every later query; the caller updates `offset`
+     * in place as the part moves.
+     */
+    addMovingPart(triangles: ArrayLike<number>, offset: WalkPartOffset): void {
+        this.parts.push({ surface: new CarrierWalkSurface(triangles), offset });
+    }
+
     get floorCount(): number {
         return this.floors.length;
     }
@@ -102,9 +123,25 @@ export class CarrierWalkSurface {
      * With `headroom` false, under something low (a seat, a table) counts too.
      */
     floorAt(x: number, z: number, fromY: number, headroom = true): number {
+        const limit = fromY + WALK_MAX_STEP_UP_M + 0.01;
+        let best = this.highestFloor(x, z, limit);
+        for (const { surface, offset: o } of this.parts) {
+            const y = surface.highestFloor(x - o.x, z - o.z, limit - o.y) + o.y;
+            if (!(y <= best)) best = Number.isFinite(y) ? y : best;
+        }
+        if (!Number.isFinite(best) || !headroom) return best;
+        // Room overhead: no level face just above it.
+        if (this.levelBetween(x, z, best + 0.05, best + WALK_HEADROOM_M)) return NaN;
+        for (const { surface, offset: o } of this.parts) {
+            if (surface.levelBetween(x - o.x, z - o.z, best + 0.05 - o.y, best + WALK_HEADROOM_M - o.y)) return NaN;
+        }
+        return best;
+    }
+
+    /** The highest flat face of this soup alone over (x, z) at or under `limit`; NaN if none. */
+    private highestFloor(x: number, z: number, limit: number): number {
         const cell = this.floorCells.get(cellKey(Math.floor(x / CELL_M), Math.floor(z / CELL_M)));
         if (!cell) return NaN;
-        const limit = fromY + WALK_MAX_STEP_UP_M + 0.01;
         let best = NaN;
         for (const i of cell) {
             const t = this.floors[i];
@@ -112,15 +149,20 @@ export class CarrierWalkSurface {
             const y = t.pa * x + t.pb * z + t.pc;
             if (y <= limit && !(y <= best)) best = y;
         }
-        if (!Number.isFinite(best) || !headroom) return best;
-        // Room overhead: no level face just above it.
+        return best;
+    }
+
+    /** A level face of this soup alone over (x, z) strictly between `lo` and `hi`. */
+    private levelBetween(x: number, z: number, lo: number, hi: number): boolean {
+        const cell = this.floorCells.get(cellKey(Math.floor(x / CELL_M), Math.floor(z / CELL_M)));
+        if (!cell) return false;
         for (const i of cell) {
             const t = this.floors[i];
             if (!t.level || !insideFloor(t, x, z)) continue;
             const y = t.pa * x + t.pb * z + t.pc;
-            if (y > best + 0.05 && y < best + WALK_HEADROOM_M) return NaN;
+            if (y > lo && y < hi) return true;
         }
-        return best;
+        return false;
     }
 
     /**
@@ -128,6 +170,14 @@ export class CarrierWalkSurface {
      * the hangar); Infinity in the open.
      */
     ceilingAbove(x: number, z: number, y: number): number {
+        let best = this.ownCeilingAbove(x, z, y);
+        for (const { surface, offset: o } of this.parts) {
+            best = Math.min(best, surface.ceilingAbove(x - o.x, z - o.z, y - o.y) + o.y);
+        }
+        return best;
+    }
+
+    private ownCeilingAbove(x: number, z: number, y: number): number {
         const cell = this.floorCells.get(cellKey(Math.floor(x / CELL_M), Math.floor(z / CELL_M)));
         if (!cell) return Infinity;
         let best = Infinity;
@@ -154,6 +204,9 @@ export class CarrierWalkSurface {
         for (const probe of WALL_PROBE_HEIGHTS_M) {
             if (this.wallHit(x0, z0, ex, ez, y + probe)) return true;
         }
+        for (const { surface, offset: o } of this.parts) {
+            if (surface.blocked(x0 - o.x, z0 - o.z, x1 - o.x, z1 - o.z, y - o.y)) return true;
+        }
         return false;
     }
 
@@ -163,7 +216,11 @@ export class CarrierWalkSurface {
      * the camera, which must see past none of them.
      */
     clearShare(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
-        return Math.min(this.segmentWall(x0, y0, z0, x1, y1, z1), this.segmentFloor(x0, y0, z0, x1, y1, z1));
+        let share = Math.min(this.segmentWall(x0, y0, z0, x1, y1, z1), this.segmentFloor(x0, y0, z0, x1, y1, z1));
+        for (const { surface, offset: o } of this.parts) {
+            share = Math.min(share, surface.clearShare(x0 - o.x, y0 - o.y, z0 - o.z, x1 - o.x, y1 - o.y, z1 - o.z));
+        }
+        return share;
     }
 
     /** First crossing of a flat face (floor, ceiling) along the 3D segment, as a share of it; 1 when none. */

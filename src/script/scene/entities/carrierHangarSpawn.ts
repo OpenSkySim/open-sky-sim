@@ -13,8 +13,9 @@
  * ground, which in the hangar is the deck above. So the player is spawned at
  * position 1 as usual but held and hidden, a {@link StaticAircraft} of the same
  * type is driven along the route, and at the end it is handed back to the
- * player at exactly that spot. The lift is kuz.glb's 'lift_fwd' node, raised in
- * place (tools/build_kuz_hangar.py MOVABLE_LIFTS).
+ * player at exactly that spot. The lift is kuz.glb's 'lift_fwd' node, held at
+ * the sequence's height through the carrier's machinery (carrierMachinery.ts)
+ * while it runs and let down again after.
  *
  * Everything here is carrier-local (kuz.glb frame: y up, bow -z, heading 0
  * facing +z), carried into the world by the carrier pose each frame.
@@ -31,6 +32,7 @@ import { FlyableAircraftDef } from './aircraftDef';
 import { SHADOW_SURFACE_EPSILON_M } from './aircraftShadow';
 import { ArrestorCarrierPose } from './arrestorCables';
 import { CarrierDeckSurface } from './carrierDeckSurface';
+import { KUZ_DECK_AT_LIFT_Y, KUZ_LIFT_TRAVEL_S } from './carrierMachinery';
 import {
     CarrierChaseTarget, HANGAR_CHASE_DISTANCE_M, HANGAR_CHASE_HEIGHT_M,
     KUZ_HANGAR_FLOOR_Y, KUZ_HANGAR_SPAWN_SLOT, KUZ_PARKED_AIRCRAFT, KUZ_TURNTABLE_RADIUS_M, KUZ_TURNTABLES,
@@ -44,15 +46,14 @@ const TURNTABLE_RADIUS_M = KUZ_TURNTABLE_RADIUS_M;
 const LIFT_STOP_X = 34.8;
 /** The forward lift's hole in the deck (carrierDeckMarkings.ts LIFT_HOLES_Z, inboard edge to the net). */
 const LIFT_HOLE = { x0: 23.8, x1: 39.8, z0: -50.99, z1: -35.09 };
-/** The deck beside the hole, carrier-local Y: where the raised lift's top stops. */
-const DECK_AT_LIFT_Y = 14.07;
+const DECK_AT_LIFT_Y = KUZ_DECK_AT_LIFT_Y;
 const LIFT_RISE_M = DECK_AT_LIFT_Y - KUZ_HANGAR_FLOOR_Y;
 
 const TAXI_SPEED_MPS = 3.5;
 const PUSHBACK_SPEED_MPS = 2.5;
 const DECK_TAXI_SPEED_MPS = 4;
 const TURN_S = 6;
-const LIFT_S = 12;
+const LIFT_S = KUZ_LIFT_TRAVEL_S;
 const UNFOLD_S = 6;
 const PAUSE_S = 1.2;
 /** Bezier handle length for the deck taxi from the lift to position 1 (m). */
@@ -99,7 +100,8 @@ export class CarrierHangarSpawnEntity implements Entity {
     /** Lift height above the hangar floor; lowered again once the flight has started. */
     private liftRise = 0;
     private lowering = false;
-    private readonly liftBaseY = new WeakMap<THREE.Object3D, number>();
+    /** The lift is ours to place (running, or letting it down after). */
+    private liftHeld = false;
 
     private readonly pose: ActorPose = { x: 0, z: 0, heading: 0, groundY: 0, fold: 1, liftRise: 0 };
     private readonly position = new THREE.Vector3();
@@ -112,8 +114,8 @@ export class CarrierHangarSpawnEntity implements Entity {
         private readonly models: ModelManager,
         private readonly getCarrierPose: () => ArrestorCarrierPose,
         private readonly deck: CarrierDeckSurface,
-        /** kuz.glb's movable lift meshes ('lift_fwd...'), once the carrier has loaded. */
-        private readonly getLiftMeshes: () => THREE.Object3D[],
+        /** Holds the forward lift at a height over the hangar floor (m), or lets it go (undefined). */
+        private readonly holdLift: (riseM: number | undefined) => void,
         private readonly onSlotHidden: (index: number, hidden: boolean) => void,
     ) {}
 
@@ -199,13 +201,12 @@ export class CarrierHangarSpawnEntity implements Entity {
     }
 
     private placeLift(): void {
-        for (const mesh of this.getLiftMeshes()) {
-            let base = this.liftBaseY.get(mesh);
-            if (base === undefined) {
-                base = mesh.position.y;
-                this.liftBaseY.set(mesh, base);
-            }
-            mesh.position.y = base + this.liftRise;
+        if (this.active || this.lowering) {
+            this.holdLift(this.liftRise);
+            this.liftHeld = true;
+        } else if (this.liftHeld) {
+            this.holdLift(undefined);
+            this.liftHeld = false;
         }
     }
 
