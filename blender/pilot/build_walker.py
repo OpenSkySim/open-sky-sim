@@ -58,6 +58,7 @@ from mathutils.bvhtree import BVHTree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from walker_body import (  # noqa: E402
     ARMPIT, ARM, CROTCH_CENTRE, CROTCH_SIDE, DELTOID, LEG, ROLE_LAYER, SHOULDER, SHOULDER_TOP, TORSO, build_suit,
+    triangulate_smooth,
     glove_faces)
 from walker_head import bare_head_faces  # noqa: E402
 
@@ -342,6 +343,41 @@ def helmeted_head(bm, names, throat):
     # No hair (nor the crown under it): all above the helmet's rim, and it pokes through the helmet.
     add_bare_head(bm, names, hair=False)
     helmet_lining(bm, names)
+    drop_under_helmet(bm, names)
+
+
+def drop_under_helmet(bm, names):
+    """Delete the head's faces the helmet hides: those whose every corner, seen from the head's middle,
+    is behind the helmet's shell (and so under its lining). Through the face opening, and below the
+    rim, the head stays."""
+    helmet = names.index('VEHICLE_PILOT_HELMET')
+    head_mats = {names.index(m) for m in ('VEHICLE_PILOT_SKIN', 'VEHICLE_PLANE_INTERIOR', 'VEHICLE_PILOT_HELMET')
+                 if m in names}
+    shell = [f for f in bm.faces if f.material_index == helmet]
+    shell_verts = {v for f in shell for v in f.verts}
+    bm.verts.index_update()
+    tree = BVHTree.FromPolygons([v.co.copy() for v in bm.verts], [[v.index for v in f.verts] for f in shell])
+    lo = Vector([min(v.co[i] for v in shell_verts) for i in range(3)])
+    hi = Vector([max(v.co[i] for v in shell_verts) for i in range(3)])
+    middle = (lo + hi) / 2
+    # The lining sits on the head: its corners are not the head's. Neither are the shell's, the band's,
+    # the mask's or the throat's (below the rim, which the test below keeps anyway).
+    lining = {v for f in bm.faces if f.material_index == names.index('VEHICLE_PLANE_INTERIOR')
+              and any(v in shell_verts for v in f.verts) for v in f.verts}
+    covered = {}
+
+    def hidden(v):
+        if v not in covered:
+            out = v.co - middle
+            hit = tree.ray_cast(middle, out.normalized(), 1.0)[0]
+            covered[v] = hit is not None and (hit - middle).length > out.length
+        return covered[v]
+    gone = [f for f in bm.faces if f.material_index in head_mats and f.material_index != helmet
+            and not any(v in shell_verts or v in lining for v in f.verts)
+            and all(hidden(v) for v in f.verts)]
+    bmesh.ops.delete(bm, geom=gone, context='FACES_ONLY')
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    print('under the helmet: dropped', len(gone), 'faces')
 
 
 def helmet_lining(bm, names):
@@ -554,7 +590,7 @@ def build_body(collection, joints, parts, pivots):
     boot_top = max(v.co.z for v in parts['FootL'].data.vertices) + pivots['FootL'].z
     bm = build_suit(joints, boot_top)
     role = bm.verts.layers.int[ROLE_LAYER]
-    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    triangulate_smooth(bm)
     bm.verts.index_update()
     packed = {}
     for v in bm.verts:

@@ -40,7 +40,7 @@ LIMB_N = 8
 TORSO_SQUARENESS = 2.1  # superellipse exponent: 2 is an ellipse, higher is boxier
 LIMB_SQUARENESS = 2.0
 # The corners' rounding: Laplacian smoothing passes over the finished suit, and their strength.
-SMOOTH_PASSES = 2
+SMOOTH_PASSES = 8
 SMOOTH_FACTOR = 0.35
 SMOOTH_INFLATE = -0.37
 CUFF_SQUARENESS = 2.6   # the cuffs end the sleeves and meet the boots, a little squarer
@@ -398,6 +398,48 @@ def smooth_corners(bm, fixed_keys):
             v.co.x = 0.0
     for r, l in pairs.items():
         r.co = Vector((-l.co.x, l.co.y, l.co.z))
+
+
+def triangulate_smooth(bm):
+    """Cut each four-sided face into two triangles along the diagonal that folds less, so flat-shaded
+    the suit reads as a smooth surface, not a crumple; the left side (-x) cut as the mirror of the
+    right's, so the two catch the light alike. Faces with more corners are cut as Blender sees fit."""
+    def key(co, sx=1):
+        return (round(sx * co.x, 5) + 0.0, round(co.y, 5), round(co.z, 5))
+
+    def fold(a, b, c, d):
+        # The two triangles (a, b, c) and (a, c, d) across the diagonal a-c: the angle between them.
+        n1 = (b - a).cross(c - a)
+        n2 = (c - a).cross(d - a)
+        if n1.length < 1e-12 or n2.length < 1e-12:
+            return math.pi
+        return n1.angle(n2)
+    def flatter(f):
+        v = [x.co for x in f.verts]
+        return (0, 2) if fold(v[0], v[1], v[2], v[3]) <= fold(v[1], v[2], v[3], v[0]) else (1, 3)
+    quads = [f for f in bm.faces if len(f.verts) == 4]
+    chosen = {}  # right side quad's corner keys -> the diagonal's two corner keys
+    for f in quads:
+        if f.calc_center_median().x > -1e-6:
+            diag = flatter(f)
+            chosen[frozenset(key(x.co) for x in f.verts)] = {key(f.verts[i].co) for i in diag}
+    for f in quads:
+        vs = list(f.verts)
+        # A left quad cut as its right twin is; one without a twin (a pose not symmetric) on its own.
+        want = chosen.get(frozenset(key(x.co, -1) for x in vs)) if f.calc_center_median().x < -1e-6 else None
+        if want is not None:
+            diag = (0, 2) if {key(vs[0].co, -1), key(vs[2].co, -1)} == want else (1, 3)
+        else:
+            diag = flatter(f)
+        i, j = diag
+        k, m = (i + 1) % 4, (i + 3) % 4
+        mat, smooth = f.material_index, f.smooth
+        bm.faces.remove(f)
+        for tri in ((vs[i], vs[k], vs[j]), (vs[i], vs[j], vs[m])):
+            t = bm.faces.new(tri)
+            t.material_index, t.smooth = mat, smooth
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3], ngon_method='BEAUTY')
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
 
 
 def check_closed(bm):
