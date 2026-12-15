@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { CarrierWalkSurface } from './carrierWalkSurface';
 import { KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from './pilotCrew';
+import { KUZ_SEATS, nearestSeat, sameSeat, seatStandSpot } from './pilotSeats';
 
 // As in carrierReadyRoomWalk.test.ts.
 interface Gltf {
@@ -96,11 +97,16 @@ describe('the pilots aboard', () => {
         assert.equal(pickPoint(new THREE.Vector3(), new THREE.Vector3(0, -2, -10).normalize(), pts, 0.5), -1);
     });
 
-    it('stands every pilot on an open floor of the real carrier (assets/kuz.glb), clear of each other', () => {
+    it('stands every pilot on an open floor of the real carrier (assets/kuz.glb), clear of each other, or seats them', () => {
         const surface = new CarrierWalkSurface(glbTriangles('assets/kuz.glb'));
-        for (const s of KUZ_CREW_SPOTS) {
+        for (const spot of KUZ_CREW_SPOTS) {
+            // A seated pilot gets up in front of the seat, which must be one of the chairs.
+            if (spot.seated) assert.ok(KUZ_SEATS.some(seat => sameSeat(spot, seat)), `${spot.x}, ${spot.z}: a seat`);
+            const s = spot.seated ? seatStandSpot(spot) : spot;
             const at = `${s.x}, ${s.y}, ${s.z}`;
             assert.ok(Math.abs(surface.floorAt(s.x, s.z, s.y + 0.3) - s.y) < 0.05, `${at}: on the floor`);
+            // Between the rows of chairs: room only along the row, out to an aisle.
+            if (spot.seated) continue;
             for (let k = 0; k < 8; k++) {
                 const a = k * Math.PI / 4;
                 assert.ok(!surface.blocked(s.x, s.z, s.x + 0.4 * Math.sin(a), s.z + 0.4 * Math.cos(a), s.y), `${at}: room to stand`);
@@ -112,5 +118,30 @@ describe('the pilots aboard', () => {
                 assert.ok(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 2, `${i} and ${j} apart`);
             }
         }
+    });
+
+    it('puts every seat on a ready room chair, with room to stand up in front of it and step out along the row', () => {
+        const surface = new CarrierWalkSurface(glbTriangles('assets/kuz.glb'));
+        assert.equal(KUZ_SEATS.length, 20);
+        for (const seat of KUZ_SEATS) {
+            const at = `${seat.x}, ${seat.z}`;
+            // The chair's cushion, 0.52 m up, under the thighs just in front of the hips.
+            const cushion = surface.floorAt(seat.x, seat.z - 0.15, seat.y + 1);
+            assert.ok(Math.abs(cushion - (seat.y + 0.52)) < 0.03, `${at}: a cushion at ${cushion}`);
+            const stand = seatStandSpot(seat);
+            assert.ok(Math.abs(surface.floorAt(stand.x, stand.z, stand.y + 0.3) - stand.y) < 0.05, `${at}: the floor in front`);
+            // Between it and the row ahead: room to step along the row, out to an aisle.
+            for (const side of [-1, 1]) {
+                assert.ok(!surface.blocked(stand.x, stand.z, stand.x + side * 0.4, stand.z, stand.y), `${at}: room along the row`);
+            }
+        }
+    });
+
+    it('offers the seat whose front the pilot stands at, and not a taken one', () => {
+        const seat = KUZ_SEATS[5];
+        const stand = seatStandSpot(seat);
+        assert.equal(nearestSeat(KUZ_SEATS, stand.x, stand.y, stand.z, 0.5), seat);
+        assert.notEqual(nearestSeat(KUZ_SEATS, stand.x, stand.y, stand.z, 1.2, s => s === seat), seat);
+        assert.equal(nearestSeat(KUZ_SEATS, stand.x, stand.y + 4, stand.z, 1.2), undefined, 'not from the deck below');
     });
 });

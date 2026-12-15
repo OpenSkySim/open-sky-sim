@@ -23,6 +23,12 @@ export const PILOT_CLIP_IDLE = 'Idle';
 export const PILOT_CLIP_WALK = 'Walk';
 export const PILOT_CLIP_RUN = 'Run';
 /**
+ * Sitting on a chair (seat 0.52 m up), breathing, a look round now and then:
+ * the figure's origin on the floor under its hips, the boots on the floor
+ * ahead of it. Loops.
+ */
+export const PILOT_CLIP_CHAIR = 'Chair';
+/**
  * A still pose: the figure as the seated pilot, in assets/pilot.glb's frame
  * (origin at the eye point), so drawn where that model is drawn its head and
  * boots are where that model has them.
@@ -46,6 +52,14 @@ export const PILOT_WALK_SPEED_MPS = 1.4;
 export const PILOT_RUN_SPEED_MPS = 3.5;
 /** Below this (m/s) the figure stands. */
 const STAND_SPEED_MPS = 0.05;
+/**
+ * Turning on the spot steps the feet round: at this turn rate (rad/s) and
+ * faster, the Walk clip is blended in by TURN_STEP_WEIGHT (small steps, the
+ * feet lifted a little) at TURN_STEP_CYCLES_PER_S (two steps a cycle).
+ */
+const TURN_STEP_FULL_RAD_S = 1.5;
+export const TURN_STEP_WEIGHT = 0.4;
+const TURN_STEP_CYCLES_PER_S = 0.9;
 
 export interface PilotClipDurations {
     idle: number;
@@ -77,19 +91,28 @@ export class PilotGait {
      * poses (reused array). On a stair the pace is slower (`speedScale` of
      * the flat floor's, so the gait is as it would be at speedMps /
      * speedScale) and the stride `strideScale` of its usual length.
+     * Turning at `turnRadPerS` slower than a walk steps the feet round.
      */
-    update(delta: number, speedMps: number, strideScale = 1, speedScale = 1): readonly ClipPose[] {
+    update(delta: number, speedMps: number, strideScale = 1, speedScale = 1, turnRadPerS = 0): readonly ClipPose[] {
         const ground = Math.max(0, speedMps);
         const speed = ground / Math.max(speedScale, 1e-3);
-        const { idle, walk, run } = pilotGaitWeights(speed);
+        let { idle, walk } = pilotGaitWeights(speed);
+        const { run } = pilotGaitWeights(speed);
+        // Turning on the spot (or near it): small steps round, as much as the turn is fast.
+        const turning = Math.min(1, Math.abs(turnRadPerS) / TURN_STEP_FULL_RAD_S);
+        const stepping = turning * TURN_STEP_WEIGHT;
+        if (run === 0 && walk < stepping) {
+            idle = Math.max(0, idle - (stepping - walk));
+            walk = stepping;
+        }
         const stride = PILOT_WALK_STRIDE_M + (PILOT_RUN_STRIDE_M - PILOT_WALK_STRIDE_M) * run / Math.max(walk + run, 1e-9);
         // Walking slower than the walk clip shortens the step, not just the pace.
         const pace = speed / PILOT_WALK_SPEED_MPS;
         const strideNow = (speed < PILOT_WALK_SPEED_MPS ? stride * (0.5 + 0.5 * pace) : stride) * strideScale;
         this.strideM = strideNow;
-        if (speed >= STAND_SPEED_MPS) {
-            this.phase = (this.phase + delta * ground / strideNow) % 1;
-        }
+        const walkRate = speed >= STAND_SPEED_MPS ? ground / strideNow : 0;
+        const rate = Math.max(walkRate, turning * TURN_STEP_CYCLES_PER_S);
+        if (rate > 0) this.phase = (this.phase + delta * rate) % 1;
         this.idleTime = (this.idleTime + delta) % Math.max(this.durations.idle, 1e-9);
         this.poses[0].time = this.idleTime;
         this.poses[0].weight = idle;

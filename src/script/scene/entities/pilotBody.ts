@@ -32,6 +32,25 @@ export const PILOT_BONES = [
     'ThighL', 'ShinL', 'FootL', 'ThighR', 'ShinR', 'FootR',
 ] as const;
 
+/** The bone each bone runs towards in the bind pose (its line, for setBuild); the trunk's runs up. */
+const BONE_RUNS_TO: Partial<Record<typeof PILOT_BONES[number], typeof PILOT_BONES[number]>> = {
+    UpperArmL: 'ForearmL', ForearmL: 'UpperArmL', UpperArmR: 'ForearmR', ForearmR: 'UpperArmR',
+    ThighL: 'ShinL', ShinL: 'FootL', ThighR: 'ShinR', ShinR: 'FootR',
+};
+/**
+ * How much of a pilot's build each bone's part of the suit takes: the trunk
+ * all of it, the thighs and upper arms some, the shins and cuffs a little
+ * (the thighs less than the trunk: they already meet at the crotch).
+ */
+const BUILD_SHARE: Partial<Record<typeof PILOT_BONES[number], number>> = {
+    Pelvis: 1, Torso: 1,
+    UpperArmL: 0.6, UpperArmR: 0.6, ForearmL: 0.35, ForearmR: 0.35,
+    ThighL: 0.6, ThighR: 0.6, ShinL: 0.3, ShinR: 0.3,
+};
+/** The trunk's front fills out this much more than its back and sides: the belly. */
+const BELLY_BONES = new Set<string>(['Pelvis', 'Torso']);
+const BELLY_EXTRA = 0.6;
+
 /** Vertex attributes as three.js loads them (glTF custom attributes, lower-cased). */
 const BONES_ATTRIBUTE = '_skin_bones';
 const WEIGHTS_ATTRIBUTE = '_skin_weights';
@@ -66,8 +85,13 @@ export function skinnableBodyGeometry(source: THREE.BufferGeometry): THREE.Buffe
 }
 
 export class PilotBodySkin {
-    /** The seated (bind) positions. */
+    /** The seated (bind) positions, as the suit is built (setBuild fills it out or in from these). */
+    private readonly built: Float32Array;
+    /** The bind positions skinned: the built ones, filled out or in to the wearer's build. */
     private readonly rest: Float32Array;
+    /** Each bone's place and the way it runs (unit), in the bind pose. */
+    private readonly bindAt: THREE.Vector3[];
+    private readonly bindAxis: THREE.Vector3[];
     private readonly bones: Uint8Array;
     private readonly weights: Float32Array;
     private readonly bindInverse: THREE.Matrix4[];
@@ -111,8 +135,47 @@ export class PilotBodySkin {
                 this.weights[i * INFLUENCES + k] = weights.getComponent(i, k);
             }
         }
+        this.built = this.rest.slice();
         this.bindInverse = bind.map(m => m.clone().invert());
+        this.bindAt = bind.map(m => new THREE.Vector3().setFromMatrixPosition(m));
+        this.bindAxis = PILOT_BONES.map((name, b) => {
+            const child = BONE_RUNS_TO[name];
+            const to = child ? this.bindAt[PILOT_BONES.indexOf(child)] : undefined;
+            return to ? to.clone().sub(this.bindAt[b]).normalize() : new THREE.Vector3(0, 1, 0);
+        });
         this.skin = new Float32Array(PILOT_BONES.length * 8);
+    }
+
+    /**
+     * The wearer's build: 1 as the suit is made, more for a heavier pilot,
+     * less for a slimmer one. Each part of the suit is filled out (or taken
+     * in) about the bone it moves with, the trunk most and the shins least,
+     * and the belly a little more to the front. Takes effect at the next update.
+     */
+    setBuild(girth: number): void {
+        const built = this.built, rest = this.rest;
+        for (let i = 0; i < rest.length / 3; i++) {
+            const x = built[i * 3], y = built[i * 3 + 1], z = built[i * 3 + 2];
+            let ox = 0, oy = 0, oz = 0;
+            for (let k = 0; k < INFLUENCES; k++) {
+                const w = this.weights[i * INFLUENCES + k];
+                if (w === 0) continue;
+                const b = this.bones[i * INFLUENCES + k];
+                const share = BUILD_SHARE[PILOT_BONES[b]] ?? 0;
+                if (share === 0) continue;
+                // Out from the bone's line, square to it.
+                const at = this.bindAt[b], axis = this.bindAxis[b];
+                let dx = x - at.x, dy = y - at.y, dz = z - at.z;
+                const along = dx * axis.x + dy * axis.y + dz * axis.z;
+                dx -= axis.x * along; dy -= axis.y * along; dz -= axis.z * along;
+                let f = (girth - 1) * share;
+                if (BELLY_BONES.has(PILOT_BONES[b]) && dz > 0) f *= 1 + BELLY_EXTRA;
+                ox += w * f * dx; oy += w * f * dy; oz += w * f * dz;
+            }
+            rest[i * 3] = x + ox;
+            rest[i * 3 + 1] = y + oy;
+            rest[i * 3 + 2] = z + oz;
+        }
     }
 
     /** Bend the body to the bones' matrices (`poses`, PILOT_BONES order, the model's frame). */

@@ -40,7 +40,7 @@ The game flattens every node's transform when it loads a model (models.ts)
 and plays a clip per mesh, by node name (render/helpers.ts). So the parts are
 NOT parented: the forward kinematics below poses the jointed figure in
 Python, and each part is keyed with its resulting world transform. Each clip
-(Rest, Idle, Walk, Run, Sit) is an NLA track of the same name on every part, which the
+(Rest, Idle, Walk, Run, Chair, Sit) is an NLA track of the same name on every part, which the
 exporter (NLA_TRACKS mode) merges into one glTF animation per clip.
 
 Every part is keyed on every frame of every clip (Sit is one still frame), so switching clips never
@@ -99,8 +99,8 @@ PELVIS_ABOVE_HIP = 0.03
 # closer, so the legs hang nearly straight down and the feet stand close together; arms straight, this
 # far out from the sides. (walker_body.py's crotch and waist rings are as wide as the hips.)
 STAND_HIP_X = 0.085
-# The boots (10 cm wide) two centimetres apart, the trouser legs just clear of each other.
-STAND_ANKLE_X = 0.062
+# The boots (10 cm wide) five centimetres apart, the legs nearly straight down from the hips.
+STAND_ANKLE_X = 0.075
 ARM_REST_OUT_DEG = 6.0
 # Standing, the neck (and the head on it) sits this much higher and further forward than the seated spine puts it (m).
 NECK_RAISE_M = -0.005
@@ -618,7 +618,9 @@ class Rig:
             upper = torso @ tr(pv['UpperArm' + side] - pv['Torso']) \
                 @ rx(-p['shoulder_' + side]) @ ry(-sx * p['abduct'])  # abduct > 0: arm further out than at rest
             fore = upper @ tr(pv['Forearm' + side] - pv['UpperArm' + side]) @ rx(-p['elbow_' + side])
-            thigh = root @ tr(pv['Thigh' + side] - pv['Pelvis']) @ rx(-p['hip_' + side]) @ ry(-sx * p['splay'])  # splay > 0: foot out from the middle
+            # splay > 0: foot out from the middle; splay_L / splay_R one leg alone (a foot shifted standing).
+            splay = p['splay'] + p.get('splay_' + side, 0.0)
+            thigh = root @ tr(pv['Thigh' + side] - pv['Pelvis']) @ rx(-p['hip_' + side]) @ ry(-sx * splay)
             shin = thigh @ tr(pv['Shin' + side] - pv['Thigh' + side]) @ rx(p['knee_' + side])
             foot = shin @ tr(pv['Foot' + side] - pv['Shin' + side])  # the ankle stays as it stands
             m.update({'UpperArm' + side: upper, 'Forearm' + side: fore, 'Thigh' + side: thigh,
@@ -655,24 +657,62 @@ def gait(phase, hip_amp, knee_stance, knee_swing, shoulder_amp, elbow, elbow_swi
     }
 
 
+# Standing, the feet now and then set down a little elsewhere: (leg, start, end as shares of the Idle
+# cycle, how far out (splay, degrees) and forward (hip, degrees) the foot is set from where it was).
+# The foot lifts a little on the way (the knee bends) and the other stays put.
+IDLE_FOOT_SHIFTS = (
+    ('R', 0.14, 0.22, 1.5, 0.0),   # right foot a little out (2 cm)
+    ('L', 0.40, 0.48, 0.0, 3.0),   # left foot a little forward
+    ('R', 0.62, 0.70, -1.5, 0.0),  # right foot back in
+    ('L', 0.86, 0.94, 0.0, -3.0),  # left foot back
+)
+
+
 def idle(phase):
-    b = math.sin(2 * math.pi * phase)
+    """Standing at ease: breathing (4 breaths a cycle), a look round, and the feet shifted now and then."""
+    b = math.sin(2 * math.pi * 4 * phase)
+    legs = {'L': [0.0, 0.0, 0.0], 'R': [0.0, 0.0, 0.0]}  # splay, hip, knee lift
+    for side, start, end, out, fwd in IDLE_FOOT_SHIFTS:
+        t = min(max((phase - start) / (end - start), 0.0), 1.0)
+        moved = t * t * (3 - 2 * t)
+        legs[side][0] += out * moved
+        legs[side][1] += fwd * moved
+        legs[side][2] += 14.0 * math.sin(math.pi * t) ** 2
     return {
-        'hip_L': 0.0, 'knee_L': 3.0, 'hip_R': 0.0, 'knee_R': 3.0,
+        'hip_L': legs['L'][1] + 0.5 * legs['L'][2], 'knee_L': 3.0 + legs['L'][2],
+        'hip_R': legs['R'][1] + 0.5 * legs['R'][2], 'knee_R': 3.0 + legs['R'][2],
+        'splay_L': legs['L'][0], 'splay_R': legs['R'][0],
         'shoulder_L': 3.0 + 1.0 * b, 'shoulder_R': 3.0 + 1.0 * b,
-        # The legs not splayed: standing, the boots as close together as in the rest pose.
+        # The legs not splayed: standing, the boots as far apart as in the rest pose.
         'elbow_L': 12.0, 'elbow_R': 12.0, 'abduct': 8.0 - ARM_REST_OUT_DEG + 0.5 * b, 'splay': 0.0,
         'pelvis_yaw': 0.0, 'torso_yaw': 0.0, 'lean': 0.0,
         'breath': 1.2 * b, 'nod': -0.8 * b,
-        # A slow look to the left and back, once per cycle.
-        'look': 10.0 * math.sin(math.pi * phase) ** 4,
+        # A slow look to the left and back, twice a cycle.
+        'look': 10.0 * math.sin(2 * math.pi * phase) ** 4,
+        'bob': 0.0,
+    }
+
+
+def chair(phase):
+    """Sitting on a chair (the ready room's, seat 0.52 m up): the thighs forward and a little down to
+    the knees, the shins straight down to the boots on the floor, the hands on the thighs, the back
+    leant into the chair's; breathing, and now and then a look round."""
+    b = math.sin(2 * math.pi * phase)
+    return {
+        'hip_L': 80.0, 'knee_L': 80.0, 'hip_R': 80.0, 'knee_R': 80.0,
+        'shoulder_L': 24.0 + 0.6 * b, 'shoulder_R': 24.0 + 0.6 * b,
+        'elbow_L': 40.0, 'elbow_R': 40.0, 'abduct': 2.0 - ARM_REST_OUT_DEG, 'splay': 5.0,
+        'pelvis_yaw': 0.0, 'torso_yaw': 0.0, 'lean': -6.0,
+        'breath': 1.0 * b, 'nod': 3.0 - 0.6 * b,
+        'look': -12.0 * math.sin(math.pi * phase) ** 4,
         'bob': 0.0,
     }
 
 
 CLIPS = {
     # name: (frames per cycle, pose(phase))
-    'Idle': (72, idle),
+    'Idle': (288, idle),
+    'Chair': (72, chair),
     'Walk': (26, lambda ph: gait(ph, hip_amp=24, knee_stance=6, knee_swing=55, shoulder_amp=20,
                                  elbow=14, elbow_swing=14, lean=3, twist=5, lift=0.0)),
     'Run': (17, lambda ph: gait(ph, hip_amp=38, knee_stance=18, knee_swing=90, shoulder_amp=34,

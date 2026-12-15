@@ -84,6 +84,8 @@ import { HUDEntity } from '../scene/entities/overlay/hud';
 import { PerfHudEntity } from '../scene/entities/overlay/perfHud';
 import { PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
 import { CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
+import { pilotLook } from '../scene/entities/pilotLook';
+import { KUZ_SEATS, SEAT_PICK_HEIGHT_M, nearestSeat, sameSeat, seatStandSpot } from '../scene/entities/pilotSeats';
 import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalker';
 import { PilotWalkController, WalkIntent, WalkObstacle, WalkWorld } from '../scene/entities/pilotWalkController';
 import { CarrierWalkSurface } from '../scene/entities/carrierWalkSurface';
@@ -663,6 +665,12 @@ enum PlayerViewState {
 const ON_FOOT_EXIT_MAX_SPEED_MPS = 0.5;
 /** Boarding (C) from this close to the ladder point (m). */
 const ON_FOOT_BOARD_RADIUS_M = 3;
+/** A seat is taken (E, or a click on it) from at most this far from the spot in front of it (m). */
+const SIT_REACH_M = 1.2;
+/** A seat clicked on is sat in from at most this far from the spot in front of it (m). */
+const SIT_CLICK_REACH_M = 1.8;
+/** A seat, for the pointer: this near the middle of its cushion (m). */
+const SEAT_PICK_RADIUS_M = 0.35;
 /** A press and release this close (page px) is a click on a pilot, not a drag. */
 const PILOT_CLICK_SLOP_PX = 5;
 /** A click on a lift or door counts if nothing of the ship stands in the way up to this short of the face hit (m). */
@@ -1037,6 +1045,12 @@ export class Game {
         toHangarRun?: boolean;
         /** A hint to show once the game is running (not under the loading screen). */
         hint?: string;
+        /**
+         * The seat the pilot sits in (carrier-local), or is getting up from
+         * (`seated` false): the walker goes between it and the controller,
+         * which stands in front of it, by how far down they are.
+         */
+        seat?: CrewSpot;
     } | undefined;
     /** Every level of the carrier to walk on (deck, hangar), once kuz.glb is in. */
     private carrierWalk: CarrierWalkSurface | undefined;
@@ -8057,6 +8071,15 @@ export class Game {
         if (!this.onFoot) {
             return false;
         }
+        if (event.code === 'KeyE' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat && !this.replaying) {
+                if (this.onFoot.seat?.seated) this.standUp();
+                else this.sitDown();
+            }
+            return true;
+        }
         if (ON_FOOT_KEYS.has(event.code)) {
             event.preventDefault();
             event.stopPropagation();
@@ -8176,7 +8199,7 @@ export class Game {
         // On the carrier, on the level the aircraft stands on (its origin is above its wheels).
         controller.place(ladder.x, ladder.z, obstacle.heading - Math.PI / 2, onCarrier ? ladder.y : undefined);
         this.beginOnFoot({ controller, frame, obstacle, obstacles });
-        this.showOnFootHint('W A S D: walk, Shift: run, C at the cockpit: board, right-click: helmet', 4);
+        this.showOnFootHint('W A S D: walk, Shift: run, C at the cockpit: board, E: sit, right-click: helmet', 4);
     }
 
     /** Carrier-local walking: the floor at the pilot's level, the hull's walls, `obstacles`. */
@@ -8199,6 +8222,9 @@ export class Game {
         this.refreshOnFootObstacles();
         this.heldWalkKeys.clear();
         this.onFootWalker.enabled = true;
+        // Out on your feet, whatever the figure was doing when last seen.
+        this.onFootWalker.seated = false;
+        this.onFootWalker.settle();
         this.syncOnFootWalker();
         this.player.setPilotOut(true);
         this.resetOrbit();
@@ -8211,7 +8237,8 @@ export class Game {
      * position 1 (as the hangar spawn), the pilot on foot in the ready room.
      * Boarding the Su-33 in the hangar's spawn slot runs it up to the deck.
      */
-    private startInReadyRoom(): void {
+    private startInReadyRoom(hint = 'Your Su-33 is in the hangar: down the stair, through the starboard door. '
+        + 'W A S D: walk, C at its cockpit: board'): void {
         const walk = this.carrierWalk;
         if (!walk) return;
         this.player.hiddenForSequence = true;
@@ -8222,11 +8249,26 @@ export class Game {
         const controller = new PilotWalkController(this.carrierWalkWorld(walk, obstacles));
         const s = KUZ_READY_ROOM_START;
         controller.place(s.x, s.z, s.heading, s.y);
-        this.beginOnFoot({
-            controller, frame: this.carrierWalkFrame, obstacle, obstacles, toHangarRun: true,
-            hint: 'Your Su-33 is in the hangar: down the stair, through the starboard door. '
-                + 'W A S D: walk, C at its cockpit: board',
-        });
+        this.beginOnFoot({ controller, frame: this.carrierWalkFrame, obstacle, obstacles, toHangarRun: true, hint });
+    }
+
+    /**
+     * Out of the aircraft wherever it is (flying, moving, seen from a URL's
+     * camera) and aboard the carrier on foot, as the ready room start: the
+     * aircraft set at the deck's take-off spot and held unseen until you
+     * board in the hangar, when it comes up from there. From a URL's camera,
+     * play starts here. Nothing without the carrier's floors.
+     */
+    private leaveAircraftAboard(): void {
+        if (this.onFoot || !this.carrierWalk) return;
+        if (this.state === GameState.FIXED_CAMERA) {
+            this.heldFixedCameraKeys.clear();
+            this.fixedCameraRates = zeroFixedCameraRates();
+            this.state = GameState.PLAYER;
+        }
+        this.endHangarSpawn();
+        this.player.reset(this.carrierTakeoffSpawnPosition(), PLAYER_CARRIER_TAKEOFF_HEADING, this.carrierTakeoffSpawn());
+        this.startInReadyRoom('Your aircraft is in the hangar: C at its cockpit to board. W A S D: walk, E: sit');
     }
 
     /** C on foot: back in, from beside the cockpit. */
@@ -8281,7 +8323,11 @@ export class Game {
         if (this.crew.length === 0) {
             this.crew = KUZ_CREW_SPOTS.map((spot, i) => {
                 // Some with their helmets off.
-                const walker = new PilotWalkerEntity(this.models, i % 2 === 0);
+                // Each of their own size, build and suit, the same every time.
+                const walker = new PilotWalkerEntity(this.models, i % 2 === 0, pilotLook(i + 1));
+                // Found sitting, not sitting down.
+                walker.seated = spot.seated === true;
+                walker.settle();
                 walker.xray = false;
                 walker.footGround = (x, z, fromY) => this.carrierFloorAt(x, z, fromY);
                 this.scene.add(walker);
@@ -8295,6 +8341,7 @@ export class Game {
             walker.heading = spot.heading + frame.yaw();
             walker.speedMps = 0;
             walker.grade = 0;
+            walker.seated = spot.seated === true;
             walker.indoors = kuzIndoors(spot.x, spot.y, spot.z);
             // In flight, or from a URL's camera (or behind the menus): wherever the camera is near.
             walker.enabled = walker.position.distanceTo(camera) < CREW_SHOWN_WITHIN_M;
@@ -8307,21 +8354,43 @@ export class Game {
      * cutaway), or 'seat' for your own in the cockpit, seen from outside.
      */
     private pilotAt(clientX: number, clientY: number): number | 'seat' | undefined {
-        if (this.state !== GameState.PLAYER || this.replaying || this.view === PlayerViewState.SHOWCASE) return undefined;
+        const ray = this.pointerRay(clientX, clientY);
+        if (!ray) return undefined;
+        const { origin, direction } = ray;
+        const shown = this.crew.filter(m => m.walker.enabled);
+        const hit = pickStandingPilot(origin, direction, shown.map(m => m.walker.position));
+        if (hit >= 0 && this.crewInSight(shown[hit].spot, origin)) return this.crew.indexOf(shown[hit]);
+        const seat = !this.onFoot && this.state === GameState.PLAYER && this.view !== PlayerViewState.COCKPIT_FRONT
+            ? this.player.getSeatedPilotWorld(this._pickSeat) : undefined;
+        if (seat && pickPoint(origin, direction, [seat], SEATED_PILOT_PICK_RADIUS_M) === 0) return 'seat';
+        return undefined;
+    }
+
+    /** The ray from the camera through the pointer (page px), while playing or looking from a URL's camera; undefined otherwise. */
+    private pointerRay(clientX: number, clientY: number): THREE.Ray | undefined {
+        if (this.state !== GameState.PLAYER && this.state !== GameState.FIXED_CAMERA) return undefined;
+        if (this.replaying || this.view === PlayerViewState.SHOWCASE) return undefined;
         const container = document.getElementById('container');
         if (!container) return undefined;
         const rect = container.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return undefined;
         this._pickNdc.set((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
-        const camera = this.playerCamera.main;
-        this.pilotPickRaycaster.setFromCamera(this._pickNdc, camera);
-        const { origin, direction } = this.pilotPickRaycaster.ray;
-        const shown = this.crew.filter(m => m.walker.enabled);
-        const hit = pickStandingPilot(origin, direction, shown.map(m => m.walker.position));
-        if (hit >= 0 && this.crewInSight(shown[hit].spot, origin)) return this.crew.indexOf(shown[hit]);
-        const seat = !this.onFoot && this.view !== PlayerViewState.COCKPIT_FRONT ? this.player.getSeatedPilotWorld(this._pickSeat) : undefined;
-        if (seat && pickPoint(origin, direction, [seat], SEATED_PILOT_PICK_RADIUS_M) === 0) return 'seat';
-        return undefined;
+        this.pilotPickRaycaster.setFromCamera(this._pickNdc, this.playerCamera.main);
+        return this.pilotPickRaycaster.ray;
+    }
+
+    /** The free seat under the pointer (page px) the pilot on foot is near enough to sit in, if any. */
+    private seatAt(clientX: number, clientY: number): CrewSpot | undefined {
+        const onFoot = this.onFoot;
+        if (!onFoot?.frame.onCarrier || onFoot.seat) return undefined;
+        const ray = this.pointerRay(clientX, clientY);
+        if (!ray) return undefined;
+        const c = onFoot.controller;
+        const seats = KUZ_SEATS.filter(s => !this.seatTaken(s)
+            && nearestSeat([s], c.x, c.y, c.z, SIT_CLICK_REACH_M) !== undefined);
+        const points = seats.map(s => this.carrierWalkFrame.toWorld(new THREE.Vector3(s.x, s.y + SEAT_PICK_HEIGHT_M, s.z), new THREE.Vector3()));
+        const hit = pickPoint(ray.origin, ray.direction, points, SEAT_PICK_RADIUS_M);
+        return hit >= 0 ? seats[hit] : undefined;
     }
 
     /** The carrier's lift or lift door under the pointer (page px), if one is in plain sight there. */
@@ -8362,7 +8431,12 @@ export class Game {
     /** A click on the view: take over the pilot under it, if any. */
     private clickPilot(clientX: number, clientY: number): void {
         const at = this.pilotAt(clientX, clientY);
-        if (at === undefined) return;
+        if (at === undefined) {
+            // Not a pilot: a free seat near enough, to sit in.
+            const seat = this.seatAt(clientX, clientY);
+            if (seat) this.sitDown(seat);
+            return;
+        }
         if (at === 'seat') {
             this.climbOut();
         } else {
@@ -8373,13 +8447,22 @@ export class Game {
     /**
      * Walk as the pilot standing at crew spot `i`: you are in their boots,
      * and the pilot you were stands where you left them. From the cockpit,
-     * you climb out first (only where you could anyway).
+     * you climb out first where you can (landed and stopped); anywhere else
+     * (flying, from a URL's camera) the flight is left for the ready room
+     * start's (leaveAircraftAboard), and the pilot you were waits there.
      */
     private takeOverCrew(i: number): void {
         const member = this.crew[i];
         if (!member) return;
         if (!this.onFoot) {
-            this.climbOut();
+            const canClimbOut = this.state === GameState.PLAYER && this.player.isLanded && !this.player.isCrashed
+                && !this.player.hiddenForSequence;
+            if (canClimbOut) this.climbOut();
+            if (!this.onFoot) {
+                this.leaveAircraftAboard();
+                // Not "stop to climb out": you are out.
+                this.showOnFootHint('', 0);
+            }
             if (!this.onFoot) return;
         }
         const onFoot = this.onFoot;
@@ -8389,8 +8472,13 @@ export class Game {
             return;
         }
         const c = onFoot.controller;
-        const left: CrewSpot = { x: c.x, y: c.y, z: c.z, heading: c.heading };
-        c.place(member.spot.x, member.spot.z, member.spot.heading, member.spot.y + 0.3);
+        // The pilot you were stays where you left them: in their seat, if they sat in one.
+        const left: CrewSpot = onFoot.seat?.seated ? { ...onFoot.seat, seated: true } : { x: c.x, y: c.y, z: c.z, heading: c.heading };
+        const to = member.spot;
+        // A seated pilot: you sit where they sit, standing in front of the seat once you get up.
+        onFoot.seat = to.seated ? { ...to, seated: true } : undefined;
+        const stand = to.seated ? seatStandSpot(to) : to;
+        c.place(stand.x, stand.z, stand.heading, stand.y + 0.3);
         // Swap the figures: each keeps its own look (helmet) and gait.
         this.onFootWalker = member.walker;
         this.onFootWalker.footGround = (x, z, fromY) => this.onFootFloorAt(x, z, fromY);
@@ -8447,8 +8535,45 @@ export class Game {
         }
         if (!onFoot.toHangarRun) this.aircraftFootprint(onFoot.obstacle, onFoot.frame);
         this.refreshOnFootObstacles();
-        onFoot.controller.update(delta, this.walkIntent());
+        const intent = this.walkIntent();
+        if (onFoot.seat?.seated) {
+            // Seated: a walk key gets them up; until then they stay put.
+            if (intent.forward !== 0 || intent.turn !== 0) this.standUp();
+        }
+        if (!onFoot.seat?.seated) onFoot.controller.update(delta, intent);
         this.syncOnFootWalker();
+    }
+
+    /** The seats aboard taken by the other pilots, or by you. */
+    private seatTaken(seat: CrewSpot): boolean {
+        if (this.onFoot?.seat && sameSeat(this.onFoot.seat, seat)) return true;
+        return this.crew.some(m => m.spot.seated && sameSeat(m.spot, seat));
+    }
+
+    /** Sit in `seat` (carrier-local), or the nearest free one within SIT_REACH_M; a hint if there is none. */
+    private sitDown(seat?: CrewSpot): void {
+        const onFoot = this.onFoot;
+        if (!onFoot || !this.onFootWalker) return;
+        const c = onFoot.controller;
+        seat ??= onFoot.frame.onCarrier ? nearestSeat(KUZ_SEATS, c.x, c.y, c.z, SIT_REACH_M, s => this.seatTaken(s)) : undefined;
+        if (!seat) {
+            this.showOnFootHint('No free seat here', 1.5);
+            return;
+        }
+        onFoot.seat = { ...seat, seated: true };
+        this.onFootWalker.seated = true;
+        this.showOnFootHint('W A S D: get up', 2);
+    }
+
+    /** Up out of the seat: standing in front of it, facing as it does. */
+    private standUp(): void {
+        const onFoot = this.onFoot;
+        const seat = onFoot?.seat;
+        if (!onFoot || !seat?.seated) return;
+        const stand = seatStandSpot(seat);
+        onFoot.controller.place(stand.x, stand.z, stand.heading, stand.y + 0.3);
+        seat.seated = false;
+        if (this.onFootWalker) this.onFootWalker.seated = false;
     }
 
     /** On the carrier, the aircraft parked in the hangar too: boxes to walk round. */
@@ -8702,15 +8827,25 @@ export class Game {
         const onFoot = this.onFoot;
         if (!w || !onFoot) return;
         const c = onFoot.controller;
-        onFoot.frame.toWorld(this._frameV.set(c.x, c.y, c.z), w.position);
-        w.heading = c.heading + onFoot.frame.yaw();
-        w.speedMps = c.groundSpeed;
-        w.grade = c.grade;
+        // Into a seat (or up out of it): from where they stand to the seat, by how far down they are.
+        const seat = onFoot.seat;
+        const sat = seat ? w.seatedShare : 0;
+        if (seat && !seat.seated && sat === 0) onFoot.seat = undefined;
+        const x = seat ? c.x + (seat.x - c.x) * sat : c.x;
+        const z = seat ? c.z + (seat.z - c.z) * sat : c.z;
+        const heading = seat ? c.heading + wrapAngle(seat.heading - c.heading) * sat : c.heading;
+        onFoot.frame.toWorld(this._frameV.set(x, c.y, z), w.position);
+        w.heading = heading + onFoot.frame.yaw();
+        w.speedMps = seat?.seated ? 0 : c.groundSpeed;
+        w.grade = seat ? 0 : c.grade;
         w.indoors = onFoot.frame.onCarrier && kuzIndoors(c.x, c.y, c.z);
-        if (c.groundSpeed < 0.05 && this.onFootHintUntil < performance.now()) {
+        if (c.groundSpeed < 0.05 && !seat && this.onFootHintUntil < performance.now()) {
             const ladder = this.ladderPoint(onFoot.obstacle, onFoot.frame, this._ladder);
             if (Math.hypot(c.x - ladder.x, c.z - ladder.z) <= ON_FOOT_BOARD_RADIUS_M) {
                 this.showOnFootHint('C: board', 0.5);
+            } else if (onFoot.frame.onCarrier
+                && nearestSeat(KUZ_SEATS, c.x, c.y, c.z, SIT_REACH_M, s => this.seatTaken(s))) {
+                this.showOnFootHint('E: sit', 0.5);
             }
         }
     }
@@ -9481,6 +9616,13 @@ export class Game {
                     ahead: p.z < 1,
                 };
             });
+        };
+        // Debug: stand pilot `i` aboard at (x, y, z) carrier-local, facing `heading`, helmet on or off (to see them side by side).
+        (globalThis as Record<string, unknown>).__crewAt = (i: number, x: number, y: number, z: number, heading = 0, helmet?: boolean) => {
+            const member = this.crew[i];
+            if (member) member.spot = { x, y, z, heading };
+            if (member && helmet !== undefined) member.walker.helmet = helmet;
+            return member?.walker.look;
         };
         (globalThis as Record<string, unknown>).__onFootCameraMs = (n = 200) => {
             const u = this.onFootCameraUpdater;

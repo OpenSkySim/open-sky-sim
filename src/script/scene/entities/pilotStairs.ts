@@ -627,3 +627,54 @@ export class PilotFootPlacer {
         }
     }
 }
+
+/**
+ * A PilotFootPlacer for a figure drawn `size` times as built (a shorter or
+ * taller pilot): its legs are the model's, so the feet are placed in a world
+ * shrunk by `size` about the walker, where they are as long as built, and the
+ * body's height is brought back to the real one. Going along, the walker
+ * moves through that world by its moves shrunk, so a planted foot stays put
+ * in the real one.
+ */
+export class SizedFootPlacer {
+    private readonly feet = new PilotFootPlacer();
+    /** Where the walker is in the shrunk world, and where it was in the real one last frame. */
+    private readonly sized = new THREE.Vector3(NaN, NaN, NaN);
+    private readonly from = new THREE.Vector3();
+    private size = 1;
+
+    /** As PilotFootPlacer.place, for a figure `size` times as built: the body's height (world y). */
+    place(delta: number, legs: LegParts[], position: THREE.Vector3, heading: number, stair: number,
+        footGround: FootGround, stride: number, size = 1): number {
+        const sized = this.sized;
+        // Started (and after a jump, or a new size) where the walker is.
+        if (!Number.isFinite(sized.x) || size !== this.size || this.from.distanceTo(position) > BODY_JUMP_M) {
+            sized.copy(position);
+        } else {
+            sized.addScaledVector(_sizedMove.subVectors(position, this.from), 1 / size);
+        }
+        this.size = size;
+        this.from.copy(position);
+        if (size === 1) return this.feet.place(delta, legs, position, heading, stair, footGround, stride);
+        const at = position;
+        const ground: FootGround = (x, z, fromY) => sized.y
+            + (footGround(at.x + (x - sized.x) * size, at.z + (z - sized.z) * size, at.y + (fromY - sized.y) * size) - at.y) / size;
+        const y = this.feet.place(delta, legs, sized, heading, stair, ground, stride);
+        return at.y + (y - sized.y) * size;
+    }
+
+    /** The stride on the stair, at the figure's own size (m). */
+    get stairStride(): number {
+        return this.feet.stairStride;
+    }
+
+    get lean(): number {
+        return this.feet.lean;
+    }
+
+    planted(i: number): boolean {
+        return this.feet.planted(i);
+    }
+}
+
+const _sizedMove = new THREE.Vector3();

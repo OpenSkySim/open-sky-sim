@@ -7,10 +7,10 @@ import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableB
 import { PILOT_MODEL_URL } from './pilotFit';
 import {
     PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_SIT, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_MODEL_URL,
-    PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M, PilotGait, pilotGaitWeights,
+    PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M, PilotGait, TURN_STEP_WEIGHT, pilotGaitWeights,
 } from './pilotWalk';
 
-const DURATIONS = { idle: 3, walk: 26 / 24, run: 17 / 24 };
+const DURATIONS = { idle: 12, walk: 26 / 24, run: 17 / 24 };
 
 describe('pilotGaitWeights', () => {
     it('stands still at rest, walks at walking speed, runs at running speed', () => {
@@ -52,6 +52,21 @@ describe('PilotGait', () => {
         const poses = gait.update(1, 0);
         assert.equal(gait.gaitPhase, phase);
         assert.equal(poses.find(p => p.clip === PILOT_CLIP_IDLE)!.weight, 1);
+    });
+
+    it('steps the feet round when turning on the spot, small steps, as much as the turn is fast', () => {
+        const gait = new PilotGait(DURATIONS);
+        let poses = gait.update(0.5, 0, 1, 1, 2.6);
+        const walk = poses.find(p => p.clip === PILOT_CLIP_WALK)!.weight;
+        assert.equal(walk, TURN_STEP_WEIGHT);
+        assert.ok(Math.abs(poses.reduce((a, p) => a + p.weight, 0) - 1) < 1e-9, 'weights sum to 1');
+        assert.ok(gait.gaitPhase > 0.3, `stepping: phase ${gait.gaitPhase}`);
+        // A slow turn, smaller steps; walking already, no change.
+        poses = new PilotGait(DURATIONS).update(0.1, 0, 1, 1, 0.5);
+        const slow = poses.find(p => p.clip === PILOT_CLIP_WALK)!.weight;
+        assert.ok(slow > 0 && slow < walk, `${slow}`);
+        const walking = new PilotGait(DURATIONS).update(0.1, PILOT_WALK_SPEED_MPS, 1, 1, 2.6);
+        assert.equal(walking.find(p => p.clip === PILOT_CLIP_WALK)!.weight, 1);
     });
 });
 
@@ -148,16 +163,17 @@ describe('assets/pilot_walk.glb', () => {
         const at = (b: string) => new THREE.Vector3().setFromMatrixPosition(bind[index(b)]);
         const vertex = (a: ArrayLike<number>, i: number) => new THREE.Vector3(a[i * 3], a[i * 3 + 1], a[i * 3 + 2]);
 
-        // A limb's rings: its vertices (all their weight on its two bones), grouped by how far along it they sit at rest.
-        function rings(upper: string, lower: string): number[][] {
+        // A limb's rings: its vertices (all their weight on its two bones, or on what moves with the
+        // lower: a boot top on shin and foot), grouped by how far along it they sit at rest.
+        function rings(upper: string, lower: string, moved: string[]): number[][] {
             const a = at(upper), b = at(lower);
             const along = b.clone().sub(a).normalize();
             const groups = new Map<number, number[]>();
+            const limb = [upper, lower, ...moved].map(index);
             for (let i = 0; i < rest.length / 3; i++) {
                 let w = 0;
                 for (let k = 0; k < 3; k++) {
-                    const bone = boneOf.getComponent(i, k);
-                    if (bone === index(upper) || bone === index(lower)) w += weightOf.getComponent(i, k);
+                    if (limb.includes(boneOf.getComponent(i, k))) w += weightOf.getComponent(i, k);
                 }
                 if (w < 0.999) continue;
                 const key = Math.round(vertex(rest, i).sub(a).dot(along) / 0.01);
@@ -194,7 +210,7 @@ describe('assets/pilot_walk.glb', () => {
                 moved: ['Forearm' + side], turn: new THREE.Matrix4().makeRotationY(Math.PI / 2) });
         }
         for (const c of cases) {
-            const limb = rings(c.upper, c.lower);
+            const limb = rings(c.upper, c.lower, c.moved);
             assert.ok(limb.length >= 3, `${c.what}: rings ${limb.length}`);
             skin.update(posed(c.lower, c.moved, c.turn));
             const out = body.geometry.getAttribute('position').array as Float32Array;

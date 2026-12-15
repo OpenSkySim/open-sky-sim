@@ -4,7 +4,7 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import { PaletteCategory, PaletteTime } from '../../config/palettes/palette';
 import { assertIsDefined } from '../../utils/asserts';
 import { isZero } from '../../utils/math';
-import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../materials/materials';
+import { SceneMaterialData, SceneMaterialManager, SceneMaterialPrimitiveType } from '../materials/materials';
 import { updateUniforms } from '../utils';
 import { aircraftPackStore, isPackUrl, parsePackUrl } from '../../state/aircraftPack';
 import { SHADOW_ALPHA_DITHER, SHADOW_RENDER_ORDER } from '../entities/aircraftShadow';
@@ -548,6 +548,38 @@ export class ModelManager {
     }
 
     private xray: THREE.Material | undefined;
+
+    /**
+     * Gives `model` its own copies of its materials of `category`, tinted by
+     * `tint` (linear RGB the palette colour is multiplied by): one figure's
+     * look (a pilot's suit) without touching the others made from the same file.
+     */
+    tintModel(model: Model, category: PaletteCategory, tint: readonly [number, number, number]): void {
+        const copies = new Map<THREE.Material, THREE.Material>();
+        for (const level of model.lod) {
+            for (const obj of [...level.flats, ...level.volumes]) {
+                const mesh = obj as THREE.Mesh;
+                if (!mesh.isMesh || Array.isArray(mesh.material)) continue;
+                const m = mesh.material as THREE.ShaderMaterial;
+                const d = m.userData as SceneMaterialData;
+                if (d?.category !== category || d.rawColor) continue;
+                let copy = copies.get(m);
+                if (!copy) {
+                    copy = this.materials.build({
+                        type: SceneMaterialPrimitiveType.MESH,
+                        category,
+                        shaded: d.shaded,
+                        depthWrite: d.depthWrite,
+                        interior: d.interior,
+                        tint,
+                    });
+                    copy.side = m.side;
+                    copies.set(m, copy);
+                }
+                mesh.material = copy;
+            }
+        }
+    }
 
     /** Every material of a loaded model under artificial light, or back under the sun. */
     setInterior(model: Model, interior: boolean): void {

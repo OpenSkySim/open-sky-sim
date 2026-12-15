@@ -1,19 +1,22 @@
 import * as THREE from 'three';
 
-/** Where a pilot stands aboard (carrier-local, m; heading 0 faces +Z). */
+/** Where a pilot stands aboard (carrier-local, m; heading 0 faces +Z), or sits: in a seat of pilotSeats.ts. */
 export interface CrewSpot {
     x: number;
     y: number;
     z: number;
     heading: number;
+    /** Sitting there, in a chair (the spot is the seat). */
+    seated?: boolean;
 }
 
 /**
- * The other pilots aboard the Kuznetsov, standing about below decks: one at
- * the front of the ready room facing the chairs, one in its outboard aisle,
- * one behind the chairs; two in the hangar, out at its walls beside the
- * parked jets. A click on one takes it over (Game.takeOverCrew): the pilot
- * left behind stands where it was.
+ * The other pilots aboard the Kuznetsov, about below decks: one at the front
+ * of the ready room facing the chairs, one in its outboard aisle, one behind
+ * the chairs, one sitting in the second row (a seat of pilotSeats.ts); two
+ * in the hangar, out at its walls beside the parked jets. A click on one
+ * takes it over (Game.takeOverCrew): the pilot left behind stays where it
+ * was, standing or sitting.
  */
 export const KUZ_CREW_SPOTS: readonly CrewSpot[] = [
     { x: 28.5, y: 8, z: 9.3, heading: 0 },
@@ -21,6 +24,7 @@ export const KUZ_CREW_SPOTS: readonly CrewSpot[] = [
     { x: 28.5, y: 8, z: 17.2, heading: Math.PI },
     { x: 15.5, y: 4.2, z: 10, heading: -Math.PI / 2 },
     { x: -5.5, y: 4.2, z: 18, heading: Math.PI / 2 },
+    { x: 27.1, y: 8, z: 11.65, heading: Math.PI, seated: true },
 ];
 
 /** A standing pilot, for the pointer: a column this wide (radius) and tall from the feet (m). */

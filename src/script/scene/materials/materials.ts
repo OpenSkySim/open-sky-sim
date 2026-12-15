@@ -45,6 +45,9 @@ class ParticleMeshMaterial extends THREE.RawShaderMaterial {
     }
 }
 
+/** Scratch: a material's tint (paint). */
+const _tint = new THREE.Color();
+
 export enum SceneMaterialPrimitiveType {
     MESH,
     LINE,
@@ -73,6 +76,12 @@ interface SceneMaterialCommonProperties {
      * instead of mapping to a PaletteCategory. `category` is still used for fog.
      */
     rawColor?: string;
+    /**
+     * Linear RGB the palette's colour is multiplied by (one pilot's suit of a
+     * different colour): it still follows the time of day and the lamps, as
+     * the palette colour does. Not with rawColor.
+     */
+    tint?: readonly [number, number, number];
     /** true = force dither, false = solid primary, undefined = category default. */
     colorDither?: boolean;
     /**
@@ -339,6 +348,7 @@ export type SceneMaterialData = SceneCommonMaterialData & (SceneFlatMaterialData
 interface SceneCommonMaterialData {
     category: PaletteCategory;
     rawColor?: string;
+    tint?: readonly [number, number, number];
     depthWrite: boolean;
     particles: boolean;
     line: boolean;
@@ -602,6 +612,7 @@ export class SceneMaterialManager implements KernelTask {
             shading: this.shading,
             category: properties.category,
             rawColor: properties.rawColor,
+            tint: properties.tint,
             interior: properties.interior,
             depthWrite: properties.depthWrite,
             particles: properties.type === SceneMaterialPrimitiveType.PARTICLE_MESH,
@@ -977,6 +988,10 @@ export class SceneMaterialManager implements KernelTask {
             const from = d.interior ? this.interiorPalette : palette;
             u.color.value.copy(this.colorCache.getColor(PaletteColor(from, c)));
             u.colorSecondary.value.copy(this.colorCache.getColor(PaletteColorShade(from, c)));
+            if (d.tint) {
+                u.color.value.multiply(_tint.fromArray(d.tint));
+                u.colorSecondary.value.multiply(_tint);
+            }
             this.applyWaterTweak(c, u);
         } else {
             // A raw colour opted out of the palette, so the blend above

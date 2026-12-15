@@ -9,7 +9,7 @@ then run both.
 Conventions the game relies on (see src/script/scene/entities/pilotWalk.ts):
 - Origin on the ground between the feet; Blender -Y forward, +Z up.
 - Parts are unparented and keyed in world space (the game flattens the node
-  tree on load); each clip is an NLA track named Idle, Walk, Run or Sit on every
+  tree on load); each clip is an NLA track named Idle, Walk, Run, Chair, Sit or Rest on every
   part, exported as one glTF animation per track.
 - Materials are named after palette categories, as for assets/pilot.glb.
 - The suit is one static mesh, Body, skinned in the game (pilotBody.ts) to

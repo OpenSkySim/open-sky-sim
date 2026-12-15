@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { Palette } from '../../config/palettes/palette';
-import { LODHelper } from '../../render/helpers';
+import { Palette, PaletteCategory } from '../../config/palettes/palette';
+import { ClipPose, LODHelper } from '../../render/helpers';
 import { CanvasPainter } from '../../render/screen/canvasPainter';
 import { FrameShift } from '../../terrain/geodesy';
 import { Entity } from '../entity';
@@ -9,9 +9,10 @@ import { Scene, SceneLayers } from '../scene';
 import { updateUniforms } from '../utils';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
 import { ARM_LIMITS, ClipPoseKeeper, LEG_LIMITS, LimbParts, limitLimbParts } from './pilotJoints';
-import { FootGround, LegParts, PilotFootPlacer, stairShare, stairSpeedScale, stairStrideScale } from './pilotStairs';
+import { DEFAULT_PILOT_LOOK, PilotLook, armSpreadRad, suitTint } from './pilotLook';
+import { FootGround, LegParts, SizedFootPlacer, stairShare, stairSpeedScale, stairStrideScale } from './pilotStairs';
 import {
-    PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_BARE_MODEL_URL,
+    PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_BARE_MODEL_URL,
     PILOT_WALK_MODEL_URL,
     PILOT_WALK_SPEED_MPS, PilotGait,
 } from './pilotWalk';
@@ -60,6 +61,13 @@ const xrays = new WeakMap<Model, THREE.Object3D[]>();
  * through, as patches on the hip and thigh).
  */
 const XRAY_PULL_M = 1.0;
+
+/** Sitting down or getting up takes this long (s). */
+const SIT_S = 0.6;
+/** A turn this big in one frame (rad) is a jump (placed, taken over), not a turn. */
+const TURN_JUMP_RAD = 0.6;
+/** How quickly the turn rate the feet step to follows the heading (1/s): steps start and stop smoothly. */
+const TURN_RATE_EASE_PER_S = 8;
 
 /** Drawn after everything opaque in its pass (addXray). */
 const XRAY_RENDER_ORDER = 1000;
@@ -130,7 +138,7 @@ export class PilotWalkerEntity implements Entity {
     private limbs: LimbParts[] = [];
     /** The clips' pose of the limbs' parts, put back before they are bent again (see ClipPoseKeeper). */
     private keeper: ClipPoseKeeper | undefined;
-    private readonly feet = new PilotFootPlacer();
+    private readonly feet = new SizedFootPlacer();
     /** The upper body's parts (torso, head, arms), leant into a stair about the waist. */
     private upper: THREE.Object3D[] = [];
     private waist: THREE.Object3D | undefined;
@@ -160,12 +168,48 @@ export class PilotWalkerEntity implements Entity {
     private readonly scale = new THREE.Vector3(1, 1, 1);
     private _helmet: boolean;
     private _xray = true;
+    private _look: PilotLook = DEFAULT_PILOT_LOOK;
+    /** Sitting in a chair (the Chair clip), or standing and walking: the figure goes from one to the other in SIT_S. */
+    seated = false;
+    private _seatedShare = 0;
+    private chairTime = 0;
+    private readonly poses: ClipPose[] = [];
+    /** Last frame's heading, and how fast it turns (rad/s, eased): turning on the spot steps the feet. */
+    private lastHeading: number | undefined;
+    private turnRate = 0;
+    /** Each arm's parts (upper arm, forearm), left then right, spread out about the shoulder for a heavier build. */
+    private arms: THREE.Object3D[][] = [];
     /** The model asked for last: a model loading for an earlier choice is dropped when it comes. */
     private url = '';
 
-    constructor(private readonly models: ModelManager, helmet = true) {
+    constructor(private readonly models: ModelManager, helmet = true, look: PilotLook = DEFAULT_PILOT_LOOK) {
         this._helmet = helmet;
+        this._look = look;
+        this.scale.setScalar(look.height);
         this.load();
+    }
+
+    /** Their size, build and suit (pilotLook.ts): the figure is reloaded for a new suit or build. */
+    set look(look: PilotLook) {
+        if (look === this._look) return;
+        this._look = look;
+        this.scale.setScalar(look.height);
+        this.load();
+    }
+
+    get look(): PilotLook {
+        return this._look;
+    }
+
+    /** How far down into the chair (0 standing, 1 sat), eased: whoever moves the walker moves it to the seat by as much. */
+    get seatedShare(): number {
+        const t = this._seatedShare;
+        return t * t * (3 - 2 * t);
+    }
+
+    /** Sat (or stood) at once, without getting there: a pilot found sitting. */
+    settle(): void {
+        this._seatedShare = this.seated ? 1 : 0;
     }
 
     /** Helmet and mask on, or the bare-headed figure: the same parts and clips, so the gait carries on. */
@@ -220,10 +264,15 @@ export class PilotWalkerEntity implements Entity {
             }
             this.body = skin?.body;
             this.bones = skin?.bones ?? [];
+            // The model is this walker's own (its parts cloned): its suit and build are theirs alone.
+            const look = this._look;
+            if (look.suit !== DEFAULT_PILOT_LOOK.suit) models.tintModel(model, PaletteCategory.VEHICLE_PILOT_SUIT, suitTint(look.suit));
+            this.body?.setBuild(look.girth);
             this.legs = legParts(model);
             this.limbs = limbParts(model);
             this.upper = upperBodyParts(model);
             this.waist = this.upper.find(o => partBone(o) === 'Torso');
+            this.arms = ['L', 'R'].map(side => this.upper.filter(o => partBone(o) === 'UpperArm' + side || partBone(o) === 'Forearm' + side));
             this.keeper = new ClipPoseKeeper([...new Set([...this.limbs.flatMap(l => [...l.upper, ...l.lower, ...l.end]), ...this.upper])]);
             let copies = xrays.get(model);
             if (copies === undefined) {
@@ -255,16 +304,24 @@ export class PilotWalkerEntity implements Entity {
         this.drawPosition.copy(this.position);
         if (this.lod && this.gait) {
             const stair = stairShare(this.grade);
-            this.lod.poseClips(this.gait.update(delta, this.speedMps, stairStrideScale(stair, this.feet.stairStride),
-                stairSpeedScale(stair)));
+            // The clips are the figure's own size: a shorter pilot takes more of its steps to cover the ground.
+            const size = this._look.height;
+            this._seatedShare = Math.max(0, Math.min(1, this._seatedShare + (this.seated ? delta : -delta) / SIT_S));
+            const sat = this.seatedShare;
+            this.updateTurnRate(delta, sat > 0);
+            const walking = this.gait.update(delta, sat > 0 ? 0 : this.speedMps / size,
+                stairStrideScale(stair, this.feet.stairStride), stairSpeedScale(stair), this.turnRate);
+            this.chairTime = sat > 0 ? this.chairTime + delta : 0;
+            this.lod.poseClips(this.blendSeated(walking, sat));
             // Bent from the clips' pose each frame, never from last frame's bend.
             this.keeper?.begin();
-            if (this.footGround && this.legs.length === 2) {
+            if (this.footGround && this.legs.length === 2 && sat === 0) {
                 this.drawPosition.y = this.feet.place(delta, this.legs, this.position, this.heading, stair, this.footGround,
-                    this.gait.stride);
+                    this.gait.stride, size);
             }
             for (const limb of this.limbs) limitLimbParts(limb);
-            this.lean(this.feet.lean);
+            this.spreadArms(armSpreadRad(this._look.girth));
+            if (sat === 0) this.lean(this.feet.lean);
             this.keeper?.end();
             if (this.body) {
                 for (let i = 0; i < this.bones.length; i++) {
@@ -274,6 +331,44 @@ export class PilotWalkerEntity implements Entity {
                 this.body.update(this.boneMatrices);
             }
         }
+    }
+
+    /** How fast the heading turns (rad/s), eased; 0 seated, and after a jump (placed, taken over). */
+    private updateTurnRate(delta: number, seated: boolean): void {
+        const last = this.lastHeading;
+        this.lastHeading = this.heading;
+        if (!(delta > 0)) return;
+        let rate = 0;
+        if (last !== undefined && !seated) {
+            const turn = Math.atan2(Math.sin(this.heading - last), Math.cos(this.heading - last));
+            rate = Math.abs(turn) > TURN_JUMP_RAD ? 0 : turn / delta;
+        }
+        this.turnRate += (rate - this.turnRate) * Math.min(1, delta * TURN_RATE_EASE_PER_S);
+    }
+
+    /** The standing and walking clips' poses, giving way to the Chair clip's by `sat` (0..1). */
+    private blendSeated(walking: readonly ClipPose[], sat: number): readonly ClipPose[] {
+        if (sat === 0) return walking;
+        const poses = this.poses;
+        poses.length = 0;
+        for (const p of walking) poses.push({ clip: p.clip, time: p.time, weight: p.weight * (1 - sat) });
+        poses.push({ clip: PILOT_CLIP_CHAIR, time: this.chairTime, weight: sat });
+        return poses;
+    }
+
+    /** Each arm turned out about its shoulder by `rad`, the left to +X, the right to -X. */
+    private spreadArms(rad: number): void {
+        if (rad < 1e-4) return;
+        this.arms.forEach((parts, i) => {
+            const shoulder = parts.find(o => partBone(o).startsWith('UpperArm'));
+            if (!shoulder) return;
+            _leanPivot.copy(shoulder.position);
+            _leanQ.setFromAxisAngle(_spreadAxis, i === 0 ? rad : -rad);
+            for (const o of parts) {
+                o.position.sub(_leanPivot).applyQuaternion(_leanQ).add(_leanPivot);
+                o.quaternion.premultiply(_leanQ);
+            }
+        });
     }
 
     /** The upper body leant forward by `rad` (back if negative) about the waist, the arms with it. */
@@ -290,7 +385,7 @@ export class PilotWalkerEntity implements Entity {
     /** Debug: each ankle (left, right), world frame, as last posed; with the body's drawn height. */
     debugFeet(): { ankles: number[][]; bodyY: number } {
         const q = new THREE.Quaternion().setFromAxisAngle(UP, this.heading);
-        const ankles = this.legs.map(l => l.foot[0].position.clone().applyQuaternion(q).add(this.drawPosition).toArray());
+        const ankles = this.legs.map(l => l.foot[0].position.clone().multiplyScalar(this._look.height).applyQuaternion(q).add(this.drawPosition).toArray());
         return { ankles, bodyY: this.drawPosition.y };
     }
 
@@ -321,6 +416,8 @@ const _leanPivot = new THREE.Vector3();
 const _leanQ = new THREE.Quaternion();
 /** Forward lean is about the model's +X: +Y tips towards +Z. */
 const _leanAxis = new THREE.Vector3(1, 0, 0);
+/** An arm spreads about the model's +Z: down (-Y) swings towards +X. */
+const _spreadAxis = new THREE.Vector3(0, 0, 1);
 
 /** The bone a part moves with. */
 function partBone(o: THREE.Object3D): string {
