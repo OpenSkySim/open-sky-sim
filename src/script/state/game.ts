@@ -8396,7 +8396,10 @@ export class Game {
     /** The carrier's lift or lift door under the pointer (page px), if one is in plain sight there. */
     private machineAt(clientX: number, clientY: number): ReturnType<CarrierMachinery['pick']> {
         const machinery = this.carrierMachinery;
-        if (!machinery || this.state !== GameState.PLAYER || this.replaying || this.view === PlayerViewState.SHOWCASE) {
+        if (!machinery || this.replaying) return undefined;
+        // On foot or flying, and from a URL's free camera too (not over its map).
+        const free = this.state === GameState.FIXED_CAMERA && !this.mapView;
+        if (!free && (this.state !== GameState.PLAYER || this.view === PlayerViewState.SHOWCASE)) {
             return undefined;
         }
         const container = document.getElementById('container');

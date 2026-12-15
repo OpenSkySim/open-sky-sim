@@ -28,11 +28,12 @@ export const KUZ_DECK_AT_LIFT_Y = 14.07;
 /** How far a lift rises from the hangar floor to the deck (m). */
 export const KUZ_LIFT_RISE_M = KUZ_DECK_AT_LIFT_Y - KUZ_HANGAR_FLOOR_Y;
 /**
- * How far a bay door rolls from open to shut (m): the 15 m opening and the
- * 1 m it stands clear of it (build_kuz_hangar.py FIRE_BAYS_Z), so it stands
- * flush with the opening's far end. The forward bay rolls forward, the aft one aft.
+ * How far a bay door rolls from open to shut (m): the 15 m opening, the 1 m
+ * it stands clear of it (build_kuz_hangar.py FIRE_BAYS_Z) and half a metre
+ * past the opening's far end, so it shuts with no gap. The forward bay rolls
+ * forward, the aft one aft.
  */
-export const KUZ_DOOR_ROLL_M = 16;
+export const KUZ_DOOR_ROLL_M = 16.5;
 /** A lift's travel, bottom to top (s); the hangar spawn's is the same. */
 export const KUZ_LIFT_TRAVEL_S = 12;
 /** A door's travel, open to shut (s). */
