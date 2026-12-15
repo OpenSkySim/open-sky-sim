@@ -3,6 +3,9 @@
  * ship. Built once from the hull's own triangles (the collision bake of
  * kuz.glb), so a re-export of the hull keeps the paint on it.
  *
+ * Also the hands of the ready room's wall clock, at the sim's local time
+ * (carrierReadyRoomClock.ts).
+ *
  * Draws in EntityFX, after the carrier's volumes: the paint is unlit, does
  * not write depth and sits PAINT_LIFT_M above the deck, the way runway paint
  * sits on pavement. Thin lines go at a distance where they would only sparkle.
@@ -20,6 +23,8 @@ import { ANGLED_DECK_AXIS, KUZ_DECK_Y } from './carrierDeckLayout';
 import { DeckPaint, carrierDeckMarkings } from './carrierDeckMarkings';
 import { CarrierDeckSurface } from './carrierDeckSurface';
 import { buildCarrierLights } from './carrierLights';
+import { ReadyRoomClockHands } from './carrierReadyRoomClock';
+import { SUN_STATE } from '../materials/shaders/sun';
 
 /** Paint above the deck plane (m), as runway paint above pavement. */
 const PAINT_LIFT_M = 0.04;
@@ -45,6 +50,7 @@ export class CarrierDeckEntity implements Entity {
     private readonly root = new THREE.Object3D();
     private readonly night = new THREE.Group();
     private readonly anchor = new THREE.Vector3();
+    private readonly clock: ReadyRoomClockHands;
 
     constructor(
         materials: SceneMaterialManager,
@@ -81,6 +87,8 @@ export class CarrierDeckEntity implements Entity {
         this.root.add(this.night);
         for (const o of luna) this.root.add(o);
         this.root.add(this.lunaHousing(materials, luna));
+        this.clock = new ReadyRoomClockHands(materials);
+        this.root.add(this.clock.object);
         this.anchor.set(0, 14, 0);
         this.syncRoot();
     }
@@ -150,6 +158,7 @@ export class CarrierDeckEntity implements Entity {
         const at = this.root.localToWorld(this.anchor.set(0, 14, 0));
         if (camera.position.distanceTo(at) > DRAW_RANGE_M) return;
         this.night.visible = palette.time === PaletteTime.NIGHT;
+        this.clock.setHours(SUN_STATE.hours);
         const list = lists.get(SceneLayers.EntityFX);
         if (list) {
             attachToRenderList(list, this.root);
