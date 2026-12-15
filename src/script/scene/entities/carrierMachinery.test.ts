@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
 import {
-    CarrierMachinery, KUZ_DOOR_SLIDE_M, KUZ_LIFT_RISE_M, KUZ_LIFT_TRAVEL_S, carrierMachineOfNode, isCarrierMovingNode,
+    CarrierMachinery, KUZ_DOOR_ROLL_M, KUZ_LIFT_RISE_M, KUZ_LIFT_TRAVEL_S, carrierMachineOfNode, isCarrierMovingNode,
 } from './carrierMachinery';
 import { CarrierWalkSurface } from './carrierWalkSurface';
 
@@ -31,13 +31,13 @@ describe('carrier machinery', () => {
     it('knows its nodes, and what a click on each moves', () => {
         assert.equal(carrierMachineOfNode('lift_fwd'), 'lift_fwd');
         assert.equal(carrierMachineOfNode('lift_aft_1'), 'lift_aft');
-        assert.equal(carrierMachineOfNode('hdoor_fwd_a'), 'door_fwd');
-        assert.equal(carrierMachineOfNode('hdoor_aft_b'), 'door_aft');
+        assert.equal(carrierMachineOfNode('hdoor_fwd_bay'), 'door_fwd');
+        assert.equal(carrierMachineOfNode('hdoor_aft_bay_2'), 'door_aft');
         assert.equal(carrierMachineOfNode('hctl_aft_lift'), 'lift_aft');
         assert.equal(carrierMachineOfNode('hctl_fwd_door'), 'door_fwd');
         assert.equal(carrierMachineOfNode('hangar'), undefined);
         assert.equal(carrierMachineOfNode('ready_room'), undefined);
-        assert.ok(isCarrierMovingNode('lift_fwd') && isCarrierMovingNode('hdoor_aft_a'));
+        assert.ok(isCarrierMovingNode('lift_fwd') && isCarrierMovingNode('hdoor_aft_bay'));
         assert.ok(!isCarrierMovingNode('hctl_fwd_lift') && !isCarrierMovingNode('hangar'));
     });
 
@@ -58,17 +58,18 @@ describe('carrier machinery', () => {
         assert.ok(Math.abs(lift.position.y) < 1e-6);
     });
 
-    it('shuts a door by sliding both leaves together, and opens it again', () => {
-        const a = node('hdoor_aft_a');
-        const b = node('hdoor_aft_b');
-        const m = new CarrierMachinery([a, b]);
+    it('shuts a door by rolling its bay in front of the opening, and opens it again', () => {
+        const fwd = node('hdoor_fwd_bay');
+        const aft = node('hdoor_aft_bay');
+        const m = new CarrierMachinery([fwd, aft]);
+        m.toggle('door_fwd');
         m.toggle('door_aft');
         settle(m);
-        assert.ok(Math.abs(a.position.z - KUZ_DOOR_SLIDE_M) < 1e-6, 'the forward leaf moves aft');
-        assert.ok(Math.abs(b.position.z + KUZ_DOOR_SLIDE_M) < 1e-6, 'the aft leaf moves forward');
+        assert.ok(Math.abs(fwd.position.z + KUZ_DOOR_ROLL_M) < 1e-6, 'the forward bay rolls forward, onto its opening');
+        assert.ok(Math.abs(aft.position.z - KUZ_DOOR_ROLL_M) < 1e-6, 'the aft bay rolls aft');
         m.toggle('door_aft');
         settle(m);
-        assert.ok(Math.abs(a.position.z) < 1e-6 && Math.abs(b.position.z) < 1e-6);
+        assert.ok(Math.abs(aft.position.z) < 1e-6);
     });
 
     it('turns back when clicked on the way', () => {
@@ -132,10 +133,10 @@ describe('a moving part of the walk surface', () => {
         assert.ok(Math.abs(y - 10) < 1e-6);
     });
 
-    it('stops a pilot where a shut door leaf now stands', () => {
+    it('stops a pilot where a shut door now stands', () => {
         const surface = new CarrierWalkSurface(floor(0, 30, 0, 30, 0));
         const offset = { x: 0, y: 0, z: 0 };
-        // The leaf, open: in the plane x 15 from z 20..28, clear of the way at z 10.
+        // The door, open: in the plane x 15 from z 20..28, clear of the way at z 10.
         surface.addMovingPart(wallX(15, 20, 28, 0, 6), offset);
         assert.ok(!surface.blocked(14, 10, 16, 10, 0), 'open');
         offset.z = -12;
@@ -143,25 +144,3 @@ describe('a moving part of the walk surface', () => {
     });
 });
 
-describe('the fire bay curtains', () => {
-    it('answer a click on any leaf, and count as moving', () => {
-        assert.equal(carrierMachineOfNode('hcurtain_fwd_0'), 'curtain_fwd');
-        assert.equal(carrierMachineOfNode('hcurtain_aft_3_1'), 'curtain_aft');
-        assert.ok(isCarrierMovingNode('hcurtain_aft_2'));
-    });
-
-    it('open by sliding every leaf onto the one at the end away from the lift, and shut again', () => {
-        const leaves = [0, 1, 2, 3].map(k => node(`hcurtain_aft_${k}`));
-        const fwdLeaf = node('hcurtain_fwd_3');
-        const m = new CarrierMachinery([...leaves, fwdLeaf]);
-        m.toggle('curtain_aft');
-        m.toggle('curtain_fwd');
-        settle(m);
-        // The aft bay's opening is aft of it: its leaves stack forward (-z), k leaf widths each.
-        leaves.forEach((leaf, k) => assert.ok(Math.abs(leaf.position.z + 5.2 * k) < 1e-6, `aft leaf ${k}`));
-        assert.ok(Math.abs(fwdLeaf.position.z - 5.2 * 3) < 1e-6, 'the forward bay stacks aft');
-        m.toggle('curtain_aft');
-        settle(m);
-        leaves.forEach(leaf => assert.ok(Math.abs(leaf.position.z) < 1e-6));
-    });
-});
