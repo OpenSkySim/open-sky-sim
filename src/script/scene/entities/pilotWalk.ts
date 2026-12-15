@@ -23,11 +23,16 @@ export const PILOT_CLIP_IDLE = 'Idle';
 export const PILOT_CLIP_WALK = 'Walk';
 export const PILOT_CLIP_RUN = 'Run';
 /**
- * Sitting on a chair (seat 0.52 m up), breathing, a look round now and then:
- * the figure's origin on the floor under its hips, the boots on the floor
- * ahead of it. Loops.
+ * Sitting back in a chair (seat 0.52 m up), at ease: the figure's origin on
+ * the floor under its hips, the boots on the floor ahead of it. It changes
+ * how it sits every PILOT_CHAIR_POSE_S (hands on the thighs, arms on the
+ * armrests, the legs out or drawn in, hands in the lap: build_walker.py
+ * CHAIR_POSES), breathing, a look round now and then. Loops.
  */
 export const PILOT_CLIP_CHAIR = 'Chair';
+/** The Chair clip: each of its poses held and moved on from in this long (s), and all of them. */
+export const PILOT_CHAIR_POSE_S = 12;
+export const PILOT_CHAIR_CYCLE_S = 60;
 /**
  * A still pose: the figure as the seated pilot, in assets/pilot.glb's frame
  * (origin at the eye point), so drawn where that model is drawn its head and

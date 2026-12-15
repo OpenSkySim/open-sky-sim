@@ -47,6 +47,11 @@ export const CHAIR_SEAT_TOP_M = 0.52;
 export const CHAIR_BACK_BEHIND_M = 0.2;
 export const CHAIR_BACK_LEAN_M = 0.27;
 export const CHAIR_BACK_HEIGHT_M = 0.73;
+/** Its armrests: their middles out to the sides, half as wide, their tops above the floor, and half as long, about the chair's middle (m). */
+export const CHAIR_ARMREST_X_M = 0.33;
+export const CHAIR_ARMREST_HALF_WIDTH_M = 0.04;
+export const CHAIR_ARMREST_TOP_M = 0.72;
+export const CHAIR_ARMREST_HALF_LENGTH_M = 0.2;
 
 /** A seat's height above its floor (m): what the pointer aims at. */
 export const SEAT_PICK_HEIGHT_M = 0.5;

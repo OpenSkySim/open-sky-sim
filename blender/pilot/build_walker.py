@@ -615,8 +615,11 @@ class Rig:
             @ rz(p['look'] - p['torso_yaw'] - p['pelvis_yaw'])
         m = {'Pelvis': root, 'Torso': torso, 'Head': head}
         for side, sx in (('L', 1), ('R', -1)):
+            # abduct > 0: arm further out than at rest (abduct_L / abduct_R one arm alone); twist_L / twist_R
+            # turn the upper arm about its own length, > 0 its front outward (the forearm's bend with it).
             upper = torso @ tr(pv['UpperArm' + side] - pv['Torso']) \
-                @ rx(-p['shoulder_' + side]) @ ry(-sx * p['abduct'])  # abduct > 0: arm further out than at rest
+                @ rx(-p['shoulder_' + side]) @ ry(-sx * (p['abduct'] + p.get('abduct_' + side, 0.0))) \
+                @ rz(sx * p.get('twist_' + side, 0.0))
             fore = upper @ tr(pv['Forearm' + side] - pv['UpperArm' + side]) @ rx(-p['elbow_' + side])
             # splay > 0: foot out from the middle; splay_L / splay_R one leg alone (a foot shifted standing).
             splay = p['splay'] + p.get('splay_' + side, 0.0)
@@ -697,38 +700,217 @@ def idle(phase):
 # seated, the back leans into it, this far (degrees, the pelvis and the chest together; the suit's
 # back, rounding from the hips up, comes out at about the chair's slope).
 CHAIR_LEAN_BACK_DEG = 24.0
-# The upper arms forward of the chest (degrees), and the elbows bent, so the hands rest on the thighs.
-CHAIR_SHOULDER_DEG = 24.0
-CHAIR_ELBOW_DEG = 40.0
 
 
-def chair(phase):
-    """Sitting back in a chair (the ready room's, seat 0.52 m up), at ease: the back leant into the
-    chair's, the thighs on the seat and the shins straight down to the boots on the floor as when
-    sitting up, the hands on the thighs, the head up to the front; breathing, and now and then a
-    look round."""
-    b = math.sin(2 * math.pi * phase)
+def chair_base():
+    """Sitting back in the chair, the pose the seated poses keep the hips of: the back leant into the
+    chair's, the thighs on the seat, the shins straight down to the boots on the floor."""
     lean = -CHAIR_LEAN_BACK_DEG
     # The pelvis tips back with the lean (the rig gives it 0.4 of it), which would lift the thighs off
     # the seat: the hips bend that much less, as for the 6 degrees the pose sat up with before.
     hip = 80.0 + 0.4 * (lean + 6.0)
-    shoulder = CHAIR_SHOULDER_DEG
     return {
         'hip_L': hip, 'knee_L': 80.0, 'hip_R': hip, 'knee_R': 80.0,
-        'shoulder_L': shoulder + 0.6 * b, 'shoulder_R': shoulder + 0.6 * b,
-        'elbow_L': CHAIR_ELBOW_DEG, 'elbow_R': CHAIR_ELBOW_DEG, 'abduct': 4.0 - ARM_REST_OUT_DEG, 'splay': 5.0,
+        'shoulder_L': 24.0, 'shoulder_R': 24.0, 'elbow_L': 40.0, 'elbow_R': 40.0,
+        'abduct': 4.0 - ARM_REST_OUT_DEG, 'splay': 5.0,
         'pelvis_yaw': 0.0, 'torso_yaw': 0.0, 'lean': lean,
         # The rig turns the head back up by 0.8 of the lean; a little more, to look at the board.
-        'breath': 1.0 * b, 'nod': 4.0 - 0.6 * b,
-        'look': -12.0 * math.sin(math.pi * phase) ** 4,
-        'bob': 0.0,
+        'breath': 0.0, 'nod': 4.0, 'look': 0.0, 'bob': 0.0,
     }
+
+
+# The ready room chair, in this frame (the hips over the origin, -Y forward): its middle this far ahead
+# of the hips (src/script/scene/entities/pilotSeats.ts SEAT_HIPS_BACK_M), its armrests' middles out
+# to the sides, from 0.2 m ahead of the chair's middle to 0.2 m behind it, their tops this high (m).
+CHAIR_AHEAD_M = 0.1
+ARMREST_X = 0.33
+ARMREST_TOP_Z = 0.72
+# A forearm laid on an armrest: the elbow's joint this far above the armrest's top (the sleeve's half
+# thickness), near the armrest's back end; the hand at its front end, the wrist just over it.
+ARMREST_ELBOW = Vector((ARMREST_X + 0.005, 0.045, ARMREST_TOP_Z + 0.052))
+ARMREST_HAND = Vector((ARMREST_X + 0.005, -0.31, ARMREST_TOP_Z + 0.05))
+# A hand resting on the thigh: this far along it from the hip to the knee, this far above its line
+# (the suit's thigh and the glove's half thickness), and this far in toward the middle; the elbow
+# hanging by the side, below the armrest's top and inside it.
+THIGH_HAND_ALONG = 0.52
+THIGH_HAND_UP_M = 0.135
+THIGH_HAND_IN_M = 0.01
+SIDE_ELBOW = Vector((0.225, 0.11, 0.70))
+# Hands folded in the lap, the elbows on the armrests.
+LAP_HAND = Vector((0.04, -0.17, 0.69))
+
+# Each seated pose: per side, where the arm rests ('thigh', 'armrest' or 'lap') and the leg, its knee
+# bent this far (degrees; 80 the shin straight down, less the foot further out) and turned out this
+# far, the foot set on the floor. One after another, each held CHAIR_HOLD_S, then CHAIR_MOVE_S to the
+# next; after the last, the first again.
+CHAIR_POSES = (
+    {'L': ('thigh', 70.0, 9.0), 'R': ('thigh', 70.0, 9.0)},          # hands on the thighs
+    {'L': ('armrest', 50.0, 11.0), 'R': ('armrest', 50.0, 11.0)},    # arms on the rests, legs out
+    {'L': ('armrest', 95.0, 6.0), 'R': ('thigh', 45.0, 12.0)},       # one arm on its rest, one leg out
+    {'L': ('lap', 60.0, 7.0), 'R': ('lap', 60.0, 7.0)},              # hands folded in the lap
+    {'L': ('thigh', 45.0, 12.0), 'R': ('armrest', 95.0, 6.0)},       # the other way round
+)
+CHAIR_HOLD_S = 9.0
+CHAIR_MOVE_S = 3.0
+# Moving an arm or a leg from one pose to the next: the elbow and hand lift this far, and the foot
+# this far off the floor (m), at the middle of the move.
+CHAIR_ARM_LIFT_M = 0.03
+CHAIR_FOOT_LIFT_M = 0.04
+# A leg moves alone when its knee bends or opens more than this (degrees) and the other's no more.
+CHAIR_LIFT_KNEE_DEG = 15.0
+# Breaths and looks round in a cycle (whole numbers, so it loops).
+CHAIR_BREATHS = 15
+
+
+def hand_point(parts):
+    """The middle of the glove, in the forearm's frame: the forearm part's vertices near its far end."""
+    vs = [v.co.copy() for v in parts['ForearmL'].data.vertices]
+    reach = max(v.length for v in vs)
+    hand = [v for v in vs if v.length > 0.85 * reach]
+    return sum(hand, Vector()) / len(hand)
+
+
+class ChairSolver:
+    """The seated poses' joint angles from where the hands, elbows and feet go."""
+
+    def __init__(self, rig, parts):
+        self.rig = rig
+        self.hand = hand_point(parts)
+        base = chair_base()
+        # The hips stay where the base pose sits them, whatever the legs do.
+        self.bob = rig.grounded(base)['Pelvis'].translation.z - rig.pivots['Pelvis'].z
+        self.base = base
+
+    def matrices(self, p):
+        return self.rig.matrices(dict(p, bob=self.bob))
+
+    def sole(self, p, s):
+        m = self.matrices(p)
+        return min((m['Foot' + s] @ q).z for q in self.rig.sole_points[s])
+
+    def set_leg(self, p, s, knee, splay, hip_guess, lift=0.0):
+        """The leg's knee and turn out set, its hip found so the boot's sole is `lift` off the floor."""
+        p['knee_' + s] = knee
+        p['splay_' + s] = splay - p['splay']
+        best = None
+        for i in range(-60, 61):
+            h = hip_guess + i * 0.25
+            if not 60.0 <= h <= 90.0:
+                continue
+            p['hip_' + s] = h
+            d = abs(self.sole(p, s) - lift)
+            if best is None or d < best[1]:
+                best = (h, d)
+        p['hip_' + s] = best[0]
+
+    def arm_points(self, p, s):
+        m = self.matrices(p)
+        return m['Forearm' + s].translation.copy(), m['Forearm' + s] @ self.hand
+
+    def set_arm(self, p, s, hand, elbow, elbow_weight, step=8.0, elbow_fore=1.0):
+        """Shoulder, out, twist and elbow for the hand at `hand` and the elbow near `elbow`, from p's
+        angles, searched in steps from `step` degrees down; the elbow's forward place weighed
+        `elbow_fore` as much as its height and side."""
+        keys = ['shoulder_' + s, 'abduct_' + s, 'elbow_' + s, 'twist_' + s]
+        for k in keys:
+            p.setdefault(k, 0.0)
+
+        def err(q):
+            e, h = self.arm_points(q, s)
+            d = e - elbow
+            return (h - hand).length_squared + elbow_weight * (d.x * d.x + d.z * d.z + elbow_fore * d.y * d.y)
+        cur = err(p)
+        while step > 0.05:
+            moved = False
+            for k in keys:
+                for d in (step, -step):
+                    q = dict(p)
+                    q[k] += d
+                    if k == keys[2] and not 0.0 <= q[k] <= 140.0 or k == keys[3] and abs(q[k]) > 70.0:
+                        continue
+                    e = err(q)
+                    if e < cur:
+                        p.update(q)
+                        cur, moved = e, True
+            if not moved:
+                step /= 2
+
+    def pose(self, spec):
+        p = dict(self.base)
+        for s, sx in (('L', 1), ('R', -1)):
+            _, knee, splay = spec[s]
+            self.set_leg(p, s, knee, splay, p['hip_' + s])
+        for s, sx in (('L', 1), ('R', -1)):
+            arm = spec[s][0]
+            mirror = Vector((sx, 1, 1))
+            if arm == 'armrest':
+                self.set_arm(p, s, ARMREST_HAND * mirror, ARMREST_ELBOW * mirror, 1.0)
+            elif arm == 'lap':
+                self.set_arm(p, s, LAP_HAND * mirror, ARMREST_ELBOW * mirror, 0.3)
+            else:
+                m = self.matrices(p)
+                hip, knee = m['Thigh' + s].translation, m['Shin' + s].translation
+                on = hip.lerp(knee, THIGH_HAND_ALONG) + Vector((-sx * THIGH_HAND_IN_M, 0, THIGH_HAND_UP_M))
+                self.set_arm(p, s, on, SIDE_ELBOW * mirror, 0.3)
+            e, h = self.arm_points(p, s)
+            print('chair pose', s, arm, 'elbow', [round(c, 3) for c in e], 'hand', [round(c, 3) for c in h],
+                  'hip', p['hip_' + s], 'knee', p['knee_' + s])
+        return p
+
+    def cycle(self):
+        """pose(phase) over CHAIR_POSES, held and moved between, breathing and now and then a look round."""
+        poses = [self.pose(spec) for spec in CHAIR_POSES]
+        n = len(poses)
+        # Where each pose puts each elbow and hand: a moving arm is led from one to the other.
+        points = [{s: self.arm_points(q, s) for s in 'LR'} for q in poses]
+        per = CHAIR_HOLD_S + CHAIR_MOVE_S
+        angles = [k for k in poses[0] if k not in ('bob', 'breath', 'nod', 'look')]
+
+        def pose(phase):
+            t = (phase % 1.0) * n * per
+            i = int(t // per) % n
+            a, b = poses[i], poses[(i + 1) % n]
+            u = max(0.0, (t - i * per - CHAIR_HOLD_S) / CHAIR_MOVE_S)
+            u = u * u * (3 - 2 * u)
+            bump = math.sin(math.pi * u)
+            p = {k: a.get(k, 0.0) + (b.get(k, 0.0) - a.get(k, 0.0)) * u for k in set(a) | set(b)}
+            for s, sx in (('L', 1), ('R', -1)):
+                if 0.0 < u < 1.0 and CHAIR_POSES[i][s][0] != CHAIR_POSES[(i + 1) % n][s][0]:
+                    # Onto an armrest the elbow rises first, then goes out over it; off one it comes in
+                    # first, then down: never down through the armrest's edge. The hand goes with it.
+                    targets = []
+                    for k in (0, 1):
+                        pa, pb = points[i][s][k], points[(i + 1) % n][s][k]
+                        rising = pb.z > pa.z
+                        across = u * u if rising else 1 - (1 - u) ** 2
+                        up = 1 - (1 - u) ** 2 if rising else u * u
+                        targets.append(Vector((pa.x + (pb.x - pa.x) * across, pa.y + (pb.y - pa.y) * across,
+                                               pa.z + (pb.z - pa.z) * up + CHAIR_ARM_LIFT_M * bump)))
+                    # Lifted, the elbow comes forward: where along it goes, it finds.
+                    self.set_arm(p, s, targets[1], targets[0], 6.0, elbow_fore=0.02)
+                if abs(a['knee_' + s] - b['knee_' + s]) > 1.0:
+                    # A leg moved alone is lifted and set down; both moved, the boots slide on the floor.
+                    other = 'R' if s == 'L' else 'L'
+                    alone = abs(a['knee_' + s] - b['knee_' + s]) > CHAIR_LIFT_KNEE_DEG >= abs(a['knee_' + other] - b['knee_' + other])
+                    self.set_leg(p, s, p['knee_' + s], p['splay'] + p['splay_' + s], p['hip_' + s],
+                                 CHAIR_FOOT_LIFT_M * bump * alone)
+            br = math.sin(2 * math.pi * CHAIR_BREATHS * phase)
+            p['breath'] = br
+            p['shoulder_L'] += 0.6 * br
+            p['shoulder_R'] += 0.6 * br
+            p['nod'] = self.base['nod'] - 0.6 * br
+            # A look to the left a third of the way round, to the right near the end.
+            p['look'] = -14.0 * math.sin(math.pi * min(1.0, max(0.0, (phase - 0.30) * 12))) ** 4 \
+                + 12.0 * math.sin(math.pi * min(1.0, max(0.0, (phase - 0.76) * 12))) ** 4
+            return self.matrices(p)
+        return pose
 
 
 CLIPS = {
     # name: (frames per cycle, pose(phase))
     'Idle': (288, idle),
-    'Chair': (72, chair),
+    # The seated poses, CHAIR_POSES one after another (chair_cycle, in key_clips), keyed every CHAIR_KEY_STEP frames.
+    'Chair': (int(len(CHAIR_POSES) * (CHAIR_HOLD_S + CHAIR_MOVE_S) * FPS), None),
     'Walk': (26, lambda ph: gait(ph, hip_amp=24, knee_stance=6, knee_swing=55, shoulder_amp=20,
                                  elbow=14, elbow_swing=14, lean=3, twist=5, lift=0.0)),
     'Run': (17, lambda ph: gait(ph, hip_amp=38, knee_stance=18, knee_swing=90, shoulder_amp=34,
@@ -743,11 +925,17 @@ CLIPS = {
 SIT_CLIP = 'Sit'
 # Rest: every part at its pivot, unrotated; the Body is stored in this pose (the skin's bind pose).
 REST_CLIP = 'Rest'
+CHAIR_CLIP = 'Chair'
+# The Chair clip moves slowly: a key every this many frames (6 a second), the game going straight
+# from one to the next.
+CHAIR_KEY_STEP = 4
 
 
 def key_clips(parts, rig, seated_matrix, pivots):
     scene = bpy.context.scene
     scene.render.fps = FPS
+    # Straight from key to key, as the game plays them (the Chair clip, keyed every few frames, too).
+    bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
     rest = {name: tr(pivots[name]) for name in parts}
     for ob in parts.values():
         ob.animation_data_create()
@@ -758,9 +946,11 @@ def key_clips(parts, rig, seated_matrix, pivots):
             act.use_fake_user = True
             ob.animation_data.action = act
             actions[name] = act
-        for f in range(frames + 1):  # last frame repeats the first: a seamless loop
+        seated = ChairSolver(rig, parts).cycle() if clip == CHAIR_CLIP else None
+        step = CHAIR_KEY_STEP if clip == CHAIR_CLIP else 1
+        for f in range(0, frames + 1, step):  # last frame repeats the first: a seamless loop
             m = (seated_matrix if clip == SIT_CLIP else rest if clip == REST_CLIP
-                 else rig.grounded(pose(f / frames)))
+                 else seated(f / frames) if seated else rig.grounded(pose(f / frames)))
             for name, ob in parts.items():
                 loc, rot, _ = m[name].decompose()
                 ob.location = loc

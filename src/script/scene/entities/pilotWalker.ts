@@ -12,7 +12,8 @@ import { ARM_LIMITS, ClipPoseKeeper, LEG_LIMITS, LimbParts, limitLimbParts } fro
 import { DEFAULT_PILOT_LOOK, PilotLook, armSpreadRad, suitTint } from './pilotLook';
 import { FootGround, LegParts, SizedFootPlacer, stairShare, stairSpeedScale, stairStrideScale } from './pilotStairs';
 import {
-    PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_BARE_MODEL_URL,
+    PILOT_CHAIR_CYCLE_S, PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS,
+    PILOT_WALK_BARE_MODEL_URL,
     PILOT_WALK_MODEL_URL,
     PILOT_WALK_SPEED_MPS, PilotGait,
 } from './pilotWalk';
@@ -207,9 +208,10 @@ export class PilotWalkerEntity implements Entity {
         return t * t * (3 - 2 * t);
     }
 
-    /** Sat (or stood) at once, without getting there: a pilot found sitting. */
+    /** Sat (or stood) at once, without getting there: a pilot found sitting, somewhere in the Chair clip's poses. */
     settle(): void {
         this._seatedShare = this.seated ? 1 : 0;
+        if (this.seated) this.chairTime = Math.random() * PILOT_CHAIR_CYCLE_S;
     }
 
     /** Helmet and mask on, or the bare-headed figure: the same parts and clips, so the gait carries on. */
