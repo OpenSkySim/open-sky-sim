@@ -1,14 +1,17 @@
 /**
- * The Kuznetsov's moving parts: the two deck-edge lifts and the doors between
- * the hangar and their recesses. A click on a lift, a door leaf or a button
- * on the control box beside each opening sends it the other way.
+ * The Kuznetsov's moving parts: the two deck-edge lifts, the doors between
+ * the hangar and their recesses, and the sliding curtain doors of the fire
+ * bays beside them. A click on a lift, a door leaf, a curtain or a button on
+ * the control box beside each opening sends it the other way.
  *
  * kuz.glb carries each as its own nodes (tools/build_kuz_hangar.py):
  * 'lift_fwd' and 'lift_aft' lowered to the hangar floor, 'hdoor_<lift>_a'
  * (forward) and '_b' (aft) slid open into the wall, and the control box's
- * buttons 'hctl_<lift>_lift' and 'hctl_<lift>_door'. They are moved from
- * there: a lift up by up to KUZ_LIFT_RISE_M, a leaf toward the opening's
- * middle by KUZ_DOOR_SLIDE_M. Each part's offset is shared with the walk
+ * buttons 'hctl_<lift>_lift' and 'hctl_<lift>_door', and each fire bay's
+ * curtain 'hcurtain_<bay>_<k>' shut. They are moved from there: a lift up by
+ * up to KUZ_LIFT_RISE_M, a leaf toward the opening's middle by
+ * KUZ_DOOR_SLIDE_M, curtain leaf k by k leaf widths onto leaf 0, so the
+ * curtain opens telescoped at one end of its bay. Each part's offset is shared with the walk
  * surface (CarrierWalkSurface.addMovingPart), so a pilot rides a lift and a
  * shut door stops them.
  *
@@ -35,9 +38,16 @@ export const KUZ_DOOR_SLIDE_M = 7.6;
 export const KUZ_LIFT_TRAVEL_S = 12;
 /** A door's travel, open to shut (s). */
 const DOOR_TRAVEL_S = 8;
+/** A fire bay's curtain: its leaves and their width (build_kuz_hangar.py FIRE_CURTAIN*), its travel (s). */
+const CURTAIN_LEAVES = 4;
+const CURTAIN_LEAF_M = 5.2;
+const CURTAIN_TRAVEL_S = 7;
+/** Which way each bay's leaves stack when open (+1 aft, -1 forward): away from its lift opening. */
+const CURTAIN_STACK = { fwd: 1, aft: -1 } as const;
 
-export type CarrierMachineId = 'lift_fwd' | 'lift_aft' | 'door_fwd' | 'door_aft';
-export const CARRIER_MACHINES: readonly CarrierMachineId[] = ['lift_fwd', 'lift_aft', 'door_fwd', 'door_aft'];
+export type CarrierMachineId = 'lift_fwd' | 'lift_aft' | 'door_fwd' | 'door_aft' | 'curtain_fwd' | 'curtain_aft';
+export const CARRIER_MACHINES: readonly CarrierMachineId[] =
+    ['lift_fwd', 'lift_aft', 'door_fwd', 'door_aft', 'curtain_fwd', 'curtain_aft'];
 
 /** One moving piece: the nodes whose names start with `prefix`, carried along `travel` (m) at full stroke. */
 interface MachinePart {
@@ -51,7 +61,7 @@ interface Machine {
     readonly id: CarrierMachineId;
     readonly travelS: number;
     readonly parts: MachinePart[];
-    /** Stroke 0 (lift down, door open) .. 1 (lift up, door shut), linear in time; shown eased. */
+    /** Stroke 0 (as built: lift down, door open, curtain shut) .. 1 (the other way), linear in time; shown eased. */
     stroke: number;
     target: number;
     /** Set while something else drives it (the hangar spawn's lift): its stroke, not the target's. */
@@ -60,14 +70,15 @@ interface Machine {
 
 /** Nodes of kuz.glb that move: kept out of the walk surface's fixed soup. */
 export function isCarrierMovingNode(name: string): boolean {
-    return name.startsWith('lift_') || name.startsWith('hdoor_');
+    return name.startsWith('lift_') || name.startsWith('hdoor_') || name.startsWith('hcurtain_');
 }
 
 /** Which machine a node belongs to, or answers a click on (its control box buttons). */
 export function carrierMachineOfNode(name: string): CarrierMachineId | undefined {
-    const m = /^(lift|hdoor|hctl)_(fwd|aft)(?:_(lift|door|a|b))?/.exec(name);
+    const m = /^(lift|hdoor|hctl|hcurtain)_(fwd|aft)(?:_(lift|door|a|b|\d))?/.exec(name);
     if (!m) return undefined;
     const [, kind, lift, which] = m;
+    if (kind === 'hcurtain') return `curtain_${lift}` as CarrierMachineId;
     if (kind === 'lift') return `lift_${lift}` as CarrierMachineId;
     if (kind === 'hdoor') return `door_${lift}` as CarrierMachineId;
     if (which === 'lift') return `lift_${lift}` as CarrierMachineId;
@@ -113,6 +124,12 @@ export class CarrierMachinery implements Entity {
                     part(`hdoor_${lift}_b`, new THREE.Vector3(0, 0, -KUZ_DOOR_SLIDE_M)),
                 ],
             });
+            this.machines.set(`curtain_${lift}`, {
+                id: `curtain_${lift}`, travelS: CURTAIN_TRAVEL_S, stroke: 0, target: 0, held: undefined,
+                // Leaf 0 stays where it is; the rest slide onto it.
+                parts: Array.from({ length: CURTAIN_LEAVES }, (_, k) => part(`hcurtain_${lift}_${k}`,
+                    new THREE.Vector3(0, 0, CURTAIN_STACK[lift] * k * CURTAIN_LEAF_M))),
+            });
         }
         for (const n of nodes) {
             if (carrierMachineOfNode(n.name)) this.pickable.push(n);
@@ -124,7 +141,7 @@ export class CarrierMachinery implements Entity {
         return [...this.machines.values()].flatMap(m => m.parts.map(p => ({ prefix: p.prefix, offset: p.offset })));
     }
 
-    /** 0 (down, open) .. 1 (up, shut), as shown. */
+    /** 0 (as built) .. 1 (the other way), as shown. */
     position(id: CarrierMachineId): number {
         const m = this.machines.get(id);
         return m ? smooth(m.held ?? m.stroke) : 0;

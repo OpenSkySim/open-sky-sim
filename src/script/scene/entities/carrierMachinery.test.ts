@@ -142,3 +142,26 @@ describe('a moving part of the walk surface', () => {
         assert.ok(surface.blocked(14, 10, 16, 10, 0), 'shut');
     });
 });
+
+describe('the fire bay curtains', () => {
+    it('answer a click on any leaf, and count as moving', () => {
+        assert.equal(carrierMachineOfNode('hcurtain_fwd_0'), 'curtain_fwd');
+        assert.equal(carrierMachineOfNode('hcurtain_aft_3_1'), 'curtain_aft');
+        assert.ok(isCarrierMovingNode('hcurtain_aft_2'));
+    });
+
+    it('open by sliding every leaf onto the one at the end away from the lift, and shut again', () => {
+        const leaves = [0, 1, 2, 3].map(k => node(`hcurtain_aft_${k}`));
+        const fwdLeaf = node('hcurtain_fwd_3');
+        const m = new CarrierMachinery([...leaves, fwdLeaf]);
+        m.toggle('curtain_aft');
+        m.toggle('curtain_fwd');
+        settle(m);
+        // The aft bay's opening is aft of it: its leaves stack forward (-z), k leaf widths each.
+        leaves.forEach((leaf, k) => assert.ok(Math.abs(leaf.position.z + 5.2 * k) < 1e-6, `aft leaf ${k}`));
+        assert.ok(Math.abs(fwdLeaf.position.z - 5.2 * 3) < 1e-6, 'the forward bay stacks aft');
+        m.toggle('curtain_aft');
+        settle(m);
+        leaves.forEach(leaf => assert.ok(Math.abs(leaf.position.z) < 1e-6));
+    });
+});
