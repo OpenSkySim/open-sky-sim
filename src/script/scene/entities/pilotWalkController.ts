@@ -28,6 +28,18 @@ const TURN_RATE_RAD_S = 150 * Math.PI / 180;
 const MAX_SUBSTEP_M = 0.1;
 /** The floor's grade is measured this far ahead of and behind the pilot (m). */
 const GRADE_PROBE_M = 0.6;
+/**
+ * The steepest floor the grade counts (rise per metre): a ship's stair is
+ * ~0.75, so a probe GRADE_PROBE_M off finds up to ~0.45 m of it, more than a
+ * single step up. Higher there is a wall or a ledge, not a slope.
+ */
+const GRADE_MAX = 1;
+/**
+ * How fast the grade follows the floor (per second): a stair's floor, probed
+ * at two points, reads one riser more or less as each passes underfoot, and
+ * the pace and stride it sets would lurch at every tread.
+ */
+const GRADE_EASE_PER_S = 5;
 /** Kept between the pilot's centre and an obstacle box (m). */
 export const WALK_BODY_RADIUS_M = 0.3;
 
@@ -124,7 +136,7 @@ export class PilotWalkController {
         // Follow the ground where we stand (it may move or stream in finer).
         const h = this.world.groundAt(this.x, this.z, this.y);
         if (Number.isFinite(h)) this.y = h;
-        this.grade = this.gradeHere();
+        this.grade += (this.gradeHere() - this.grade) * (1 - Math.exp(-GRADE_EASE_PER_S * delta));
     }
 
     /**
@@ -135,7 +147,8 @@ export class PilotWalkController {
     private gradeHere(): number {
         const dx = Math.sin(this.heading) * GRADE_PROBE_M;
         const dz = Math.cos(this.heading) * GRADE_PROBE_M;
-        const level = (h: number) => (Number.isFinite(h) && Math.abs(h - this.y) <= WALK_MAX_STEP_UP_M ? h : this.y);
+        const reach = Math.max(WALK_MAX_STEP_UP_M, GRADE_PROBE_M * GRADE_MAX);
+        const level = (h: number) => (Number.isFinite(h) && Math.abs(h - this.y) <= reach ? h : this.y);
         const ahead = level(this.world.groundAt(this.x + dx, this.z + dz, this.y));
         const behind = level(this.world.groundAt(this.x - dx, this.z - dz, this.y));
         return (ahead - behind) / (2 * GRADE_PROBE_M);

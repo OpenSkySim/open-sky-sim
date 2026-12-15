@@ -131,8 +131,20 @@ export class PilotWalkerEntity implements Entity {
     /** The clips' pose of the limbs' parts, put back before they are bent again (see ClipPoseKeeper). */
     private keeper: ClipPoseKeeper | undefined;
     private readonly feet = new PilotFootPlacer();
+    /** The upper body's parts (torso, head, arms), leant into a stair about the waist. */
+    private upper: THREE.Object3D[] = [];
+    private waist: THREE.Object3D | undefined;
     /** Where the model is drawn: the feet's position, the body at its eased height. */
     private readonly drawPosition = new THREE.Vector3();
+
+    /**
+     * The height the body is drawn at (world y of its ground plane): on a
+     * stair it climbs evenly, where `position` (the floor under the walker)
+     * jumps a riser at a time; a view following the walker follows this.
+     */
+    get shownY(): number {
+        return Number.isFinite(this.drawPosition.y) ? this.drawPosition.y : this.position.y;
+    }
     /** Under the ship's artificial light, not the sun's (see set indoors). */
     private _indoors = false;
     private model: Model | undefined;
@@ -210,7 +222,9 @@ export class PilotWalkerEntity implements Entity {
             this.bones = skin?.bones ?? [];
             this.legs = legParts(model);
             this.limbs = limbParts(model);
-            this.keeper = new ClipPoseKeeper(this.limbs.flatMap(l => [...l.upper, ...l.lower, ...l.end]));
+            this.upper = upperBodyParts(model);
+            this.waist = this.upper.find(o => partBone(o) === 'Torso');
+            this.keeper = new ClipPoseKeeper([...new Set([...this.limbs.flatMap(l => [...l.upper, ...l.lower, ...l.end]), ...this.upper])]);
             let copies = xrays.get(model);
             if (copies === undefined) {
                 copies = addXray(model, models.xrayMaterial());
@@ -241,13 +255,16 @@ export class PilotWalkerEntity implements Entity {
         this.drawPosition.copy(this.position);
         if (this.lod && this.gait) {
             const stair = stairShare(this.grade);
-            this.lod.poseClips(this.gait.update(delta, this.speedMps, stairStrideScale(stair), stairSpeedScale(stair)));
+            this.lod.poseClips(this.gait.update(delta, this.speedMps, stairStrideScale(stair, this.feet.stairStride),
+                stairSpeedScale(stair)));
             // Bent from the clips' pose each frame, never from last frame's bend.
             this.keeper?.begin();
             if (this.footGround && this.legs.length === 2) {
-                this.drawPosition.y = this.feet.place(delta, this.legs, this.position, this.heading, stair, this.footGround);
+                this.drawPosition.y = this.feet.place(delta, this.legs, this.position, this.heading, stair, this.footGround,
+                    this.gait.stride);
             }
             for (const limb of this.limbs) limitLimbParts(limb);
+            this.lean(this.feet.lean);
             this.keeper?.end();
             if (this.body) {
                 for (let i = 0; i < this.bones.length; i++) {
@@ -256,6 +273,17 @@ export class PilotWalkerEntity implements Entity {
                 }
                 this.body.update(this.boneMatrices);
             }
+        }
+    }
+
+    /** The upper body leant forward by `rad` (back if negative) about the waist, the arms with it. */
+    private lean(rad: number): void {
+        if (Math.abs(rad) < 1e-4 || !this.waist) return;
+        _leanPivot.copy(this.waist.position);
+        _leanQ.setFromAxisAngle(_leanAxis, rad);
+        for (const o of this.upper) {
+            o.position.sub(_leanPivot).applyQuaternion(_leanQ).add(_leanPivot);
+            o.quaternion.premultiply(_leanQ);
         }
     }
 
@@ -287,6 +315,22 @@ export class PilotWalkerEntity implements Entity {
     rebase(shift: FrameShift): void {
         shift.point(this.position);
     }
+}
+
+const _leanPivot = new THREE.Vector3();
+const _leanQ = new THREE.Quaternion();
+/** Forward lean is about the model's +X: +Y tips towards +Z. */
+const _leanAxis = new THREE.Vector3(1, 0, 0);
+
+/** The bone a part moves with. */
+function partBone(o: THREE.Object3D): string {
+    return (o.userData.animNode as string | undefined) ?? o.name;
+}
+
+/** The meshes of the upper body, waist up: torso, head, both arms. */
+function upperBodyParts(model: Model): THREE.Object3D[] {
+    const bones = new Set(['Torso', 'Head', 'UpperArmL', 'ForearmL', 'UpperArmR', 'ForearmR']);
+    return (model.lod[0]?.volumes ?? []).filter(o => bones.has(partBone(o)));
 }
 
 /** The meshes each leg bone moves (the bone's part, a boot, its padding), left leg first; none if any is missing. */

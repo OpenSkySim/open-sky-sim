@@ -1344,7 +1344,7 @@ export class Game {
         this.cameraUpdaters.set(PlayerViewState.CHASE, new ChaseCameraUpdater(this.player, this.playerCamera.main));
         this.cameraUpdaters.set(PlayerViewState.ON_FOOT, this.onFootCameraUpdater = new OnFootCameraUpdater(this.player, this.playerCamera.main,
             () => this.onFoot && this.onFootWalker
-                ? { position: this.onFootWalker.position, heading: this.onFootWalker.heading }
+                ? { position: this.onFootShown(this.onFootWalker), heading: this.onFootWalker.heading }
                 : undefined,
             (x, z) => this.onFootCameraGroundAt(x, z),
             (x, z) => this.aircraftTopOver(x, z),
@@ -4432,7 +4432,7 @@ export class Game {
         } else if (this.view === PlayerViewState.CARRIER_OVER_STERN && this.kuz) {
             this._orbitPivot.copy(this.kuz.position);
         } else if (this.view === PlayerViewState.ON_FOOT && this.onFootWalker) {
-            this._orbitPivot.copy(this.onFootWalker.position);
+            this._orbitPivot.copy(this.onFootShown(this.onFootWalker));
             this._orbitPivot.y += ON_FOOT_AIM_HEIGHT_M;
         } else {
             this._orbitPivot.copy(this.player.getDisplayPosition());
@@ -8548,7 +8548,7 @@ export class Game {
         this.cutOpen += (target - this.cutOpen) * (1 - Math.exp(-rate * delta));
         if (target === 0 && this.cutOpen < 0.01) this.cutOpen = 0;
         // From the camera to just inside the pilot's room, on the line to their chest.
-        const chest = this._cutChest.set(w.position.x, w.position.y + ON_FOOT_LOOK_HEIGHT_M, w.position.z);
+        const chest = this._cutChest.set(w.position.x, w.shownY + ON_FOOT_LOOK_HEIGHT_M, w.position.z);
         const toCam = this._cutDir.subVectors(cam, chest);
         const d = toCam.length();
         const end = this._cutEnd.copy(chest).addScaledVector(toCam, Math.min(this.cutBack, d) / Math.max(d, 1e-6));
@@ -8600,6 +8600,16 @@ export class Game {
     private cutBack = 0;
     private readonly _cutEnd = new THREE.Vector3();
     private readonly _cutChest = new THREE.Vector3();
+    private readonly _onFootShown = new THREE.Vector3();
+
+    /**
+     * Where a view of walker `w` follows: its position at the height its body
+     * is drawn, which rises evenly on a stair where the floor under it jumps
+     * a riser at a time (the view would lurch at every step).
+     */
+    private onFootShown(w: PilotWalkerEntity): THREE.Vector3 {
+        return this._onFootShown.set(w.position.x, w.shownY, w.position.z);
+    }
     private readonly _cutDir = new THREE.Vector3();
     private readonly _cutCam = new THREE.Vector3();
     private readonly _cutSide = new THREE.Vector3();

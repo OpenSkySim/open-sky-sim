@@ -61,6 +61,8 @@ export interface PilotClipDurations {
 export class PilotGait {
     /** Gait cycle phase [0, 1), advanced by distance. */
     private phase = 0;
+    /** Ground covered by one cycle at the last update (m). */
+    private strideM = PILOT_WALK_STRIDE_M;
     private idleTime = 0;
     private readonly poses: ClipPose[] = [
         { clip: PILOT_CLIP_IDLE, time: 0, weight: 1 },
@@ -84,6 +86,7 @@ export class PilotGait {
         // Walking slower than the walk clip shortens the step, not just the pace.
         const pace = speed / PILOT_WALK_SPEED_MPS;
         const strideNow = (speed < PILOT_WALK_SPEED_MPS ? stride * (0.5 + 0.5 * pace) : stride) * strideScale;
+        this.strideM = strideNow;
         if (speed >= STAND_SPEED_MPS) {
             this.phase = (this.phase + delta * ground / strideNow) % 1;
         }
@@ -99,6 +102,11 @@ export class PilotGait {
 
     get gaitPhase(): number {
         return this.phase;
+    }
+
+    /** Ground covered by one cycle, two steps, at the last update (m). */
+    get stride(): number {
+        return this.strideM;
     }
 }
 

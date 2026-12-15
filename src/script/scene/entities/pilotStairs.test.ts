@@ -4,13 +4,15 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { LegParts, PilotFootPlacer, solveLeg, stairShare, stairSpeedScale, stairStrideScale, STAIR_STRIDE_M } from './pilotStairs';
-import { PILOT_CLIP_WALK, PILOT_WALK_MODEL_URL, PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M } from './pilotWalk';
+import { PilotGait, PILOT_CLIP_WALK, PILOT_WALK_MODEL_URL, PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M } from './pilotWalk';
 
 /**
  * The walker (assets/pilot_walk.glb) walked `dir` (1 up, -1 down) along +Z over a stair of `tread`
- * and `riser` (m), its legs posed by the Walk clip and put on the treads: each frame, the straighter
- * knee's angle (deg, 180 straight), and how far the lower ankle is over its rest height above the
- * floor under it (m).
+ * and `riser` (m), its legs posed by the Walk clip at the gait's phase and put on the treads. Per
+ * frame: the straighter knee's angle (deg, 180 straight), how far the lower ankle is over its rest
+ * height above the floor under it (m), the body's and each ankle's height change, how deep a
+ * swinging sole is into the floor under it (m), how far each planted foot moved (m); and where
+ * each foot came down: its tread (counted along the way) and how far its sole is off that tread's middle.
  */
 async function walkStair(dir: 1 | -1, tread: number, riser: number) {
     const buf = readFileSync(PILOT_WALK_MODEL_URL);
@@ -21,28 +23,65 @@ async function walkStair(dir: 1 | -1, tread: number, riser: number) {
     const mixer = new THREE.AnimationMixer(gltf.scene);
     mixer.clipAction(clip).play();
     mixer.setTime(0);
-    const restAnkle = Math.min(...legs.map(l => l.foot[0].position.y));
+    // The planted ankle's height: the lowest the clip has it over a cycle, as the placer learns it.
+    let restAnkle = Infinity;
+    for (let k = 0; k < 60; k++) {
+        mixer.setTime(k / 60 * clip.duration);
+        restAnkle = Math.min(restAnkle, ...legs.map(l => l.foot[0].position.y));
+    }
+    mixer.setTime(0);
     const floor = (z: number) => Math.floor(z / tread) * riser;
     const share = stairShare(riser / tread);
     const speed = PILOT_WALK_SPEED_MPS * stairSpeedScale(share);
-    const cycle = PILOT_WALK_STRIDE_M * stairStrideScale(share) / speed;
+    const gait = new PilotGait({ idle: 1, walk: 1, run: 1 });
     const placer = new PilotFootPlacer();
     const knee = (l: LegParts) => THREE.MathUtils.radToDeg(new THREE.Vector3().subVectors(l.thigh[0].position, l.shin[0].position)
         .angleTo(new THREE.Vector3().subVectors(l.foot[0].position, l.shin[0].position)));
-    const straightest: number[] = [], gap: number[] = [];
+    const straightest: number[] = [], gap: number[] = [], bodyJump: number[] = [], footJump: number[] = [], sink: number[] = [];
+    const slide: number[] = [], falls: { tread: number; off: number }[] = [], footJerk: number[] = [], bodyJerk: number[] = [];
+    let lastBodyV = NaN;
     const dt = 1 / 60;
-    let z = 5;
-    for (let f = 0; f < 240; f++) {
+    let z = 5, lastY = NaN;
+    const last = legs.map(() => ({ planted: false, y: NaN, x: NaN, z: NaN, v: [NaN, NaN, NaN] }));
+    for (let f = 0; f < 480; f++) {
         z += dir * speed * dt;
-        mixer.setTime((f * dt / cycle % 1) * clip.duration);
+        gait.update(dt, speed, stairStrideScale(share, placer.stairStride), stairSpeedScale(share));
+        mixer.setTime(gait.gaitPhase * clip.duration);
         const at = new THREE.Vector3(0, floor(z), z);
-        const y = placer.place(dt, legs, at, dir > 0 ? 0 : Math.PI, share, (_x, wz) => floor(wz));
-        if (f < 60) continue; // settled
+        const y = placer.place(dt, legs, at, dir > 0 ? 0 : Math.PI, share, (_x, wz) => floor(wz), gait.stride);
+        if (f < 120) { lastY = y; continue; } // settled
         straightest.push(Math.max(...legs.map(knee)));
         gap.push(Math.min(...legs.map(l => y + l.foot[0].position.y - restAnkle - floor(z + dir * (l.foot[0].position.z + 0.04)))));
+        bodyJump.push(Math.abs(y - lastY));
+        if (Number.isFinite(lastBodyV)) bodyJerk.push(Math.abs(y - lastY - lastBodyV) / (dt * dt));
+        lastBodyV = y - lastY;
+        lastY = y;
+        legs.forEach((l, i) => {
+            const a = l.foot[0].position;
+            const w = { x: dir * a.x, y: y + a.y, z: z + dir * a.z };
+            const planted = placer.planted(i);
+            const v = [w.x - last[i].x, w.y - last[i].y, w.z - last[i].z];
+            if (Number.isFinite(last[i].y)) footJump.push(Math.abs(v[1]));
+            if (Number.isFinite(last[i].v[0])) footJerk.push(Math.hypot(v[0] - last[i].v[0], v[1] - last[i].v[1], v[2] - last[i].v[2]) / (dt * dt));
+            if (planted && last[i].planted) slide.push(Math.hypot(w.x - last[i].x, w.z - last[i].z));
+            if (planted && !last[i].planted && f > 120) {
+                const sole = w.z + dir * 0.04;
+                falls.push({ tread: Math.floor(sole / tread), off: Math.abs(sole / tread - Math.floor(sole / tread) - 0.5) * tread });
+            }
+            if (!planted) {
+                const under = Math.max(...[-0.04, 0.04, 0.14].map(o => floor(w.z + dir * o)));
+                sink.push(under - (w.y - restAnkle));
+            }
+            last[i] = { planted, ...w, v };
+        });
     }
     const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
-    return { straight: straightest.filter(a => a >= 150).length / straightest.length, gap: mean(gap) };
+    return {
+        straight: straightest.filter(a => a >= 150).length / straightest.length, gap: mean(gap),
+        bodyJump: Math.max(...bodyJump), footJump: Math.max(...footJump), sink: Math.max(...sink),
+        footJerk: Math.max(...footJerk), bodyJerk: Math.max(...bodyJerk),
+        slide: Math.max(0, ...slide), falls, stride: placer.stairStride, lean: placer.lean,
+    };
 }
 
 describe('pilot on stairs (pilotStairs.ts)', () => {
@@ -71,6 +110,28 @@ describe('pilot on stairs (pilotStairs.ts)', () => {
                     assert.ok(straight >= 0.75, `one leg nearly straight ${(straight * 100).toFixed(0)}% of the time`);
                     // The lower foot on its tread: on average within 6 cm of where the flat walk has it.
                     assert.ok(gap - flat.gap < 0.06, `lower foot ${(gap - flat.gap).toFixed(3)} m higher than on the flat`);
+                });
+
+                it(`walks ${dir > 0 ? 'up' : 'down'} a ${tread} m tread a tread a step: each foot down in the middle of its tread, kept there, swung over the nosings`, async () => {
+                    const r = await walkStair(dir, tread, riser);
+                    assert.ok(r.falls.length >= 4, `${r.falls.length} footfalls`);
+                    for (const f of r.falls) assert.ok(f.off < 0.05, `footfall ${f.off.toFixed(3)} m off its tread's middle`);
+                    for (let k = 1; k < r.falls.length; k++) {
+                        assert.equal(r.falls[k].tread - r.falls[k - 1].tread, dir, `one tread a step: ${r.falls.map(f => f.tread).join(', ')}`);
+                    }
+                    assert.ok(r.slide < 0.01, `a planted foot moved ${r.slide.toFixed(3)} m in a frame`);
+                    // Smooth: a foot lowered two risers in a quarter of a second moves up to ~3.5 m/s, more is
+                    // a pop; and no jolt (a change of speed in a frame) much past the walk clip's own on the
+                    // flat (~100 m/s2), nor the body's past a gentle bob.
+                    assert.ok(r.footJump < 0.06, `an ankle jumped ${r.footJump.toFixed(3)} m in a frame`);
+                    assert.ok(r.footJerk < 150, `an ankle jolted ${r.footJerk.toFixed(0)} m/s2`);
+                    assert.ok(r.bodyJump < 0.02, `the body jumped ${r.bodyJump.toFixed(3)} m in a frame`);
+                    assert.ok(r.bodyJerk < 15, `the body jolted ${r.bodyJerk.toFixed(1)} m/s2`);
+                    assert.ok(r.sink < 0.01, `a swinging sole ${r.sink.toFixed(3)} m into the stair`);
+                    // Two treads a cycle, as measured; the upper body leant into the climb, upright going down.
+                    assert.ok(Math.abs(r.stride - 2 * tread) < 0.03, `stride ${r.stride.toFixed(3)} m on ${tread} m treads`);
+                    if (dir > 0) assert.ok(r.lean > THREE.MathUtils.degToRad(5), `lean ${THREE.MathUtils.radToDeg(r.lean).toFixed(1)} deg going up`);
+                    else assert.ok(r.lean < 0 && r.lean > THREE.MathUtils.degToRad(-4), `lean ${THREE.MathUtils.radToDeg(r.lean).toFixed(1)} deg going down`);
                 });
             }
         }
