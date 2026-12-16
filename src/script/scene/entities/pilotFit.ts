@@ -1,8 +1,7 @@
 /**
- * The seated pilot figure: a rigid model made in Blender
- * (blender/pilot/pilot.blend, exported to assets/pilot.glb by
- * blender/pilot/export_pilot.py), placed in each aircraft under its canopy
- * glass.
+ * Where the pilot sits in each aircraft, under its canopy glass: the one pilot
+ * figure (pilotFigure.ts, assets/pilot.glb) in its Sit clip, whose origin is
+ * the cockpit eye point, over its ejection seat.
  *
  * Many imported aircraft carry an eye point that is an importer default rather
  * than the cockpit, so the eye point is only trusted when the pilot placed
@@ -15,15 +14,15 @@ import { Model } from '../models/models';
 
 type V3 = [number, number, number];
 
-/** The pilot model; its origin is the cockpit eye point, +Z forward, +Y up. */
-export const PILOT_MODEL_URL = 'assets/pilot.glb';
-
 /**
- * The helmet in assets/pilot.glb, relative to the eye point (m): centre and
- * radius of its dome. Keep in step with pilot.blend when the helmet moves.
+ * The helmet of the pilot sitting in the cockpit (assets/pilot.glb, HeadGear
+ * in the Sit clip), relative to the eye point (m), +Z forward, +Y up: centre
+ * and radius of its dome, and its half width. Keep in step with
+ * build_walker.py (HELMET_SCALE) when the helmet changes.
  */
-export const PILOT_HELMET_CENTER: V3 = [0, -0.05, -0.12];
-export const PILOT_HELMET_RADIUS_M = 0.128;
+export const PILOT_HELMET_CENTER: V3 = [0, -0.05, -0.125];
+export const PILOT_HELMET_RADIUS_M = 0.143;
+const PILOT_HELMET_HALF_WIDTH_M = 0.135;
 /** Helmet crown above the eye point (m), a little over the model's top. */
 const PILOT_CROWN_M = PILOT_HELMET_CENTER[1] + PILOT_HELMET_RADIUS_M + 0.005;
 
@@ -54,8 +53,8 @@ const VISIBLE_SAMPLES: V3[] = [
     [0, PILOT_HELMET_CENTER[1] + PILOT_HELMET_RADIUS_M, PILOT_HELMET_CENTER[2]],
     [0, PILOT_HELMET_CENTER[1], PILOT_HELMET_CENTER[2] + PILOT_HELMET_RADIUS_M],
     [0, PILOT_HELMET_CENTER[1], PILOT_HELMET_CENTER[2] - PILOT_HELMET_RADIUS_M],
-    [0.118, PILOT_HELMET_CENTER[1], PILOT_HELMET_CENTER[2]],
-    [-0.118, PILOT_HELMET_CENTER[1], PILOT_HELMET_CENTER[2]],
+    [PILOT_HELMET_HALF_WIDTH_M, PILOT_HELMET_CENTER[1], PILOT_HELMET_CENTER[2]],
+    [-PILOT_HELMET_HALF_WIDTH_M, PILOT_HELMET_CENTER[1], PILOT_HELMET_CENTER[2]],
     [0, -0.06, -0.01],
     [0.17, -0.29, -0.16],
     [-0.17, -0.29, -0.16],

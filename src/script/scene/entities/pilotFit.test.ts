@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Model } from '../models/models';
-import { PILOT_HELMET_CENTER, PILOT_HELMET_RADIUS_M, PILOT_MODEL_URL, pilotDropForBody, pilotSeatForBody, pilotSeatsForBody } from './pilotFit';
+import { PILOT_MODEL_URL, PILOT_SEAT_MODEL_URL } from './pilotFigure';
+import { PILOT_HELMET_CENTER, PILOT_HELMET_RADIUS_M, pilotDropForBody, pilotSeatForBody, pilotSeatsForBody } from './pilotFit';
+import { PILOT_CLIP_SIT } from './pilotWalk';
 
 /** A body model whose only mesh is a flat canopy roof at height y over the cockpit. */
 function roofModel(y: number, parented = false): Model {
@@ -29,21 +32,29 @@ function glbJson(path: string): { meshes: { name: string; primitives: { attribut
 }
 
 describe('pilotFit', () => {
-    it('matches the helmet in assets/pilot.glb', () => {
-        const gltf = glbJson(PILOT_MODEL_URL);
-        const helmet = gltf.meshes.find(m => m.name === 'Helmet');
-        assert.ok(helmet, 'Helmet mesh');
-        const acc = gltf.accessors[helmet.primitives[0].attributes.POSITION];
+    it('matches the helmet of the pilot sitting in assets/pilot.glb (HeadGear, Sit clip)', async () => {
+        const buf = readFileSync(PILOT_MODEL_URL);
+        const gltf = await new GLTFLoader().parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
+        const mixer = new THREE.AnimationMixer(gltf.scene);
+        mixer.clipAction(gltf.animations.find(c => c.name === PILOT_CLIP_SIT)!).play();
+        mixer.setTime(0);
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3();
+        gltf.scene.getObjectByName('HeadGear')!.traverse(o => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh && (m.material as THREE.Material).name === 'VEHICLE_PILOT_HELMET') box.expandByObject(m);
+        });
         // The dome's top is the crown the canopy fit keeps clear.
-        assert.ok(Math.abs(acc.max[1] - (PILOT_HELMET_CENTER[1] + PILOT_HELMET_RADIUS_M)) < 0.005, `crown ${acc.max[1]}`);
-        assert.ok(Math.abs((acc.min[2] + acc.max[2]) / 2 - PILOT_HELMET_CENTER[2]) < 0.02, `centre z ${(acc.min[2] + acc.max[2]) / 2}`);
+        assert.ok(Math.abs(box.max.y - (PILOT_HELMET_CENTER[1] + PILOT_HELMET_RADIUS_M)) < 0.005, `crown ${box.max.y}`);
+        assert.ok(Math.abs((box.min.z + box.max.z) / 2 - PILOT_HELMET_CENTER[2]) < 0.02, `centre z ${(box.min.z + box.max.z) / 2}`);
     });
 
-    it('names every material after a pilot palette category', () => {
-        const names = glbJson(PILOT_MODEL_URL).materials.map(m => m.name).sort();
-        assert.deepEqual(names, [
-            'VEHICLE_PILOT_GEAR', 'VEHICLE_PILOT_HELMET', 'VEHICLE_PILOT_SEAT', 'VEHICLE_PILOT_SEAT_CUSHION', 'VEHICLE_PILOT_SEAT_HANDLE', 'VEHICLE_PILOT_SKIN',
-            'VEHICLE_PILOT_SUIT', 'VEHICLE_PLANE_INTERIOR',
+    it('names every material after a pilot palette category, the seat\'s after the seat\'s', () => {
+        assert.deepEqual(glbJson(PILOT_MODEL_URL).materials.map(m => m.name).sort(), [
+            'VEHICLE_PILOT_GEAR', 'VEHICLE_PILOT_HELMET', 'VEHICLE_PILOT_SKIN', 'VEHICLE_PILOT_SUIT', 'VEHICLE_PLANE_INTERIOR',
+        ]);
+        assert.deepEqual(glbJson(PILOT_SEAT_MODEL_URL).materials.map(m => m.name).sort(), [
+            'VEHICLE_PILOT_SEAT', 'VEHICLE_PILOT_SEAT_CUSHION', 'VEHICLE_PILOT_SEAT_HANDLE',
         ]);
     });
 

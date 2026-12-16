@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { StoresRack } from '../../weapons/storesRack';
-import { PILOT_MODEL_URL, pilotSeatsForBody } from './pilotFit';
+import { pilotSeatsForBody } from './pilotFit';
+import { CockpitPilot } from './pilotFigure';
 import { FrameShift } from '../../terrain/geodesy';
 import { AudioClip } from '../../audio/audioSystem';
 import { isOverlayKeyEvent } from '../../input/overlayKeys';
@@ -129,7 +130,7 @@ export class PlayerEntity implements Entity {
     private modelLandingGear: LODHelper | undefined;
     private modelTailhook: LODHelper | undefined;
     /** Rigid seated pilots (origin at the eye point), one per crew seat: a model instance is drawn at one place per frame. */
-    private modelPilots: LODHelper[] = [];
+    private modelPilots: CockpitPilot[] = [];
     /** Where the pilots sit under this airframe's canopy (body frame); none without a canopy to sit under. */
     private pilotSeats: THREE.Vector3[] = [];
     private readonly _pilotPos = new THREE.Vector3();
@@ -403,10 +404,8 @@ export class PlayerEntity implements Entity {
         this.fx.setWingSweepSource(() => this.replayPose?.surfaces?.sweep ?? this.wingSweepUnit);
     }
 
-    private newPilotModel(): LODHelper {
-        const model = this.models.getModel(PILOT_MODEL_URL);
-        this.trackAircraftModel(model);
-        return new LODHelper(model);
+    private newPilotModel(): CockpitPilot {
+        return new CockpitPilot(this.models, undefined, model => this.trackAircraftModel(model));
     }
 
     private trackAircraftModel(model: Model): void {

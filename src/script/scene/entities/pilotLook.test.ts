@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
 import { DEFAULT_PILOT_LOOK, PILOT_LOOKS, SUIT_COLOURS, armSpreadRad, pilotLook, suitTint } from './pilotLook';
-import { PILOT_CLIP_REST, PILOT_WALK_MODEL_URL } from './pilotWalk';
+import { PILOT_MODEL_URL } from './pilotFigure';
+import { PILOT_CLIP_REST } from './pilotWalk';
 
 describe('pilotLook', () => {
     it('gives the pilots aboard green or beige suits, and heights from short to tall', () => {
@@ -44,7 +45,7 @@ describe('pilotLook', () => {
 
 describe('PilotBodySkin.setBuild', () => {
     async function skin() {
-        const buf = readFileSync(PILOT_WALK_MODEL_URL);
+        const buf = readFileSync(PILOT_MODEL_URL);
         const gltf = await new GLTFLoader().parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
         const body = gltf.scene.getObjectByName(PILOT_BODY_NODE) as THREE.Mesh;
         body.geometry = skinnableBodyGeometry(body.geometry);

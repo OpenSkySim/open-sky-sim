@@ -1,9 +1,9 @@
 /**
- * The standing, walking pilot and its gait. The figure is the seated pilot's
- * own mesh (assets/pilot.glb) with new arms, stood up in Blender: rigid head,
+ * The pilot figure's clips, and its gait. The figure (pilotFigure.ts,
+ * assets/pilot.glb) is the seated pilot stood up in Blender: rigid head,
  * gloves and boots, and the suit as one mesh skinned to them (pilotBody.ts)
  * (blender/pilot/build_walker.py -> pilot_walk.blend, exported to
- * assets/pilot_walk.glb by export_pilot_walk.py).
+ * assets/pilot.glb by export_pilot_walk.py).
  *
  * The model's origin is on the ground between the feet, +Z forward, +Y up.
  * Its clips (Idle, Walk, Run) loop and are posed, not played: PilotGait turns
@@ -11,13 +11,6 @@
  * LODHelper.poseClips, so the feet keep pace with the ground at any speed.
  */
 import { ClipPose } from '../../render/helpers';
-
-export const PILOT_WALK_MODEL_URL = 'assets/pilot_walk.glb';
-/**
- * The same figure without helmet or mask, a bare head of its own
- * (build_walker.py -- bare, blender/pilot/walker_head.py): the same parts and clips.
- */
-export const PILOT_WALK_BARE_MODEL_URL = 'assets/pilot_walk_bare.glb';
 
 export const PILOT_CLIP_IDLE = 'Idle';
 export const PILOT_CLIP_WALK = 'Walk';

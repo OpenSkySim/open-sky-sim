@@ -1,4 +1,4 @@
-"""Export the walking pilot from pilot_walk.blend to assets/pilot_walk.glb for the game.
+"""Export the pilot from pilot_walk.blend to assets/pilot.glb, the game's one pilot model.
 
 Run from the repository root after build_walker.py, which rebuilds
 pilot_walk.blend from the seated pilot in pilot.blend: edit the seated pilot,
@@ -6,7 +6,11 @@ then run both.
 
     blender -b blender/pilot/pilot_walk.blend -P blender/pilot/export_pilot_walk.py
 
-Conventions the game relies on (see src/script/scene/entities/pilotWalk.ts):
+The same figure walks, stands, sits in a chair or in a cockpit (by clip), and
+wears the helmet or not (by the parts the game shows: Scalp and Hair, or
+HeadGear). Its ejection seat is a model of its own (export_seat.py).
+
+Conventions the game relies on (see src/script/scene/entities/pilotWalk.ts and pilotFigure.ts):
 - Origin on the ground between the feet; Blender -Y forward, +Z up.
 - Parts are unparented and keyed in world space (the game flattens the node
   tree on load); each clip is an NLA track named Idle, Walk, Run, Chair, Sit or Rest on every
@@ -144,9 +148,7 @@ def thin_clips(path, thin):
         f.write(struct.pack('<II', len(js), 0x4E4F534A) + js)
         f.write(struct.pack('<II', len(out_bin), 0x004E4942) + bytes(out_bin))
 
-# pilot_walk.blend -> assets/pilot_walk.glb; the bare-headed pilot_walk_bare.blend -> assets/pilot_walk_bare.glb.
-name = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
-out = os.path.join(os.getcwd(), 'assets', name + '.glb')
+out = os.path.join(os.getcwd(), 'assets', 'pilot.glb')
 bpy.ops.export_scene.gltf(
     filepath=out,
     export_format='GLB',

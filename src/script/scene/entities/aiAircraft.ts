@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { StoresRack } from '../../weapons/storesRack';
-import { PILOT_MODEL_URL, pilotSeatsForBody } from './pilotFit';
+import { pilotSeatsForBody } from './pilotFit';
+import { CockpitPilot, cockpitLook } from './pilotFigure';
 import { FrameShift } from '../../terrain/geodesy';
 import { Palette } from '../../config/palettes/palette';
 import { CanvasPainter } from '../../render/screen/canvasPainter';
@@ -84,7 +85,7 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
     private modelShadow!: LODHelper;
     private modelLandingGear: LODHelper | undefined;
     /** Rigid seated pilots (origin at the eye point), one per crew seat: a model instance is drawn at one place per frame. */
-    private modelPilots: LODHelper[] = [];
+    private modelPilots: CockpitPilot[] = [];
     /** Where the pilots sit under this airframe's canopy (body frame); none without a canopy to sit under. */
     private pilotSeats: THREE.Vector3[] = [];
     private readonly _pilotPos = new THREE.Vector3();
@@ -211,8 +212,11 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
         this.enabled = true;
     }
 
-    private newPilotModel(): LODHelper {
-        return new LODHelper(this.models.getModel(PILOT_MODEL_URL));
+    /** A pilot for the next seat: each aircraft's crew of their own looks, picked by its id. */
+    private newPilotModel(): CockpitPilot {
+        let n = this.modelPilots.length;
+        for (let i = 0; i < this.simId.length; i++) n = (n * 31 + this.simId.charCodeAt(i)) | 0;
+        return new CockpitPilot(this.models, cockpitLook(n));
     }
 
     private buildFromDef(def: FlyableAircraftDef): void {

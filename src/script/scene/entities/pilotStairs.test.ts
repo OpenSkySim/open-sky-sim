@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { LegParts, SizedFootPlacer, solveLeg, stairShare, stairSpeedScale, stairStrideScale, STAIR_STRIDE_M } from './pilotStairs';
-import { PilotGait, PILOT_CLIP_WALK, PILOT_WALK_MODEL_URL, PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M } from './pilotWalk';
+import { PILOT_MODEL_URL } from './pilotFigure';
+import { PilotGait, PILOT_CLIP_WALK, PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M } from './pilotWalk';
 
 /**
  * The walker (assets/pilot_walk.glb) walked `dir` (1 up, -1 down) along +Z over a stair of `tread`
@@ -16,7 +17,7 @@ import { PilotGait, PILOT_CLIP_WALK, PILOT_WALK_MODEL_URL, PILOT_WALK_SPEED_MPS,
  */
 /** A figure `size` times as built walking a stair: its feet in the world are the model's times `size`. */
 async function walkStair(dir: 1 | -1, tread: number, riser: number, size = 1) {
-    const buf = readFileSync(PILOT_WALK_MODEL_URL);
+    const buf = readFileSync(PILOT_MODEL_URL);
     const gltf = await new GLTFLoader().parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
     const part = (n: string) => [gltf.scene.getObjectByName(n)!];
     const legs: LegParts[] = ['L', 'R'].map(s => ({ thigh: part('Thigh' + s), shin: part('Shin' + s), foot: part('Foot' + s) }));

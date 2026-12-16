@@ -1,20 +1,19 @@
-"""Build the standing, walking pilot (blender/pilot/pilot_walk.blend) from pilot.blend.
+"""Build the game's one pilot (blender/pilot/pilot_walk.blend) from pilot.blend.
 
-Run from the repository root, then export with export_pilot_walk.py:
+Run from the repository root, then export with export_pilot_walk.py (to assets/pilot.glb):
 
     blender -b blender/pilot/pilot.blend -P blender/pilot/build_walker.py
     blender -b blender/pilot/pilot_walk.blend -P blender/pilot/export_pilot_walk.py
 
-The bare-headed variant (no helmet or mask: a head of its own, walker_head.py)
-is built with "-- bare" into pilot_walk_bare.blend, exported the same way to
-assets/pilot_walk_bare.glb:
+One figure for every use: it walks and stands, sits in a chair, and sits in a
+cockpit (the Sit clip, in the seated pilot's frame; its ejection seat is
+exported on its own by export_seat.py). Its head (walker_head.py's) comes in
+parts that follow the Head bone (HEAD_FOLLOWERS): the game shows the scalp and
+hair bare-headed, or the helmet, its lining, the mask and the hose.
 
-    blender -b blender/pilot/pilot.blend -P blender/pilot/build_walker.py -- bare
-    blender -b blender/pilot/pilot_walk_bare.blend -P blender/pilot/export_pilot_walk.py
-
-The walking pilot wears the seated pilot's helmet, mask and boots (Helmet, Face,
-MaskHose, PaddingGlovesBoots), stood up, over the bare variant's head (the same
-face, without its hair; the seated face shell goes), and a suit and gloves of its own
+The helmet, mask and boots are the seated pilot's (Helmet, Face,
+MaskHose, PaddingGlovesBoots), stood up, the helmet over the bare head (the
+seated face shell goes), and the suit and gloves are its own
 (walker_body.py): the suit one closed, symmetric low-poly mesh, modelled
 standing. pilot.blend is left as it is;
 the result is saved as pilot_walk.blend.
@@ -63,9 +62,7 @@ from walker_body import (  # noqa: E402
 from walker_head import bare_head_faces  # noqa: E402
 
 FPS = 24
-# "-- bare": the variant without helmet or mask, with a bare head of its own (walker_head.py).
-BARE = 'bare' in (sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [])
-OUT_BLEND = os.path.join(os.getcwd(), 'blender', 'pilot', 'pilot_walk_bare.blend' if BARE else 'pilot_walk.blend')
+OUT_BLEND = os.path.join(os.getcwd(), 'blender', 'pilot', 'pilot_walk.blend')
 
 # Moved rigidly with a bone (head, gloves, boots); the walker's suit is its own (walker_body.py).
 RIGID_OBJECTS = ('Helmet', 'Face', 'MaskHose', 'PaddingGlovesBoots')
@@ -75,6 +72,11 @@ SUIT_MATERIAL = 'VEHICLE_PILOT_SUIT'
 # keep in step with PILOT_BONES in src/script/scene/entities/pilotBody.ts.
 BONES = ('Pelvis', 'Torso', 'Head', 'UpperArmL', 'ForearmL', 'UpperArmR', 'ForearmR',
          'ThighL', 'ShinL', 'FootL', 'ThighR', 'ShinR', 'FootR')
+# Parts that move exactly as the Head does, shown or hidden by the game as the pilot wears the helmet
+# or not (keep in step with pilotFigure.ts): the scalp the helmet covers and the hair (bare-headed),
+# and the helmet with its lining, the mask and the hose (helmeted). The Head itself, the face, shows
+# either way.
+HEAD_FOLLOWERS = ('Scalp', 'Hair', 'HeadGear')
 
 # ---- 1. Skeleton -------------------------------------------------------------
 
@@ -309,75 +311,76 @@ def stand_neck(bm, names):
     return throat
 
 
-def bare_head(bm, names, throat):
-    """The bare variant's head: of the seated head only the throat stays; the helmet, mask and face
-    shell go, and the head of walker_head.py takes their place. names gains its materials."""
-    keep = set(throat)
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f not in keep], context='FACES')
-    add_bare_head(bm, names)
-
-
-# The walker's helmet against the seated pilot's (helmeted_head).
+# The walker's helmet against the seated pilot's (head_parts).
 HELMET_SCALE = 1.15
 # The helmet's lining (helmet_lining): its inside this far off the head (m), so it rests on it.
 LINING_OFF_HEAD_M = 0.003
 
 
-def helmeted_head(bm, names, throat):
-    """The helmeted variant's head: the bare variant's head, the same face, under the seated
-    pilot's helmet, mask and hose. Only the seated face shell (its skin, but the throat) goes."""
+def faces_bm(faces):
+    """A mesh of (corners, material name) faces, welded and cut into mirrored triangles; and its
+    material names, in material index order."""
+    names = sorted({m for _c, m in faces})
+    bm = bmesh.new()
+    for corners, mat in faces:
+        f = bm.faces.new([bm.verts.new(c) for c in corners])
+        f.material_index = names.index(mat)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    triangulate_mirrored(bm)
+    return bm, names
+
+
+def head_parts(bm, names, throat):
+    """The Head bone's four parts, from the seated head in bm (the Head part's frame): returns
+    {part name: (bmesh, material names)}.
+
+    - Head: the face, throat, ears, eyes and the rest of walker_head.py's head that shows with the
+      helmet on or off.
+    - Scalp: that head's faces the helmet hides, every corner of them behind its shell seen from the
+      head's middle: shown bare-headed.
+    - Hair: the hair, standing off the skull: shown bare-headed.
+    - HeadGear: the seated pilot's helmet HELMET_SCALE times its size, lined inside down to the head,
+      and the mask and hose, which stay on the face."""
+    def key(c):
+        return tuple(round(x, 6) for x in c)
     skin = names.index('VEHICLE_PILOT_SKIN')
-    keep = set(throat)
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index == skin and f not in keep],
-                     context='FACES')
-    # The helmet (and its padding) HELMET_SCALE times the seated one's size, about its own centre;
-    # the mask and hose stay on the face.
     gear = names.index('VEHICLE_PILOT_GEAR')
-    held = {v for f in bm.faces if f.material_index == gear or f in keep for v in f.verts}
-    shell = {v for f in bm.faces if f.material_index != gear and f not in keep for v in f.verts} - held
+    head_faces = [([v.co.copy() for v in f.verts], 'VEHICLE_PILOT_SKIN') for f in throat]
+    # The gear: the seated head without its face (the throat is the Head's).
+    keep = set(throat)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index == skin], context='FACES')
+    shell = {v for f in bm.faces if f.material_index != gear for v in f.verts} \
+        - {v for f in bm.faces if f.material_index == gear for v in f.verts}
     lo = Vector([min(v.co[i] for v in shell) for i in range(3)])
     hi = Vector([max(v.co[i] for v in shell) for i in range(3)])
     mid = (lo + hi) / 2
     for v in shell:
         v.co = mid + (v.co - mid) * HELMET_SCALE
-    # No hair (nor the crown under it): all above the helmet's rim, and it pokes through the helmet.
-    add_bare_head(bm, names, hair=False)
     helmet_lining(bm, names)
-    drop_under_helmet(bm, names)
-
-
-def drop_under_helmet(bm, names):
-    """Delete the head's faces the helmet hides: those whose every corner, seen from the head's middle,
-    is behind the helmet's shell (and so under its lining). Through the face opening, and below the
-    rim, the head stays."""
+    triangulate_mirrored(bm)
+    del keep
+    # The bare head: without hair (and the crown under it), and the hair, which replaces that crown.
+    bald = bare_head_faces(False)
+    bald_keys = {frozenset(key(c) for c in corners) for corners, _m in bald}
+    hair = [(c, m) for c, m in bare_head_faces(True) if frozenset(key(x) for x in c) not in bald_keys]
+    # What of the head the helmet hides.
     helmet = names.index('VEHICLE_PILOT_HELMET')
-    head_mats = {names.index(m) for m in ('VEHICLE_PILOT_SKIN', 'VEHICLE_PLANE_INTERIOR', 'VEHICLE_PILOT_HELMET')
-                 if m in names}
-    shell = [f for f in bm.faces if f.material_index == helmet]
-    shell_verts = {v for f in shell for v in f.verts}
     bm.verts.index_update()
-    tree = BVHTree.FromPolygons([v.co.copy() for v in bm.verts], [[v.index for v in f.verts] for f in shell])
+    shell_faces = [f for f in bm.faces if f.material_index == helmet]
+    tree = BVHTree.FromPolygons([v.co.copy() for v in bm.verts], [[v.index for v in f.verts] for f in shell_faces])
+    shell_verts = {v for f in shell_faces for v in f.verts}
     lo = Vector([min(v.co[i] for v in shell_verts) for i in range(3)])
     hi = Vector([max(v.co[i] for v in shell_verts) for i in range(3)])
     middle = (lo + hi) / 2
-    # The lining sits on the head: its corners are not the head's. Neither are the shell's, the band's,
-    # the mask's or the throat's (below the rim, which the test below keeps anyway).
-    lining = {v for f in bm.faces if f.material_index == names.index('VEHICLE_PLANE_INTERIOR')
-              and any(v in shell_verts for v in f.verts) for v in f.verts}
-    covered = {}
 
-    def hidden(v):
-        if v not in covered:
-            out = v.co - middle
-            hit = tree.ray_cast(middle, out.normalized(), 1.0)[0]
-            covered[v] = hit is not None and (hit - middle).length > out.length
-        return covered[v]
-    gone = [f for f in bm.faces if f.material_index in head_mats and f.material_index != helmet
-            and not any(v in shell_verts or v in lining for v in f.verts)
-            and all(hidden(v) for v in f.verts)]
-    bmesh.ops.delete(bm, geom=gone, context='FACES_ONLY')
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-    print('under the helmet: dropped', len(gone), 'faces')
+    def hidden(c):
+        out = c - middle
+        hit = tree.ray_cast(middle, out.normalized(), 1.0)[0]
+        return hit is not None and (hit - middle).length > out.length
+    scalp, face = [], list(head_faces)
+    for corners, mat in bald:
+        (scalp if all(hidden(c) for c in corners) else face).append((corners, mat))
+    return {'Head': faces_bm(face), 'Scalp': faces_bm(scalp), 'Hair': faces_bm(hair), 'HeadGear': (bm, names)}
 
 
 def helmet_lining(bm, names):
@@ -422,17 +425,6 @@ def helmet_lining(bm, names):
             a, b = loop.vert, loop.link_loop_next.vert
             band = bm.faces.new([b, a, inner[a], inner[b]])
             band.material_index = pad
-
-
-def add_bare_head(bm, names, hair=True):
-    """walker_head.py's head into the Head part's mesh; names gains its materials."""
-    for corners, mat in bare_head_faces(hair):
-        if mat not in names:
-            names.append(mat)
-        f = bm.faces.new([bm.verts.new(c) for c in corners])
-        f.material_index = names.index(mat)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
-    triangulate_mirrored(bm)
 
 
 def triangulate_mirrored(bm):
@@ -520,10 +512,8 @@ def build_parts(collection, xf, joints):
             bm.transform(tr(-pivots[bone]) @ to_standing)
             if bone == 'Head':
                 throat = stand_neck(bm, names)
-                if BARE:
-                    bare_head(bm, names, throat)
-                else:
-                    helmeted_head(bm, names, throat)
+                pieces_of_head = head_parts(bm, names, throat)
+                bm, names = pieces_of_head['Head']
         else:
             names = [SUIT_MATERIAL]
             bm.faces.new([bm.verts.new(c) for c in ((0, 0, 0), (0.001, 0, 0), (0, 0.001, 0))])
@@ -542,6 +532,24 @@ def build_parts(collection, xf, joints):
         # The part's world matrix that puts it back where it sat: the skin's bind pose.
         seated_matrix[bone] = to_standing.inverted() @ tr(pivots[bone])
         ob['sit_matrix'] = [x for row in seated_matrix[bone] for x in row]
+    # The Head's followers: its frame, its pivot, its Sit matrix.
+    for name in HEAD_FOLLOWERS:
+        fbm, fnames = pieces_of_head[name]
+        me = bpy.data.meshes.new(name)
+        fbm.to_mesh(me)
+        fbm.free()
+        for n in fnames:
+            me.materials.append(bpy.data.materials[n])
+        me.validate()
+        me.update()
+        ob = bpy.data.objects.new(name, me)
+        ob.rotation_mode = 'QUATERNION'
+        ob.location = pivots['Head']
+        collection.objects.link(ob)
+        parts[name] = ob
+        pivots[name] = pivots['Head']
+        seated_matrix[name] = seated_matrix['Head']
+        ob['sit_matrix'] = parts['Head']['sit_matrix']
     return parts, pivots, seated_matrix
 
 
@@ -988,7 +996,8 @@ def key_clips(parts, rig, seated_matrix, pivots):
             m = (seated_matrix if clip == SIT_CLIP else rest if clip == REST_CLIP
                  else seated(f / frames) if seated else rig.grounded(pose(f / frames)))
             for name, ob in parts.items():
-                loc, rot, _ = m[name].decompose()
+                # The Head's followers move as it does.
+                loc, rot, _ = (m[name] if name in m else m['Head']).decompose()
                 ob.location = loc
                 ob.rotation_quaternion = rot
                 ob.keyframe_insert('location', frame=f)

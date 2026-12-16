@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Palette, PaletteCategory } from '../../config/palettes/palette';
+import { Palette } from '../../config/palettes/palette';
 import { ClipPose, LODHelper } from '../../render/helpers';
 import { CanvasPainter } from '../../render/screen/canvasPainter';
 import { FrameShift } from '../../terrain/geodesy';
@@ -7,43 +7,16 @@ import { Entity } from '../entity';
 import { Model, ModelManager } from '../models/models';
 import { Scene, SceneLayers } from '../scene';
 import { updateUniforms } from '../utils';
-import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
+import { PilotFigure, partBone } from './pilotFigure';
 import { ARM_LIMITS, ClipPoseKeeper, LEG_LIMITS, LimbParts, limitLimbParts } from './pilotJoints';
-import { DEFAULT_PILOT_LOOK, PilotLook, armSpreadRad, suitTint } from './pilotLook';
+import { DEFAULT_PILOT_LOOK, PilotLook, armSpreadRad } from './pilotLook';
 import { FootGround, LegParts, SizedFootPlacer, stairShare, stairSpeedScale, stairStrideScale } from './pilotStairs';
 import {
-    PILOT_CHAIR_CYCLE_S, PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS,
-    PILOT_WALK_BARE_MODEL_URL,
-    PILOT_WALK_MODEL_URL,
+    PILOT_CHAIR_CYCLE_S, PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS,
     PILOT_WALK_SPEED_MPS, PilotGait,
 } from './pilotWalk';
 
 const UP = new THREE.Vector3(0, 1, 0);
-
-/** A loaded figure's suit, skinnable, and the parts that are its bones. */
-interface FigureSkin {
-    body: PilotBodySkin;
-    bones: THREE.Object3D[];
-}
-/**
- * Per model, made once: the suit's geometry is bent in place, so a figure
- * shown again (the helmet back on) must not be made skinnable from a bent copy.
- */
-const skins = new WeakMap<Model, FigureSkin | null>();
-
-function skinFigure(url: string, meshes: THREE.Object3D[], clips: THREE.AnimationClip[]): FigureSkin | null {
-    const node = (o: THREE.Object3D) => (o.userData.animNode as string | undefined) ?? o.name;
-    const body = meshes.find(o => node(o) === PILOT_BODY_NODE) as THREE.Mesh | undefined;
-    const rest = clips.find(c => c.name === PILOT_CLIP_REST);
-    const bones = PILOT_BONES.map(name => meshes.find(o => node(o) === name));
-    const bind = rest ? PILOT_BONES.map(name => clipNodeMatrix(rest, name)) : [];
-    if (!body || bones.some(b => !b) || bind.length !== PILOT_BONES.length || bind.some(m => !m)) {
-        console.error('pilot walker: no skinnable Body in', url);
-        return null;
-    }
-    body.geometry = skinnableBodyGeometry(body.geometry);
-    return { body: new PilotBodySkin(body.geometry, bind as THREE.Matrix4[]), bones: bones as THREE.Object3D[] };
-}
 
 /**
  * The pilot on foot, drawn: the walking figure (pilotWalk.ts) at a ground
@@ -156,15 +129,13 @@ export class PilotWalkerEntity implements Entity {
     }
     /** Under the ship's artificial light, not the sun's (see set indoors). */
     private _indoors = false;
-    private model: Model | undefined;
-
-    /** Made once the model is in: its clips come with it, and the helper makes its actions from them. */
+    /** The figure (pilotFigure.ts): the one pilot model, this walker's own. */
+    private figure: PilotFigure | undefined;
+    /** The figure's helper, once its model is in. */
     private lod: LODHelper | undefined;
+    /** The latest load's token (see load). */
+    private loading: object | undefined;
     private gait: PilotGait | undefined;
-    /** The suit, bent to the parts' pose (pilotBody.ts), and the parts that are its bones. */
-    private body: PilotBodySkin | undefined;
-    private bones: THREE.Object3D[] = [];
-    private readonly boneMatrices = PILOT_BONES.map(() => new THREE.Matrix4());
     private readonly quaternion = new THREE.Quaternion();
     private readonly scale = new THREE.Vector3(1, 1, 1);
     private _helmet: boolean;
@@ -180,8 +151,6 @@ export class PilotWalkerEntity implements Entity {
     private turnRate = 0;
     /** Each arm's parts (upper arm, forearm), left then right, spread out about the shoulder for a heavier build. */
     private arms: THREE.Object3D[][] = [];
-    /** The model asked for last: a model loading for an earlier choice is dropped when it comes. */
-    private url = '';
 
     constructor(private readonly models: ModelManager, helmet = true, look: PilotLook = DEFAULT_PILOT_LOOK) {
         this._helmet = helmet;
@@ -190,7 +159,7 @@ export class PilotWalkerEntity implements Entity {
         this.load();
     }
 
-    /** Their size, build and suit (pilotLook.ts): the figure is reloaded for a new suit or build. */
+    /** Their size, build and suit (pilotLook.ts): a figure of the new suit and build takes this one's place. */
     set look(look: PilotLook) {
         if (look === this._look) return;
         this._look = look;
@@ -214,11 +183,11 @@ export class PilotWalkerEntity implements Entity {
         if (this.seated) this.chairTime = Math.random() * PILOT_CHAIR_CYCLE_S;
     }
 
-    /** Helmet and mask on, or the bare-headed figure: the same parts and clips, so the gait carries on. */
+    /** Helmet and mask on, or bare-headed: the same figure, its head's parts shown or hidden. */
     set helmet(helmet: boolean) {
         if (helmet === this._helmet) return;
         this._helmet = helmet;
-        this.load();
+        if (this.figure) this.figure.helmet = helmet;
     }
 
     get helmet(): boolean {
@@ -232,7 +201,7 @@ export class PilotWalkerEntity implements Entity {
     set xray(on: boolean) {
         if (on === this._xray) return;
         this._xray = on;
-        const copies = this.model && xrays.get(this.model);
+        const copies = this.figure?.model && xrays.get(this.figure.model);
         for (const c of copies ?? []) c.visible = on;
     }
 
@@ -241,59 +210,53 @@ export class PilotWalkerEntity implements Entity {
     }
 
     private load(): void {
-        const url = this._helmet ? PILOT_WALK_MODEL_URL : PILOT_WALK_BARE_MODEL_URL;
-        this.url = url;
-        // The listener runs at once when the model is already cached.
-        this.models.getModel(url, (_url, model) => {
-            if (url !== this.url) return;
-            const models = this.models;
-            // The figure shown until now goes back to the sun's light, as it was loaded.
-            if (this.model && this.model !== model && this._indoors) models.setInterior(this.model, false);
-            const lod = new LODHelper(model, undefined, { namedClips: true });
-            this.lod = lod;
-            this.model = model;
-            if (this._indoors) models.setInterior(model, true);
-            // Both figures have the same clips: the gait (its phase) carries on across a change.
-            this.gait ??= new PilotGait({
-                idle: lod.clipDuration(PILOT_CLIP_IDLE),
-                walk: lod.clipDuration(PILOT_CLIP_WALK),
-                run: lod.clipDuration(PILOT_CLIP_RUN),
-            });
-            let skin = skins.get(model);
-            if (skin === undefined) {
-                skin = skinFigure(url, model.lod[0]?.volumes ?? [], model.animations);
-                skins.set(model, skin);
-            }
-            this.body = skin?.body;
-            this.bones = skin?.bones ?? [];
-            // The model is this walker's own (its parts cloned): its suit and build are theirs alone.
-            const look = this._look;
-            if (look.suit !== DEFAULT_PILOT_LOOK.suit) models.tintModel(model, PaletteCategory.VEHICLE_PILOT_SUIT, suitTint(look.suit));
-            this.body?.setBuild(look.girth);
-            this.legs = legParts(model);
-            this.limbs = limbParts(model);
-            this.upper = upperBodyParts(model);
-            this.waist = this.upper.find(o => partBone(o) === 'Torso');
-            this.arms = ['L', 'R'].map(side => this.upper.filter(o => partBone(o) === 'UpperArm' + side || partBone(o) === 'Forearm' + side));
-            this.keeper = new ClipPoseKeeper([...new Set([...this.limbs.flatMap(l => [...l.upper, ...l.lower, ...l.end]), ...this.upper])]);
-            let copies = xrays.get(model);
-            if (copies === undefined) {
-                copies = addXray(model, models.xrayMaterial());
-                xrays.set(model, copies);
-            }
-            for (const c of copies) c.visible = this._xray;
+        // The figure asked for last: one loading for an earlier look is dropped when it comes
+        // (a cached model calls back at once, from inside the constructor).
+        const token = {};
+        this.loading = token;
+        new PilotFigure(this.models, this._look, this._helmet, f => {
+            if (this.loading === token) this.adopt(f);
         });
+    }
+
+    /** The figure in, drawn from now on: its parts found, its outline made. */
+    private adopt(figure: PilotFigure): void {
+        const lod = figure.lod, model = figure.model;
+        if (!lod || !model) return;
+        // The figure shown until now goes back to the sun's light, as it was loaded.
+        if (this.figure) this.figure.indoors = false;
+        this.figure = figure;
+        this.lod = lod;
+        figure.helmet = this._helmet;
+        figure.indoors = this._indoors;
+        // Every figure has the same clips: the gait (its phase) carries on across a change.
+        this.gait ??= new PilotGait({
+            idle: lod.clipDuration(PILOT_CLIP_IDLE),
+            walk: lod.clipDuration(PILOT_CLIP_WALK),
+            run: lod.clipDuration(PILOT_CLIP_RUN),
+        });
+        this.legs = legParts(model);
+        this.limbs = limbParts(model);
+        this.upper = upperBodyParts(model);
+        this.waist = this.upper.find(o => partBone(o) === 'Torso');
+        this.arms = ['L', 'R'].map(side => this.upper.filter(o => partBone(o) === 'UpperArm' + side || partBone(o) === 'Forearm' + side));
+        this.keeper = new ClipPoseKeeper([...new Set([...this.limbs.flatMap(l => [...l.upper, ...l.lower, ...l.end]), ...this.upper])]);
+        let copies = xrays.get(model);
+        if (copies === undefined) {
+            copies = addXray(model, this.models.xrayMaterial());
+            xrays.set(model, copies);
+        }
+        for (const c of copies) c.visible = this._xray;
     }
 
     /**
      * Indoors the figure is lit by the lamps, as the rooms are, day or night;
-     * out on the deck by the sun again. Its materials are the model's own,
-     * shared by nothing else, so they are switched in place.
+     * out on the deck by the sun again (pilotFigure.ts).
      */
     set indoors(indoors: boolean) {
         if (indoors === this._indoors) return;
         this._indoors = indoors;
-        if (this.model) this.models.setInterior(this.model, indoors);
+        if (this.figure) this.figure.indoors = indoors;
     }
 
     get indoors(): boolean {
@@ -325,13 +288,7 @@ export class PilotWalkerEntity implements Entity {
             this.spreadArms(armSpreadRad(this._look.girth));
             if (sat === 0) this.lean(this.feet.lean);
             this.keeper?.end();
-            if (this.body) {
-                for (let i = 0; i < this.bones.length; i++) {
-                    this.bones[i].updateMatrix();
-                    this.boneMatrices[i].copy(this.bones[i].matrix);
-                }
-                this.body.update(this.boneMatrices);
-            }
+            this.figure?.skin();
         }
     }
 
@@ -420,11 +377,6 @@ const _leanQ = new THREE.Quaternion();
 const _leanAxis = new THREE.Vector3(1, 0, 0);
 /** An arm spreads about the model's +Z: down (-Y) swings towards +X. */
 const _spreadAxis = new THREE.Vector3(0, 0, 1);
-
-/** The bone a part moves with. */
-function partBone(o: THREE.Object3D): string {
-    return (o.userData.animNode as string | undefined) ?? o.name;
-}
 
 /** The meshes of the upper body, waist up: torso, head, both arms. */
 function upperBodyParts(model: Model): THREE.Object3D[] {

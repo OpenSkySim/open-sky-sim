@@ -4,13 +4,16 @@ import { describe, it } from 'node:test';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
-import { PILOT_MODEL_URL } from './pilotFit';
+import { ModelManager } from '../models/models';
+import {
+    CockpitPilot, PILOT_BARE_HEAD_NODES, PILOT_HELMET_NODES, PILOT_MODEL_URL, PILOT_SEAT_MODEL_URL, PilotFigure, partBone,
+} from './pilotFigure';
 import {
     CHAIR_ARMREST_HALF_LENGTH_M, CHAIR_ARMREST_HALF_WIDTH_M, CHAIR_ARMREST_TOP_M, CHAIR_ARMREST_X_M, CHAIR_BACK_BEHIND_M,
     CHAIR_BACK_HEIGHT_M, CHAIR_BACK_LEAN_M, CHAIR_SEAT_TOP_M, SEAT_HIPS_BACK_M,
 } from './pilotSeats';
 import {
-    PILOT_CHAIR_CYCLE_S, PILOT_CHAIR_POSE_S, PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_SIT, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS, PILOT_WALK_MODEL_URL,
+    PILOT_CHAIR_CYCLE_S, PILOT_CHAIR_POSE_S, PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_SIT, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS,
     PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M, PilotGait, TURN_STEP_WEIGHT, pilotGaitWeights,
 } from './pilotWalk';
 
@@ -74,8 +77,11 @@ describe('PilotGait', () => {
     });
 });
 
-describe('assets/pilot_walk.glb', () => {
-    async function load(url = PILOT_WALK_MODEL_URL) {
+/** The Head's followers (build_walker.py HEAD_FOLLOWERS): parts that move as the Head does. */
+const HEAD_FOLLOWERS = [...PILOT_HELMET_NODES, ...PILOT_BARE_HEAD_NODES];
+
+describe('assets/pilot.glb', () => {
+    async function load(url = PILOT_MODEL_URL) {
         const buf = readFileSync(url);
         const data = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
         return new GLTFLoader().parseAsync(data, '');
@@ -104,7 +110,7 @@ describe('assets/pilot_walk.glb', () => {
     it('has its clips, each moving every part but the skinned Body', async () => {
         const gltf = await load();
         const parts = gltf.scene.children.map(c => c.name).filter(n => n !== PILOT_BODY_NODE).sort();
-        assert.deepEqual(parts, [...PILOT_BONES].sort());
+        assert.deepEqual(parts, [...PILOT_BONES, ...HEAD_FOLLOWERS].sort());
         for (const name of [PILOT_CLIP_REST, PILOT_CLIP_IDLE, PILOT_CLIP_WALK, PILOT_CLIP_RUN, PILOT_CLIP_SIT]) {
             const clip = gltf.animations.find(c => c.name === name);
             assert.ok(clip, name);
@@ -365,33 +371,130 @@ describe('assets/pilot_walk.glb', () => {
         }
     });
 
-    it('sits as the seated pilot (assets/pilot.glb): mask, hose and boots exactly', async () => {
-        const worldVerts = (root: THREE.Object3D, keep: (o: THREE.Object3D, v: THREE.Vector3) => boolean) => {
-            root.updateMatrixWorld(true);
-            const out: THREE.Vector3[] = [];
-            root.traverse(o => {
-                if (!(o instanceof THREE.Mesh)) return;
-                const pos = o.geometry.getAttribute('position');
-                for (let i = 0; i < pos.count; i++) {
-                    const v = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
-                    if (keep(o, v)) out.push(v);
+    it('moves the helmet, mask, scalp and hair exactly as the head, in every clip', async () => {
+        const gltf = await load();
+        for (const clip of gltf.animations) {
+            const track = (node: string, what: string) => clip.tracks.find(t => t.name === `${node}.${what}`);
+            for (const follower of HEAD_FOLLOWERS) {
+                for (const what of ['position', 'quaternion']) {
+                    const head = track('Head', what), other = track(follower, what);
+                    assert.ok(head && other, `${clip.name}: ${follower}.${what}`);
+                    assert.deepEqual([...other.times], [...head.times], `${clip.name}: ${follower}.${what} times`);
+                    assert.deepEqual([...other.values], [...head.values], `${clip.name}: ${follower}.${what}`);
                 }
-            });
-            return out;
-        };
-        const seated = await load(PILOT_MODEL_URL);
-        // The mask and hose, and the boots: the walker's face is the bare variant's and its helmet
-        // larger (build_walker.py helmeted_head), its suit and gloves its own.
-        const HEAD = new Set(['MaskHose']);
-        const want = worldVerts(seated.scene, (o, v) => HEAD.has(o.name)
-            || (o.name === 'PaddingGlovesBoots' && v.y < -0.85));
-        const { gltf, pose } = await walker();
-        pose(PILOT_CLIP_SIT, 0);
-        const got = worldVerts(gltf.scene, o => o.name !== PILOT_BODY_NODE);
-        assert.ok(want.length >= 40, `${want.length} seated mask, hose and boot vertices`);
-        for (const v of want) {
-            const d = Math.min(...got.map(g => g.distanceTo(v)));
-            assert.ok(d < 1e-4, `seated vertex ${v.toArray()} is ${d} m from the sitting walker`);
+            }
         }
+    });
+
+    it('hides the scalp under the helmet: every corner of it behind the helmet\'s shell, seen from the head', async () => {
+        const gltf = await load();
+        gltf.scene.updateMatrixWorld(true);
+        const shell: THREE.Mesh[] = [];
+        gltf.scene.getObjectByName('HeadGear')!.traverse(o => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh && (m.material as THREE.Material).name === 'VEHICLE_PILOT_HELMET') shell.push(m);
+        });
+        for (const m of shell) (m.material as THREE.Material).side = THREE.DoubleSide;
+        const middle = new THREE.Box3();
+        for (const m of shell) middle.expandByObject(m);
+        const centre = middle.getCenter(new THREE.Vector3());
+        const scalp = gltf.scene.getObjectByName('Scalp') as THREE.Mesh;
+        const pos = scalp.geometry.getAttribute('position');
+        assert.ok(pos.count > 0, 'a scalp');
+        const ray = new THREE.Raycaster();
+        for (let i = 0; i < pos.count; i++) {
+            const v = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(scalp.matrixWorld);
+            const out = v.clone().sub(centre);
+            ray.set(centre, out.clone().normalize());
+            const hit = ray.intersectObjects(shell, false)[0];
+            assert.ok(hit && hit.distance > out.length(), `scalp corner ${v.toArray()} not under the helmet`);
+        }
+    });
+
+    it('sits in its ejection seat: only the seat of the trousers sinks into the cushion, the back clear of the seat\'s', async () => {
+        const { body, pose } = await walker();
+        pose(PILOT_CLIP_SIT, 0);
+        const seat = await load(PILOT_SEAT_MODEL_URL);
+        seat.scene.updateMatrixWorld(true);
+        const meshes: THREE.Mesh[] = [];
+        seat.scene.traverse(o => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh) return;
+            (m.material as THREE.Material).side = THREE.DoubleSide;
+            meshes.push(m);
+        });
+        const ray = new THREE.Raycaster();
+        const dirs = [new THREE.Vector3(1, 0.01, 0.02), new THREE.Vector3(-0.02, 1, 0.01), new THREE.Vector3(0.01, -0.03, 1)]
+            .map(d => d.normalize());
+        const pos = body.geometry.getAttribute('position');
+        let inside = 0;
+        for (let i = 0; i < pos.count; i++) {
+            const v = new THREE.Vector3().fromBufferAttribute(pos, i);
+            // Inside a closed piece of the seat: an odd number of crossings out of it, by most of three rays.
+            const odd = dirs.filter(d => { ray.set(v, d); return ray.intersectObjects(meshes, false).length % 2 === 1; }).length;
+            if (odd < 2) continue;
+            inside++;
+            // The cushion's under the hips, well below the eye point; the back is clear.
+            assert.ok(v.y < -0.75, `suit at ${v.toArray()} inside the seat`);
+        }
+        assert.ok(inside < 0.06 * pos.count, `${inside} of ${pos.count} suit corners in the seat`);
+    });
+});
+
+/** A model as the game's ModelManager loads it: the meshes flattened out of the glTF, a node's several meshes keeping its name. */
+async function gameModel(url: string) {
+    const buf = readFileSync(url);
+    const gltf = await new GLTFLoader().parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
+    gltf.scene.updateMatrixWorld(true);
+    const volumes: THREE.Object3D[] = [];
+    gltf.scene.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        if (m.parent && m.parent !== gltf.scene && m.parent.name !== m.name) m.userData.animNode = m.parent.name;
+        m.matrix.copy(m.matrixWorld);
+        m.matrix.decompose(m.position, m.quaternion, m.scale);
+        volumes.push(m);
+    });
+    for (const v of volumes) gltf.scene.add(v);
+    return { lod: [{ flats: [], volumes }], animations: gltf.animations, maxSize: 2, center: new THREE.Vector3() };
+}
+
+/** Just enough of ModelManager for a figure: models loaded (once, then at once), tints and lights ignored. */
+async function fakeModels(): Promise<ModelManager> {
+    const cache = new Map([[PILOT_MODEL_URL, await gameModel(PILOT_MODEL_URL)], [PILOT_SEAT_MODEL_URL, await gameModel(PILOT_SEAT_MODEL_URL)]]);
+    return {
+        getModel: (url: string, listener?: (url: string, model: unknown) => void) => {
+            const model = cache.get(url)!;
+            listener?.(url, model);
+            return model;
+        },
+        tintModel: () => { },
+        setInterior: () => { },
+    } as unknown as ModelManager;
+}
+
+describe('PilotFigure', () => {
+    it('wears the helmet or goes bare-headed by showing its head\'s parts, the same model', async () => {
+        const figure = new PilotFigure(await fakeModels(), undefined, false);
+        const model = figure.model!;
+        const shown = (nodes: readonly string[]) => model.lod[0].volumes.filter(o => nodes.includes(partBone(o))).map(o => o.visible);
+        assert.ok(shown(PILOT_HELMET_NODES).length > 0 && shown(PILOT_BARE_HEAD_NODES).length === 2);
+        assert.ok(shown(PILOT_HELMET_NODES).every(v => !v) && shown(PILOT_BARE_HEAD_NODES).every(v => v), 'bare-headed');
+        figure.helmet = true;
+        assert.equal(figure.model, model);
+        assert.ok(shown(PILOT_HELMET_NODES).every(v => v) && shown(PILOT_BARE_HEAD_NODES).every(v => !v), 'helmet on');
+    });
+
+    it('sits a cockpit pilot still in the Sit clip, the helmet on, the suit bent to it', async () => {
+        const pilot = new CockpitPilot(await fakeModels());
+        const figure = pilot.figure;
+        assert.equal(figure.helmet, true);
+        const head = figure.model!.lod[0].volumes.find(o => partBone(o) === 'Head')!;
+        // Seated, the eyes are at the origin: the head's joint just below and behind them.
+        assert.ok(head.position.length() < 0.25 && head.position.y < 0, `head at ${head.position.toArray()}`);
+        const pos = figure.body!.geometry.getAttribute('position');
+        let lowest = Infinity;
+        for (let i = 0; i < pos.count; i++) lowest = Math.min(lowest, pos.getY(i));
+        assert.ok(lowest < -0.7 && lowest > -1.1, `the suit reaches down to ${lowest}, the cockpit floor`);
     });
 });
