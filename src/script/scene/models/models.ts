@@ -594,6 +594,27 @@ export class ModelManager {
     }
 
     /**
+     * This copy of a loaded model under the ship's lamps, or back under the
+     * sun: its meshes swap to lamp-lit copies of their materials
+     * (SceneMaterialManager.lampLit). Unlike setInterior, the materials it
+     * shares with every other copy from the same file are left as they are,
+     * so an aircraft parked in the hangar changes and the same type flying
+     * outside does not.
+     */
+    setLampLit(model: Model, lampLit: boolean): void {
+        const swap = (m: THREE.Material) => lampLit ? this.materials.lampLit(m) : this.materials.sunLit(m);
+        for (const level of model.lod) {
+            for (const obj of [...level.flats, ...level.volumes]) {
+                obj.traverse(o => {
+                    const mesh = o as THREE.Mesh;
+                    if (!mesh.isMesh || !mesh.material) return;
+                    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
+                });
+            }
+        }
+    }
+
+    /**
      * '<colour name>_prop': free-standing furniture (the ready room's chairs,
      * tables, urn), drawn whole by the on-foot cutaway (cutaway.ts) rather
      * than sliced with the walls when it stands in front of the camera. The

@@ -36,7 +36,7 @@ import { KUZ_DECK_AT_LIFT_Y, KUZ_LIFT_TRAVEL_S } from './carrierMachinery';
 import {
     CarrierChaseTarget, HANGAR_CHASE_DISTANCE_M, HANGAR_CHASE_HEIGHT_M,
     KUZ_HANGAR_FLOOR_Y, KUZ_HANGAR_SPAWN_SLOT, KUZ_PARKED_AIRCRAFT, KUZ_TURNTABLE_RADIUS_M, KUZ_TURNTABLES,
-    StaticAircraft,
+    StaticAircraft, kuzIndoors,
 } from './carrierParkedAircraft';
 
 /** The forward turntable's centre. */
@@ -234,6 +234,8 @@ export class CarrierHangarSpawnEntity implements Entity {
         this.evaluate();
         this.worldPose();
         this.actor.fold = this.pose.fold;
+        // Under the hangar's lamps until the lift brings it up into the sun.
+        this.actor.indoors = kuzIndoors(this.pose.x, this.pose.groundY, this.pose.z);
         this.actor.render(this.position, this.quaternion, this.shadowPosition, targetWidth, camera, lists, palette);
     }
 

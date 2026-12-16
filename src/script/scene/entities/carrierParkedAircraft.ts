@@ -207,6 +207,15 @@ export class StaticAircraft {
     gearFitted = false;
     /** The body's bounds in its own frame (nose +z), once its model is in. */
     bodyBox: THREE.Box3 | undefined;
+    /**
+     * Lit by the hangar's lamps rather than the sun, day or night (as the
+     * hangar itself is). Applied at the next render, to each part once its
+     * model is in; its materials are this aircraft's own copies, so the same
+     * type flying outside stays sun-lit.
+     */
+    indoors = false;
+    /** Whether each part's model is lamp-lit now (see {@link indoors}). */
+    private readonly lit = new Map<Model, boolean>();
     private readonly body: LODHelper;
     private gear: LODHelper | undefined;
     private shadowFolded: LODHelper | undefined;
@@ -216,7 +225,7 @@ export class StaticAircraft {
     private readonly _q = new THREE.Quaternion();
 
     /** `gearDown` false: wheels in, as in flight (a gear model without a clip is then left off). */
-    constructor(models: ModelManager, readonly def: FlyableAircraftDef, gearDown = true) {
+    constructor(private readonly models: ModelManager, readonly def: FlyableAircraftDef, gearDown = true) {
         this.rest = def.flight ? fm2GroundRestHeight(def.flight) : PLANE_DISTANCE_TO_GROUND;
         this.wheels = fittedGearPoints(def.id) ?? (def.flight ?? defaultFm2Config).gear.points;
         this.body = new LODHelper(models.getModel(def.body, (_, model) => { this.bodyBox = bodyBounds(model); }));
@@ -265,6 +274,7 @@ export class StaticAircraft {
         position: THREE.Vector3, quaternion: THREE.Quaternion, shadowPosition: THREE.Vector3 | undefined,
         targetWidth: number, camera: THREE.Camera, lists: Map<string, THREE.Scene>, palette: Palette,
     ): void {
+        this.applyLight();
         if (shadowPosition) {
             const shadow = this.fold >= 0.5 ? this.shadowFolded : this.shadowSpread;
             shadow?.addToRenderList(
@@ -302,6 +312,19 @@ export class StaticAircraft {
                 targetWidth, camera, palette,
                 SceneLayers.EntityFlats, SceneLayers.EntityVolumes, lists, 0);
         }
+    }
+
+    /** Every part that has loaded under the light {@link indoors} asks for. */
+    private applyLight(): void {
+        const apply = (model: Model | undefined) => {
+            if (!model || model.lod.length === 0) return; // not in yet: next frame
+            if ((this.lit.get(model) ?? false) === this.indoors) return;
+            this.models.setLampLit(model, this.indoors);
+            this.lit.set(model, this.indoors);
+        };
+        apply(this.body.model);
+        apply(this.gear?.model);
+        for (const s of this.surfaces) apply(s.model.model);
     }
 }
 
@@ -440,7 +463,9 @@ export class CarrierParkedAircraftEntity implements Entity {
             for (const id of this.slots[i].ids) {
                 const def = this.getDef(id);
                 if (def) {
-                    this.parked[i] = new StaticAircraft(this.models, def);
+                    const aircraft = new StaticAircraft(this.models, def);
+                    aircraft.indoors = true; // every slot is in the hangar
+                    this.parked[i] = aircraft;
                     break;
                 }
             }

@@ -48,6 +48,25 @@ class ParticleMeshMaterial extends THREE.RawShaderMaterial {
 /** Scratch: a material's tint (paint). */
 const _tint = new THREE.Color();
 
+/**
+ * The uniforms paint() writes into, per material: a copy of a material (see
+ * SceneMaterialManager.lampLit) needs its own of these, and shares the rest.
+ */
+const PAINTED_UNIFORMS = [
+    'color', 'colorSecondary', 'uSecondTone', 'uSecondToneShade', 'uMarkColorA', 'uMarkColorB',
+    'uToneColor', 'uRawLight', 'uCoverWater', 'uVertexTone', 'uVertexToneShade',
+] as const;
+
+/** A uniform's value, its own copy: a colour, vector or table, or a plain number as it is. */
+function copyUniformValue<T>(value: T): T {
+    if (value && typeof (value as { clone?: unknown }).clone === 'function') {
+        return (value as unknown as { clone(): T }).clone();
+    }
+    if (ArrayBuffer.isView(value)) return (value as unknown as Float32Array).slice() as unknown as T;
+    if (Array.isArray(value)) return value.map(copyUniformValue) as unknown as T;
+    return value;
+}
+
 export enum SceneMaterialPrimitiveType {
     MESH,
     LINE,
@@ -412,6 +431,9 @@ export class SceneMaterialManager implements KernelTask {
      */
     private paintedPalette: Palette | undefined;
     private unpainted: THREE.ShaderMaterial[] = [];
+    /** lampLit()'s copies by the material they were made from, and back (sunLit). */
+    private readonly lampLitCopies = new WeakMap<THREE.Material, THREE.ShaderMaterial>();
+    private readonly sunLitOriginals = new WeakMap<THREE.Material, THREE.Material>();
     private waterTweak: ColourTweak = defaultColourTweak();
 
     constructor(palette: Palette, fog: FogQuality, shading: DisplayShading) {
@@ -557,9 +579,15 @@ export class SceneMaterialManager implements KernelTask {
         if (!p.rawColor) {
             this.applyWaterTweak(p.category, material.uniforms as SceneMaterialUniforms);
         }
+        this.register(material);
+        return material;
+    }
+
+    /** A built material joins the live set: painted with the palette, fog and shading from now on. */
+    private register(material: THREE.ShaderMaterial): void {
         this.materials.add(material);
         this.unpainted.push(material);
-        if (data.category === PaletteCategory.FX_FIRE) {
+        if ((material.userData as SceneMaterialData).category === PaletteCategory.FX_FIRE) {
             this.fxFire.add(material);
         }
         // Tiles, trees and their materials come and go all flight long; the
@@ -568,7 +596,55 @@ export class SceneMaterialManager implements KernelTask {
             this.materials.delete(material);
             this.fxFire.delete(material);
         });
-        return material;
+    }
+
+    /**
+     * The same material under the ship's lamps rather than the sun
+     * (SceneMaterialCommonProperties.interior), for a model whose materials
+     * are shared with copies of it outdoors: an aircraft type parked in the
+     * hangar is the same type the player flies. One copy per material, made
+     * on first ask and kept while the material lives. It shares the material's
+     * other uniforms (colour sliders, haze, cutaway, shade contrast), so a
+     * change to those still reaches it; its colours and its light are its own.
+     * A material that is not one of ours, is lamp-lit already or is a
+     * particle's comes back as it is. sunLit() is the way back.
+     */
+    lampLit(material: THREE.Material): THREE.Material {
+        const src = material as THREE.ShaderMaterial;
+        if (!this.materials.has(src)) return material;
+        const d = src.userData as SceneMaterialData;
+        if (d.interior || d.particles) return material;
+        let copy = this.lampLitCopies.get(src);
+        if (copy) return copy;
+        // Material.copy round-trips userData through JSON, and this one holds
+        // the camera of its last refresh: lend it an empty one meanwhile.
+        src.userData = {};
+        try {
+            copy = src.clone();
+        } finally {
+            src.userData = d;
+        }
+        copy.userData = { ...d, interior: true, __uniformFrame: undefined, __uniformCamera: undefined };
+        // Shared by reference as the original's are; the painted ones are its own.
+        copy.uniforms = { ...src.uniforms };
+        for (const name of PAINTED_UNIFORMS) {
+            const u = src.uniforms[name];
+            if (u) copy.uniforms[name] = { value: copyUniformValue(u.value) };
+        }
+        if (d.shaded) {
+            Object.assign(copy.uniforms, INTERIOR_LIGHT_UNIFORMS);
+        }
+        this.register(copy);
+        this.lampLitCopies.set(src, copy);
+        this.sunLitOriginals.set(copy, src);
+        const lit = copy;
+        src.addEventListener('dispose', () => lit.dispose());
+        return copy;
+    }
+
+    /** The sun-lit material a lampLit() copy was made from; any other comes back as it is. */
+    sunLit(material: THREE.Material): THREE.Material {
+        return this.sunLitOriginals.get(material) ?? material;
     }
 
     update(delta: number) {
@@ -983,9 +1059,9 @@ export class SceneMaterialManager implements KernelTask {
         }
         const u = m.uniforms as SceneMaterialUniforms;
         const c = d.category;
+        // Under the lamps, the colours at full light whatever the time of day.
+        const from = d.interior ? this.interiorPalette : palette;
         if (!d.rawColor) {
-            // Under the lamps, the colour at full light whatever the time of day.
-            const from = d.interior ? this.interiorPalette : palette;
             u.color.value.copy(this.colorCache.getColor(PaletteColor(from, c)));
             u.colorSecondary.value.copy(this.colorCache.getColor(PaletteColorShade(from, c)));
             if (d.tint) {
@@ -1030,13 +1106,13 @@ export class SceneMaterialManager implements KernelTask {
         }
         if (!d.shaded && d.secondTone !== undefined) {
             const second = { color: u.uSecondTone, colorSecondary: u.uSecondToneShade } as unknown as SceneMaterialUniforms;
-            second.color.value.copy(this.colorCache.getColor(PaletteColor(palette, d.secondTone)));
-            second.colorSecondary.value.copy(this.colorCache.getColor(PaletteColorShade(palette, d.secondTone)));
+            second.color.value.copy(this.colorCache.getColor(PaletteColor(from, d.secondTone)));
+            second.colorSecondary.value.copy(this.colorCache.getColor(PaletteColorShade(from, d.secondTone)));
             this.applyWaterTweak(d.secondTone, second);
         }
         if (!d.shaded && d.markCategories) {
-            u.uMarkColorA.value.copy(this.colorCache.getColor(PaletteColor(palette, d.markCategories[0])));
-            u.uMarkColorB.value.copy(this.colorCache.getColor(PaletteColor(palette, d.markCategories[1])));
+            u.uMarkColorA.value.copy(this.colorCache.getColor(PaletteColor(from, d.markCategories[0])));
+            u.uMarkColorB.value.copy(this.colorCache.getColor(PaletteColor(from, d.markCategories[1])));
         }
         if (d.particles && d.ramp) {
             if (d.category === PaletteCategory.FX_SMOKE) {

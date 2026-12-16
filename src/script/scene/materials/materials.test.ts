@@ -180,6 +180,35 @@ describe('SceneMaterialManager and interiors under artificial light', () => {
         assert.strictEqual(luma(colorOf(suit)), noon);
     });
 
+    it('gives a parked aircraft lamp-lit copies, leaving the same type outside sun-lit', () => {
+        const materials = new SceneMaterialManager(HDNoonPalette, FogQuality.HIGH, DisplayShading.FULL);
+        const grey = materials.build({
+            type: SceneMaterialPrimitiveType.MESH,
+            category: PaletteCategory.VEHICLE_PLANE_GREY,
+            shaded: true,
+            depthWrite: true,
+        }) as THREE.ShaderMaterial;
+        materials.setInteriorPalette(HDNoonPalette);
+        const lit = materials.lampLit(grey) as THREE.ShaderMaterial;
+        assert.notStrictEqual(lit, grey);
+        assert.strictEqual(materials.lampLit(grey), lit, 'one copy per material');
+        assert.strictEqual(materials.lampLit(lit), lit, 'a copy is lamp-lit already');
+        assert.strictEqual(materials.sunLit(lit), grey);
+        assert.strictEqual(materials.sunLit(grey), grey);
+
+        setSunTime(0);
+        materials.setPalette(daytimePalette(HDNoonPalette, HDMidnightPalette));
+        assert.ok(luma(colorOf(lit)) > 2 * luma(colorOf(grey)), 'the copy at full light, the flier at midnight');
+        assert.strictEqual(grey.uniforms.uSunDir, SUN_UNIFORMS.uSunDir);
+        assert.strictEqual(lit.uniforms.uSunDir, INTERIOR_LIGHT_UNIFORMS.uSunDir);
+        // The rest stays shared: a change to the original's reaches the copy.
+        assert.strictEqual(lit.uniforms.uShadeContrast, grey.uniforms.uShadeContrast);
+        assert.notStrictEqual(lit.uniforms.color, grey.uniforms.color);
+
+        grey.dispose();
+        assert.strictEqual(materials.lampLit(grey), grey, 'gone with its original');
+    });
+
     it('lights an interior by its lamps, not by the sun', () => {
         const { wall, hull } = room(18.5);
         for (const k of Object.keys(INTERIOR_LIGHT_UNIFORMS) as (keyof typeof INTERIOR_LIGHT_UNIFORMS)[]) {
