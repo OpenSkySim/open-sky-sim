@@ -2,6 +2,7 @@ import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
 import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
 import { CUTAWAY_PARS_FRAGMENT } from './cutaway';
+import { LAMP_PARS_FRAGMENT } from './lamps';
 
 export const ConstantFragProgram: string = `
   precision highp float;
@@ -31,6 +32,7 @@ ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 ${DITHER_PARS_FRAGMENT}
 ${CUTAWAY_PARS_FRAGMENT}
+${LAMP_PARS_FRAGMENT}
   void main() {
     // Hide ship hull (etc.) below the waterline. Disabled when clipBelowY is very negative.
     // Threshold is in camera-relative world Y (absolute clip − RENDER_ORIGIN.y).
@@ -54,7 +56,8 @@ ${CUTAWAY_PARS_FRAGMENT}
       // Coloured light, not a grey multiply: see vLight in shadedVP. The
       // duotone branch above stays on the scalar shade on purpose: its two
       // authored tones are the whole look, and warming them would break it.
-      diffuse = TONE_PRIMARY * vLight;
+      // The hangar's own faces get the lamps' light here, per pixel (lamps.ts).
+      diffuse = TONE_PRIMARY * lampLight(vLight);
     }
     gl_FragColor = vec4(cutRim > 0.5 ? CUT_RIM_COLOR : hazed(diffuse, vHazeRay), 1.0);
 ${LOG_DEPTH_FRAGMENT}

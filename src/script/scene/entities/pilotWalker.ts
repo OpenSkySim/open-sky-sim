@@ -127,8 +127,10 @@ export class PilotWalkerEntity implements Entity {
     get shownY(): number {
         return Number.isFinite(this.drawPosition.y) ? this.drawPosition.y : this.position.y;
     }
-    /** Under the ship's artificial light, not the sun's (see set indoors). */
+    /** Inside the ship (see set indoors). */
     private _indoors = false;
+    /** The lamps' share of its light (see set lampShare). */
+    private _lampShare = 0;
     /** The figure (pilotFigure.ts): the one pilot model, this walker's own. */
     private figure: PilotFigure | undefined;
     /** The figure's helper, once its model is in. */
@@ -224,11 +226,11 @@ export class PilotWalkerEntity implements Entity {
         const lod = figure.lod, model = figure.model;
         if (!lod || !model) return;
         // The figure shown until now goes back to the sun's light, as it was loaded.
-        if (this.figure) this.figure.indoors = false;
+        if (this.figure) this.figure.lampShare = 0;
         this.figure = figure;
         this.lod = lod;
         figure.helmet = this._helmet;
-        figure.indoors = this._indoors;
+        figure.lampShare = this._lampShare;
         // Every figure has the same clips: the gait (its phase) carries on across a change.
         this.gait ??= new PilotGait({
             idle: lod.clipDuration(PILOT_CLIP_IDLE),
@@ -249,18 +251,28 @@ export class PilotWalkerEntity implements Entity {
         for (const c of copies) c.visible = this._xray;
     }
 
-    /**
-     * Indoors the figure is lit by the lamps, as the rooms are, day or night;
-     * out on the deck by the sun again (pilotFigure.ts).
-     */
+    /** Inside the ship (kuzIndoors): the on-foot camera keeps to the room then. */
     set indoors(indoors: boolean) {
-        if (indoors === this._indoors) return;
         this._indoors = indoors;
-        if (this.figure) this.figure.indoors = indoors;
     }
 
     get indoors(): boolean {
         return this._indoors;
+    }
+
+    /**
+     * The lamps' share of the figure's light: 1 indoors, lit as the rooms
+     * are, day or night; 0 out on the deck, by the sun; in between through a
+     * door to the open air (kuzLampShare, PilotFigure.lampShare).
+     */
+    set lampShare(share: number) {
+        if (share === this._lampShare) return;
+        this._lampShare = share;
+        if (this.figure) this.figure.lampShare = share;
+    }
+
+    get lampShare(): number {
+        return this._lampShare;
     }
 
     init(_scene: Scene): void { }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setLampOrigin } from '../scene/materials/shaders/lamps';
 
 /**
  * Absolute ENU origin subtracted for the current GPU submit (camera-relative
@@ -9,8 +10,10 @@ export const RENDER_ORIGIN = new THREE.Vector3();
 
 export function setRenderOrigin(origin: THREE.Vector3): void {
     RENDER_ORIGIN.copy(origin);
+    setLampOrigin(RENDER_ORIGIN);
 }
 
 export function clearRenderOrigin(): void {
     RENDER_ORIGIN.set(0, 0, 0);
+    setLampOrigin(RENDER_ORIGIN);
 }

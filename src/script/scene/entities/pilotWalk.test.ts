@@ -469,7 +469,7 @@ async function fakeModels(): Promise<ModelManager> {
             return model;
         },
         tintModel: () => { },
-        setInterior: () => { },
+        setLampShare: () => { },
     } as unknown as ModelManager;
 }
 

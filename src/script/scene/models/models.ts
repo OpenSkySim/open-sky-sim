@@ -581,35 +581,39 @@ export class ModelManager {
         }
     }
 
-    /** Every material of a loaded model under artificial light, or back under the sun. */
-    setInterior(model: Model, interior: boolean): void {
-        for (const level of model.lod) {
-            for (const obj of [...level.flats, ...level.volumes]) {
-                const material = (obj as THREE.Mesh).material;
-                for (const m of Array.isArray(material) ? material : material ? [material] : []) {
-                    this.materials.setInterior(m, interior);
-                }
-            }
-        }
-    }
-
     /**
-     * This copy of a loaded model under the ship's lamps, or back under the
-     * sun: its meshes swap to lamp-lit copies of their materials
-     * (SceneMaterialManager.lampLit). Unlike setInterior, the materials it
-     * shares with every other copy from the same file are left as they are,
-     * so an aircraft parked in the hangar changes and the same type flying
-     * outside does not.
+     * This copy of a loaded model lit by the ship's lamps, the sun, or both:
+     * `share` is the lamps' part, 0 all sun .. 1 all lamps. Its meshes swap
+     * to copies of their materials for that light (SceneMaterialManager
+     * lampLit, lampMixed); the materials it shares with every other copy from
+     * the same file are left as they are, so an aircraft parked in the hangar
+     * changes and the same type flying outside does not. In between, each
+     * mesh has a copy of its own, let go again once one light alone applies.
+     * Its parts' own children (a figure's x-ray copies) are not its meshes.
      */
-    setLampLit(model: Model, lampLit: boolean): void {
-        const swap = (m: THREE.Material) => lampLit ? this.materials.lampLit(m) : this.materials.sunLit(m);
+    setLampShare(model: Model, share: number): void {
+        const m = this.materials;
+        const swap = (current: THREE.Material): THREE.Material => {
+            const sun = m.sunLit(current);
+            let next: THREE.Material;
+            if (share <= 0) {
+                next = sun;
+            } else if (share >= 1) {
+                next = m.lampLit(sun);
+            } else if (m.isLampMixed(current)) {
+                m.setLampMix(current, share);
+                next = current;
+            } else {
+                next = m.lampMixed(sun, share);
+            }
+            if (next !== current && m.isLampMixed(current)) current.dispose();
+            return next;
+        };
         for (const level of model.lod) {
             for (const obj of [...level.flats, ...level.volumes]) {
-                obj.traverse(o => {
-                    const mesh = o as THREE.Mesh;
-                    if (!mesh.isMesh || !mesh.material) return;
-                    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
-                });
+                const mesh = obj as THREE.Mesh;
+                if (!mesh.isMesh || !mesh.material) continue;
+                mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
             }
         }
     }

@@ -51,7 +51,7 @@ export class PilotFigure {
     private helmetParts: THREE.Object3D[] = [];
     private bareParts: THREE.Object3D[] = [];
     private _helmet: boolean;
-    private _indoors = false;
+    private _lampShare = 0;
 
     constructor(
         private readonly models: ModelManager,
@@ -72,7 +72,7 @@ export class PilotFigure {
             this.helmetParts = volumes.filter(o => PILOT_HELMET_NODES.includes(partBone(o)));
             this.bareParts = volumes.filter(o => PILOT_BARE_HEAD_NODES.includes(partBone(o)));
             this.showHead();
-            if (this._indoors) models.setInterior(model, true);
+            if (this._lampShare > 0) models.setLampShare(model, this._lampShare);
             onLoad?.(this);
         });
     }
@@ -88,15 +88,20 @@ export class PilotFigure {
         return this._helmet;
     }
 
-    /** Lit by the lamps, as the rooms are, day or night; or by the sun. The materials are this figure's own. */
-    set indoors(indoors: boolean) {
-        if (indoors === this._indoors) return;
-        this._indoors = indoors;
-        if (this.model) this.models.setInterior(this.model, indoors);
+    /**
+     * How much of its light is the ship's lamps' (lit as the rooms are, day or
+     * night) rather than the sun's: 0 out on deck, 1 inside, in between in a
+     * doorway to the open air (kuzLampShare). The materials it is lit with are
+     * this figure's own copies (ModelManager.setLampShare).
+     */
+    set lampShare(share: number) {
+        if (share === this._lampShare) return;
+        this._lampShare = share;
+        if (this.model) this.models.setLampShare(this.model, share);
     }
 
-    get indoors(): boolean {
-        return this._indoors;
+    get lampShare(): number {
+        return this._lampShare;
     }
 
     /** The suit bent to the parts as they are posed now. */

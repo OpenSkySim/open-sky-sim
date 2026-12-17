@@ -36,7 +36,7 @@ import { KUZ_DECK_AT_LIFT_Y, KUZ_LIFT_TRAVEL_S } from './carrierMachinery';
 import {
     CarrierChaseTarget, HANGAR_CHASE_DISTANCE_M, HANGAR_CHASE_HEIGHT_M,
     KUZ_HANGAR_FLOOR_Y, KUZ_HANGAR_SPAWN_SLOT, KUZ_PARKED_AIRCRAFT, KUZ_TURNTABLE_RADIUS_M, KUZ_TURNTABLES,
-    StaticAircraft, kuzIndoors,
+    StaticAircraft, kuzLampShare,
 } from './carrierParkedAircraft';
 
 /** The forward turntable's centre. */
@@ -234,8 +234,8 @@ export class CarrierHangarSpawnEntity implements Entity {
         this.evaluate();
         this.worldPose();
         this.actor.fold = this.pose.fold;
-        // Under the hangar's lamps until the lift brings it up into the sun.
-        this.actor.indoors = kuzIndoors(this.pose.x, this.pose.groundY, this.pose.z);
+        // Under the hangar's lamps until it is pushed out through the door onto the lift.
+        this.actor.lampShare = lampShareAlong(this.actor, this.pose);
         this.actor.render(this.position, this.quaternion, this.shadowPosition, targetWidth, camera, lists, palette);
     }
 
@@ -257,6 +257,26 @@ export class CarrierHangarSpawnEntity implements Entity {
  * this over the turntable's centre and turns about it, so all the wheels stand
  * on the turntable. Warns when one would not fit.
  */
+/** Points nose to tail the lamps' share of an aircraft's light is averaged over. */
+const LAMP_SHARE_SAMPLES = 9;
+
+/**
+ * The lamps' share of the light on the aircraft (kuzLampShare), averaged from
+ * nose to tail: pushed out through the door it goes over from the lamps to the
+ * daylight as it passes, tail first, not all at once.
+ */
+function lampShareAlong(actor: StaticAircraft, p: ActorPose): number {
+    const z0 = actor.bodyBox?.min.z ?? 0, z1 = actor.bodyBox?.max.z ?? 0;
+    // Body +z (the nose) in the carrier's frame at this heading.
+    const sx = Math.sin(p.heading), sz = Math.cos(p.heading);
+    let sum = 0;
+    for (let i = 0; i < LAMP_SHARE_SAMPLES; i++) {
+        const bz = z0 + (z1 - z0) * i / (LAMP_SHARE_SAMPLES - 1);
+        sum += kuzLampShare(p.x + sx * bz, p.groundY, p.z + sz * bz);
+    }
+    return sum / LAMP_SHARE_SAMPLES;
+}
+
 function wheelCentre(def: FlyableAircraftDef): { x: number; z: number } {
     const points = def.flight?.gear.points ?? [];
     if (points.length === 0) return { x: 0, z: 0 };

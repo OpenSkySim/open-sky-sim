@@ -6,7 +6,8 @@ import { HDMidnightPalette } from '../../config/palettes/hd-midnight';
 import { HDNoonPalette } from '../../config/palettes/hd-noon';
 import { PaletteCategory, PaletteColor } from '../../config/palettes/palette';
 import { DisplayShading, FogQuality } from '../../config/profiles/profile';
-import { DEFAULT_SUN_HOURS, INTERIOR_LIGHT_UNIFORMS, SUN_UNIFORMS, setSunTime } from './shaders/sun';
+import { LAMP_UNIFORMS } from './shaders/lamps';
+import { DEFAULT_SUN_HOURS, SUN_UNIFORMS, setSunTime } from './shaders/sun';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from './materials';
 
 afterEach(() => setSunTime(DEFAULT_SUN_HOURS));
@@ -14,6 +15,12 @@ afterEach(() => setSunTime(DEFAULT_SUN_HOURS));
 /** Rec. 709 luminance of a linear-light colour, which is what a uniform holds. */
 function luma(c: THREE.Color): number {
     return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+}
+
+/** A shaded material's uLamp: (share of the lamps' light, by the hangar's panels). */
+function lampOf(material: THREE.Material): [number, number] {
+    const v = (material as THREE.ShaderMaterial).uniforms.uLamp.value as THREE.Vector2;
+    return [v.x, v.y];
 }
 
 function colorOf(material: THREE.Material): THREE.Color {
@@ -139,7 +146,7 @@ describe('SceneMaterialManager and interiors under artificial light', () => {
         assert.ok(luma(colorOf(night.hull)) < 0.5 * luma(colorOf(noon.hull)), 'the hull outside does darken');
     });
 
-    it('moves a built material indoors and back out (the pilot on foot)', () => {
+    it('lights a raw colour by the lamps at midnight, its original by the sun', () => {
         const materials = new SceneMaterialManager(HDNoonPalette, FogQuality.HIGH, DisplayShading.FULL);
         const suit = materials.build({
             type: SceneMaterialPrimitiveType.MESH,
@@ -151,13 +158,12 @@ describe('SceneMaterialManager and interiors under artificial light', () => {
         setSunTime(0);
         materials.setPalette(daytimePalette(HDNoonPalette, HDMidnightPalette));
         const outside = luma(colorOf(suit));
-        materials.setInterior(suit, true);
-        const inside = luma(colorOf(suit));
+        const lit = materials.lampLit(suit) as THREE.ShaderMaterial;
+        const inside = luma(colorOf(lit));
         assert.ok(inside > 2 * outside, `lamp-lit at midnight: ${inside} against ${outside}`);
-        assert.strictEqual(suit.uniforms.uSunDir, INTERIOR_LIGHT_UNIFORMS.uSunDir);
-        materials.setInterior(suit, false);
+        assert.deepStrictEqual(lampOf(lit), [1, 1]);
         assert.strictEqual(luma(colorOf(suit)), outside);
-        assert.strictEqual(suit.uniforms.uSunDir, SUN_UNIFORMS.uSunDir);
+        assert.deepStrictEqual(lampOf(suit), [0, 0]);
     });
 
     it('gives a palette-coloured material indoors its noon colour at midnight', () => {
@@ -175,9 +181,8 @@ describe('SceneMaterialManager and interiors under artificial light', () => {
         materials.setInteriorPalette(HDNoonPalette);
         materials.setPalette(daytimePalette(HDNoonPalette, HDMidnightPalette));
         const outside = luma(colorOf(suit));
-        materials.setInterior(suit, true);
         assert.ok(outside < 0.5 * noon, 'dark under the night sky');
-        assert.strictEqual(luma(colorOf(suit)), noon);
+        assert.strictEqual(luma(colorOf(materials.lampLit(suit))), noon);
     });
 
     it('gives a parked aircraft lamp-lit copies, leaving the same type outside sun-lit', () => {
@@ -199,25 +204,62 @@ describe('SceneMaterialManager and interiors under artificial light', () => {
         setSunTime(0);
         materials.setPalette(daytimePalette(HDNoonPalette, HDMidnightPalette));
         assert.ok(luma(colorOf(lit)) > 2 * luma(colorOf(grey)), 'the copy at full light, the flier at midnight');
-        assert.strictEqual(grey.uniforms.uSunDir, SUN_UNIFORMS.uSunDir);
-        assert.strictEqual(lit.uniforms.uSunDir, INTERIOR_LIGHT_UNIFORMS.uSunDir);
+        assert.deepStrictEqual(lampOf(grey), [0, 0], 'the flier under the sun alone');
+        assert.deepStrictEqual(lampOf(lit), [1, 1], 'the copy under the lamps, by the hangar panels');
         // The rest stays shared: a change to the original's reaches the copy.
         assert.strictEqual(lit.uniforms.uShadeContrast, grey.uniforms.uShadeContrast);
+        assert.strictEqual(lit.uniforms.uSunDir, SUN_UNIFORMS.uSunDir);
+        assert.strictEqual(lit.uniforms.uLampFrame, LAMP_UNIFORMS.uLampFrame);
         assert.notStrictEqual(lit.uniforms.color, grey.uniforms.color);
 
         grey.dispose();
         assert.strictEqual(materials.lampLit(grey), grey, 'gone with its original');
     });
 
+    it('lights a lamp-mixed copy by both, in its share, and lets go of it', () => {
+        const materials = new SceneMaterialManager(HDNoonPalette, FogQuality.HIGH, DisplayShading.FULL);
+        const grey = materials.build({
+            type: SceneMaterialPrimitiveType.MESH,
+            category: PaletteCategory.VEHICLE_PLANE_GREY,
+            shaded: true,
+            depthWrite: true,
+        }) as THREE.ShaderMaterial;
+        materials.setInteriorPalette(HDNoonPalette);
+        setSunTime(0);
+        materials.setPalette(daytimePalette(HDNoonPalette, HDMidnightPalette));
+        const night = luma(colorOf(grey));
+        const lamps = luma(colorOf(materials.lampLit(grey)));
+
+        const mixed = materials.lampMixed(grey, 0.5) as THREE.ShaderMaterial;
+        assert.ok(materials.isLampMixed(mixed));
+        assert.ok(!materials.isLampMixed(grey));
+        assert.strictEqual(materials.sunLit(mixed), grey);
+        const half = luma(colorOf(mixed));
+        assert.ok(half > night && half < lamps, `between: ${night} < ${half} < ${lamps}`);
+        // The shared sun, and the lamps' light in its share (the shader mixes the two).
+        assert.strictEqual(mixed.uniforms.uSunDir, SUN_UNIFORMS.uSunDir);
+        assert.deepStrictEqual(lampOf(mixed), [0.5, 1]);
+        assert.deepStrictEqual(lampOf(grey), [0, 0], 'the original left as it was');
+
+        materials.setLampMix(mixed, 0.9);
+        assert.ok(luma(colorOf(mixed)) > half, 'more of the lamps');
+        assert.deepStrictEqual(lampOf(mixed), [0.9, 1]);
+        // Nothing to copy from a copy.
+        assert.strictEqual(materials.lampMixed(mixed, 0.5), mixed);
+        assert.strictEqual(materials.lampLit(mixed), mixed);
+
+        let gone = false;
+        mixed.addEventListener('dispose', () => { gone = true; });
+        grey.dispose();
+        assert.ok(gone, 'gone with its original');
+    });
+
     it('lights an interior by its lamps, not by the sun', () => {
         const { wall, hull } = room(18.5);
-        for (const k of Object.keys(INTERIOR_LIGHT_UNIFORMS) as (keyof typeof INTERIOR_LIGHT_UNIFORMS)[]) {
-            assert.strictEqual(wall.uniforms[k], INTERIOR_LIGHT_UNIFORMS[k], k);
-            assert.strictEqual(hull.uniforms[k], SUN_UNIFORMS[k], k);
-        }
-        // The sun moving must leave the lamps where they are.
-        const lamps = INTERIOR_LIGHT_UNIFORMS.uSunDir.value.clone();
+        // The room itself by the panels, per pixel: its big faces are too coarse to be lit at their corners.
+        assert.deepStrictEqual(lampOf(wall), [1, 2]);
+        assert.deepStrictEqual(lampOf(hull), [0, 0]);
         setSunTime(7);
-        assert.ok(INTERIOR_LIGHT_UNIFORMS.uSunDir.value.equals(lamps));
+        assert.deepStrictEqual(lampOf(wall), [1, 2], 'whatever the time of day');
     });
 });

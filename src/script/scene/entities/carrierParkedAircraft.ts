@@ -163,6 +163,28 @@ const KUZ_BELOW_DECK_Y = 12.5;
 /** The island's base, inboard to outboard wall, and the vestibule's ceiling. */
 const KUZ_ISLAND_BASE = { x0: 25.95, x1: 33.95, z0: -24.6, z1: 38.7, ceilingY: 16.79 } as const;
 
+/**
+ * How much of the light at (x, y, z), carrier-local, is the ship's lamps'
+ * rather than the sun's: 1 inside (kuzIndoors), 0 out in the open, and in
+ * between through the hangar's lift doors. Each door opens the starboard
+ * wall (x 18.3) onto a recess under the deck edge, open at the side to the
+ * hull line (x 23.8), where the lift platform stands under the open sky
+ * (tools/build_kuz_hangar.py DOORS, HULL_SIDE_X): across that recess the
+ * lamps give way to daylight.
+ */
+export function kuzLampShare(x: number, y: number, z: number): number {
+    if (!kuzIndoors(x, y, z)) return 0;
+    if (y >= KUZ_BELOW_DECK_Y || !KUZ_LIFT_RECESSES.some(r => z > r.z0 && z < r.z1)) return 1;
+    return 1 - THREE.MathUtils.smoothstep(x, KUZ_HANGAR_STARBOARD_X, KUZ_HULL_SIDE_X);
+}
+
+/** The hangar's starboard wall, where the lift doors open (build_kuz_hangar.py). */
+const KUZ_HANGAR_STARBOARD_X = 18.3;
+/** The hull's side line: outboard of it a lowered lift is under the open sky (build_kuz_hangar.py HULL_SIDE_X). */
+const KUZ_HULL_SIDE_X = 23.8;
+/** The starboard recesses under the deck-edge lifts, forward and aft of the island, along the ship. */
+const KUZ_LIFT_RECESSES = [{ z0: -51.0, z1: -35.1 }, { z0: 45.8, z1: 61.7 }] as const;
+
 /** In the ready room, behind the chairs by the door aisle, turned to the door out to the hangar. */
 export const KUZ_READY_ROOM_START = { x: 25.4, y: 8.0, z: 16.6, heading: Math.atan2(-1.45, -5.6) };
 
@@ -208,14 +230,15 @@ export class StaticAircraft {
     /** The body's bounds in its own frame (nose +z), once its model is in. */
     bodyBox: THREE.Box3 | undefined;
     /**
-     * Lit by the hangar's lamps rather than the sun, day or night (as the
-     * hangar itself is). Applied at the next render, to each part once its
-     * model is in; its materials are this aircraft's own copies, so the same
-     * type flying outside stays sun-lit.
+     * How much of its light is the hangar's lamps' rather than the sun's: 0
+     * out in the open, 1 in the hangar (lit as the hangar itself is, day or
+     * night), in between in a doorway (kuzLampShare). Applied at the next
+     * render, to each part once its model is in; its materials are this
+     * aircraft's own copies, so the same type flying outside stays sun-lit.
      */
-    indoors = false;
-    /** Whether each part's model is lamp-lit now (see {@link indoors}). */
-    private readonly lit = new Map<Model, boolean>();
+    lampShare = 0;
+    /** The lamp share each part's model is lit with now (see {@link lampShare}). */
+    private readonly lit = new Map<Model, number>();
     private readonly body: LODHelper;
     private gear: LODHelper | undefined;
     private shadowFolded: LODHelper | undefined;
@@ -314,13 +337,13 @@ export class StaticAircraft {
         }
     }
 
-    /** Every part that has loaded under the light {@link indoors} asks for. */
+    /** Every part that has loaded under the light {@link lampShare} asks for. */
     private applyLight(): void {
         const apply = (model: Model | undefined) => {
             if (!model || model.lod.length === 0) return; // not in yet: next frame
-            if ((this.lit.get(model) ?? false) === this.indoors) return;
-            this.models.setLampLit(model, this.indoors);
-            this.lit.set(model, this.indoors);
+            if ((this.lit.get(model) ?? 0) === this.lampShare) return;
+            this.models.setLampShare(model, this.lampShare);
+            this.lit.set(model, this.lampShare);
         };
         apply(this.body.model);
         apply(this.gear?.model);
@@ -464,7 +487,7 @@ export class CarrierParkedAircraftEntity implements Entity {
                 const def = this.getDef(id);
                 if (def) {
                     const aircraft = new StaticAircraft(this.models, def);
-                    aircraft.indoors = true; // every slot is in the hangar
+                    aircraft.lampShare = 1; // every slot is in the hangar
                     this.parked[i] = aircraft;
                     break;
                 }

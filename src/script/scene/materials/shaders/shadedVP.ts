@@ -1,4 +1,5 @@
 import { HAZE_PARS_VERTEX } from './haze';
+import { LAMP_PARS_VERTEX } from './lamps';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
 
 /** Size of the VERTEX_TONES colour table (see `vertexTones` in materials.ts). */
@@ -84,6 +85,7 @@ export const ShadedVertProgram: string = `
 #endif
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
+${LAMP_PARS_VERTEX}
   void main() {
 #ifdef PROMINENCE_CUT
     // Camera-relative lists: the camera is at the origin.
@@ -152,6 +154,18 @@ ${HAZE_PARS_VERTEX}
     float backlit = max(-dot(toCamera, uSunDir), 0.0);
     float fresnel = pow(1.0 - max(dot(worldNormal, toCamera), 0.0), RIM_POWER);
     vLight += uSunTint * (fresnel * backlit * (1.0 - ndl) * RIM_STRENGTH) * uRimFade;
+
+    // Under the ship's lamps, in their share: their own light, white and from
+    // the panels overhead (lamps.ts), on the same ramp; no rim. A material lit
+    // per pixel has its light mixed in by the fragment shader (lampLight).
+    vLampPos = vec3(0.0);
+    vLampNormal = vec3(0.0, 1.0, 0.0);
+    vLampRamp = vec3(1.0);
+    if (uLamp.x > 0.0) {
+      float lamp = lampShade(worldPos.xyz, worldNormal, vec3(skyFloor, awayAmbient, directGain));
+      shade = mix(shade, lamp, uLamp.x);
+      if (uLamp.y < 1.5) vLight = mix(vLight, vec3(lamp), uLamp.x);
+    }
     vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     if (shadingType != 3) {
       pos.x = floor(pos.x / pos.w * halfWidth + 0.5) / halfWidth * pos.w;

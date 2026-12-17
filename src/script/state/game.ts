@@ -63,7 +63,7 @@ import { setBuildingsAtOnce } from '../terrain/buildingMeshes';
 import { ArrestorCablesEntity } from '../scene/entities/arrestorCablesEntity';
 import { BarricadeEntity, BarricadeRigPhase } from '../scene/entities/barricadeEntity';
 import { CarrierDeckEntity } from '../scene/entities/carrierDeckEntity';
-import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors } from '../scene/entities/carrierParkedAircraft';
+import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors, kuzLampShare } from '../scene/entities/carrierParkedAircraft';
 import { CarrierHangarSpawnEntity } from '../scene/entities/carrierHangarSpawn';
 import { CarrierDeckSurface } from '../scene/entities/carrierDeckSurface';
 import type { AirframeCollider } from '../physics/barricade/webBarricade';
@@ -92,6 +92,7 @@ import { CarrierWalkSurface } from '../scene/entities/carrierWalkSurface';
 import { CarrierMachinery, isCarrierMovingNode } from '../scene/entities/carrierMachinery';
 import { ON_FOOT_AIM_HEIGHT_M, ON_FOOT_LOOK_HEIGHT_M, ON_FOOT_MIN_BEHIND_M, ON_FOOT_NEAR_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
 import { CutawayShape, clearCutaway, setCutaway } from '../scene/materials/shaders/cutaway';
+import { setLampCarrier } from '../scene/materials/shaders/lamps';
 import {
     bakeCollisionMeshFromModel,
     createCarrierMeshCollider,
@@ -3865,6 +3866,8 @@ export class Game {
         if (!this.kuz) return;
         const p = this.kuz.position;
         const q = this.kuz.quaternion;
+        // The hangar's lamps ride with the ship (shaders/lamps.ts).
+        setLampCarrier(p, q);
         if (
             Math.abs(p.x - this.syncedCarrierPos.x) < 1e-4 &&
             Math.abs(p.y - this.syncedCarrierPos.y) < 1e-4 &&
@@ -8343,6 +8346,7 @@ export class Game {
             walker.grade = 0;
             walker.seated = spot.seated === true;
             walker.indoors = kuzIndoors(spot.x, spot.y, spot.z);
+            walker.lampShare = kuzLampShare(spot.x, spot.y, spot.z);
             // In flight, or from a URL's camera (or behind the menus): wherever the camera is near.
             walker.enabled = walker.position.distanceTo(camera) < CREW_SHOWN_WITHIN_M;
         }
@@ -8842,6 +8846,7 @@ export class Game {
         w.speedMps = seat?.seated ? 0 : c.groundSpeed;
         w.grade = seat ? 0 : c.grade;
         w.indoors = onFoot.frame.onCarrier && kuzIndoors(c.x, c.y, c.z);
+        w.lampShare = onFoot.frame.onCarrier ? kuzLampShare(c.x, c.y, c.z) : 0;
         if (c.groundSpeed < 0.05 && !seat && this.onFootHintUntil < performance.now()) {
             const ladder = this.ladderPoint(onFoot.obstacle, onFoot.frame, this._ladder);
             if (Math.hypot(c.x - ladder.x, c.z - ladder.z) <= ON_FOOT_BOARD_RADIUS_M) {

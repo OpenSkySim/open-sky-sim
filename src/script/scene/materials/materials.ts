@@ -22,7 +22,8 @@ import {
     TERRAIN_CLASS_COUNT, TERRAIN_SWATCH_COUNT, TERRAIN_TONE_COUNT, TerrainVertProgram,
 } from './shaders/terrainVP';
 import { COLOUR_ADJUST_UNIFORMS, ColourTweak, adjustColourInPlace, defaultColourTweak } from './shaders/colourAdjust';
-import { INTERIOR_LIGHT_UNIFORMS, SUN_UNIFORMS } from './shaders/sun';
+import { LAMP_UNIFORMS, LampMode } from './shaders/lamps';
+import { SUN_UNIFORMS } from './shaders/sun';
 import { HAZE_UNIFORMS } from './shaders/haze';
 import { LANDUSE_BLEND_DEFAULT } from '../../terrain/tones';
 import { VERTEX_TONE_COUNT } from './shaders/shadedVP';
@@ -54,7 +55,7 @@ const _tint = new THREE.Color();
  */
 const PAINTED_UNIFORMS = [
     'color', 'colorSecondary', 'uSecondTone', 'uSecondToneShade', 'uMarkColorA', 'uMarkColorB',
-    'uToneColor', 'uRawLight', 'uCoverWater', 'uVertexTone', 'uVertexToneShade',
+    'uToneColor', 'uRawLight', 'uCoverWater', 'uVertexTone', 'uVertexToneShade', 'uLamp',
 ] as const;
 
 /** A uniform's value, its own copy: a colour, vector or table, or a plain number as it is. */
@@ -105,8 +106,8 @@ interface SceneMaterialCommonProperties {
     colorDither?: boolean;
     /**
      * Under artificial light (an interior): a raw colour is not dimmed with the
-     * time of day, and a shaded mesh is lit by INTERIOR_LIGHT_UNIFORMS instead
-     * of the sun.
+     * time of day, and a shaded mesh is lit by the ship's lamps (shaders/lamps.ts)
+     * instead of the sun.
      */
     interior?: boolean;
 }
@@ -359,6 +360,8 @@ interface SceneShadedMaterialUniforms {
     clipBelowY: { value: number; };
     /** 0..1: deeper light-to-shadow ramp (see shadedVP); aircraft under Gouraud. */
     uShadeContrast: { value: number; };
+    /** (share of the lamps' light, 1 to be lit by the hangar's panels): see shaders/lamps.ts. */
+    uLamp: { value: THREE.Vector2; };
     [uniform: string]: THREE.IUniform<any>;
 }
 
@@ -377,6 +380,11 @@ interface SceneCommonMaterialData {
     ramp?: THREE.Color[]; // Particle materials only
     /** See SceneMaterialCommonProperties.interior. */
     interior?: boolean;
+    /**
+     * A lampMixed() copy's share of the lamps' light, 0 (all sun) .. 1 (all
+     * lamps); undefined on every other material, whose light is `interior`'s.
+     */
+    lampMix?: number;
 }
 
 interface SceneFlatMaterialData {
@@ -545,8 +553,8 @@ export class SceneMaterialManager implements KernelTask {
         material.userData = data;
         material.uniforms = this.buildUniforms(p);
         if (p.interior && data.shaded) {
-            // Its own light in place of the shared sun's.
-            Object.assign(material.uniforms, INTERIOR_LIGHT_UNIFORMS);
+            // The room itself: its faces are too big to be lit at their corners.
+            (material.uniforms.uLamp.value as THREE.Vector2).setY(LampMode.PANELS_PER_PIXEL);
         }
         if (p.type === SceneMaterialPrimitiveType.POINT && p.fadeM) {
             material.defines = { ...material.defines, POINT_FADE: '' };
@@ -603,48 +611,97 @@ export class SceneMaterialManager implements KernelTask {
      * (SceneMaterialCommonProperties.interior), for a model whose materials
      * are shared with copies of it outdoors: an aircraft type parked in the
      * hangar is the same type the player flies. One copy per material, made
-     * on first ask and kept while the material lives. It shares the material's
-     * other uniforms (colour sliders, haze, cutaway, shade contrast), so a
-     * change to those still reaches it; its colours and its light are its own.
-     * A material that is not one of ours, is lamp-lit already or is a
-     * particle's comes back as it is. sunLit() is the way back.
+     * on first ask and kept while the material lives. A material that is not
+     * one of ours, is lamp-lit already or is a particle's comes back as it is.
+     * sunLit() is the way back.
      */
     lampLit(material: THREE.Material): THREE.Material {
         const src = material as THREE.ShaderMaterial;
-        if (!this.materials.has(src)) return material;
-        const d = src.userData as SceneMaterialData;
-        if (d.interior || d.particles) return material;
+        if (!this.canLightCopy(src)) return material;
         let copy = this.lampLitCopies.get(src);
         if (copy) return copy;
+        copy = this.lightCopy(src, { interior: true });
+        this.paint(copy, this.palette);
+        this.lampLitCopies.set(src, copy);
+        return copy;
+    }
+
+    /**
+     * A copy of a sun-lit material lit by both the sun and the lamps, in the
+     * share setLampMix() gives (0 all sun .. 1 all lamps): for a model in a
+     * doorway between the hangar and the open air. Unlike lampLit()'s, the copy
+     * is new on every call and belongs to the caller, who disposes of it once
+     * done (when one light alone applies again); its light and colours are its
+     * own and follow the time of day and the share. A material lampLit() or
+     * lampMixed() could not copy comes back as it is.
+     */
+    lampMixed(material: THREE.Material, share: number): THREE.Material {
+        const src = material as THREE.ShaderMaterial;
+        if (!this.canLightCopy(src)) return material;
+        const copy = this.lightCopy(src, { lampMix: share });
+        this.paint(copy, this.palette);
+        return copy;
+    }
+
+    /** True for a lampMixed() copy. */
+    isLampMixed(material: THREE.Material): boolean {
+        return (material.userData as SceneMaterialData).lampMix !== undefined;
+    }
+
+    /** A lampMixed() copy's share of the lamps' light (0 all sun .. 1 all lamps). */
+    setLampMix(material: THREE.Material, share: number): void {
+        const m = material as THREE.ShaderMaterial;
+        const d = m.userData as SceneMaterialData;
+        if (d.lampMix === undefined || d.lampMix === share) return;
+        d.lampMix = share;
+        this.paint(m, this.palette);
+    }
+
+    /** The sun-lit material a lampLit() or lampMixed() copy was made from; any other comes back as it is. */
+    sunLit(material: THREE.Material): THREE.Material {
+        return this.sunLitOriginals.get(material) ?? material;
+    }
+
+    /** One of ours, sun-lit, and not a particle's (whose colour ramp is shared). */
+    private canLightCopy(src: THREE.ShaderMaterial): boolean {
+        if (!this.materials.has(src)) return false;
+        const d = src.userData as SceneMaterialData;
+        return !d.interior && d.lampMix === undefined && !d.particles;
+    }
+
+    /**
+     * A copy of `src` for another light, live from now on. It shares src's
+     * uniforms (colour sliders, haze, cutaway, shade contrast), so a change to
+     * those still reaches it; the colours paint() writes are its own. Gone
+     * with src.
+     */
+    private lightCopy(src: THREE.ShaderMaterial, data: Partial<SceneMaterialData>): THREE.ShaderMaterial {
+        const d = src.userData as SceneMaterialData;
         // Material.copy round-trips userData through JSON, and this one holds
         // the camera of its last refresh: lend it an empty one meanwhile.
         src.userData = {};
+        let copy: THREE.ShaderMaterial;
         try {
             copy = src.clone();
         } finally {
             src.userData = d;
         }
-        copy.userData = { ...d, interior: true, __uniformFrame: undefined, __uniformCamera: undefined };
-        // Shared by reference as the original's are; the painted ones are its own.
+        copy.userData = { ...d, ...data, __uniformFrame: undefined, __uniformCamera: undefined };
         copy.uniforms = { ...src.uniforms };
         for (const name of PAINTED_UNIFORMS) {
             const u = src.uniforms[name];
             if (u) copy.uniforms[name] = { value: copyUniformValue(u.value) };
         }
-        if (d.shaded) {
-            Object.assign(copy.uniforms, INTERIOR_LIGHT_UNIFORMS);
-        }
+        // A model, not the room: lit by the hangar's panels where they reach.
+        (copy.uniforms.uLamp?.value as THREE.Vector2 | undefined)?.setY(LampMode.PANELS);
         this.register(copy);
-        this.lampLitCopies.set(src, copy);
         this.sunLitOriginals.set(copy, src);
         const lit = copy;
-        src.addEventListener('dispose', () => lit.dispose());
+        const withSrc = () => lit.dispose();
+        src.addEventListener('dispose', withSrc);
+        // A lampMixed() copy goes long before src: let go of it then.
+        lit.addEventListener('dispose', () => src.removeEventListener('dispose', withSrc));
         return copy;
-    }
-
-    /** The sun-lit material a lampLit() copy was made from; any other comes back as it is. */
-    sunLit(material: THREE.Material): THREE.Material {
-        return this.sunLitOriginals.get(material) ?? material;
     }
 
     update(delta: number) {
@@ -843,6 +900,10 @@ export class SceneMaterialManager implements KernelTask {
                 distance: { value: 0 },
                 normalModelMatrix: { value: new THREE.Matrix3() },
                 uShadeContrast: { value: 0 },
+                // Its own share of the lamps' light (paint sets it), and the
+                // lamps' frame, shared by reference like the sun's.
+                uLamp: { value: new THREE.Vector2() },
+                ...LAMP_UNIFORMS,
                 clipBelowY: {
                     value: typeof properties.clipBelowY === 'number'
                         ? properties.clipBelowY
@@ -1015,23 +1076,6 @@ export class SceneMaterialManager implements KernelTask {
     }
 
     /**
-     * Moves a built material under artificial light or back under the sun
-     * (SceneMaterialCommonProperties.interior), for a model that goes indoors
-     * and out: the pilot on foot.
-     */
-    setInterior(material: THREE.Material, interior: boolean): void {
-        if (!this.materials.has(material as THREE.ShaderMaterial)) return;
-        const m = material as THREE.ShaderMaterial;
-        const d = m.userData as SceneMaterialData;
-        if ((d.interior ?? false) === interior) return;
-        d.interior = interior;
-        if (d.shaded) {
-            Object.assign(m.uniforms, interior ? INTERIOR_LIGHT_UNIFORMS : SUN_UNIFORMS);
-        }
-        this.paint(m, this.palette);
-    }
-
-    /**
      * The palette lamp-lit materials take their palette colours from: the
      * noon one, the light of the ship's lamps. Applies at the next setPalette.
      */
@@ -1052,6 +1096,18 @@ export class SceneMaterialManager implements KernelTask {
         this.updateFxFire();
     }
 
+    /**
+     * A palette colour (its shade with `shade`) under `mix` of the lamps: the
+     * time of day's at 0, the lamps' full-light one (setInteriorPalette) at 1,
+     * and in between the two mixed in linear light.
+     */
+    private litColor(palette: Palette, category: PaletteCategory, shade: boolean, mix: number, out: THREE.Color): THREE.Color {
+        const of = (p: Palette) => this.colorCache.getColor(shade ? PaletteColorShade(p, category) : PaletteColor(p, category));
+        if (mix <= 0) return out.copy(of(palette));
+        if (mix >= 1) return out.copy(of(this.interiorPalette));
+        return out.copy(of(palette)).lerp(of(this.interiorPalette), mix);
+    }
+
     private paint(m: THREE.ShaderMaterial, palette: Palette): void {
         const d = m.userData as SceneMaterialData & { wingtipTrailDriven?: boolean };
         if (d.wingtipTrailDriven) {
@@ -1060,10 +1116,10 @@ export class SceneMaterialManager implements KernelTask {
         const u = m.uniforms as SceneMaterialUniforms;
         const c = d.category;
         // Under the lamps, the colours at full light whatever the time of day.
-        const from = d.interior ? this.interiorPalette : palette;
+        const mix = d.lampMix ?? (d.interior ? 1 : 0);
         if (!d.rawColor) {
-            u.color.value.copy(this.colorCache.getColor(PaletteColor(from, c)));
-            u.colorSecondary.value.copy(this.colorCache.getColor(PaletteColorShade(from, c)));
+            this.litColor(palette, c, false, mix, u.color.value);
+            this.litColor(palette, c, true, mix, u.colorSecondary.value);
             if (d.tint) {
                 u.color.value.multiply(_tint.fromArray(d.tint));
                 u.colorSecondary.value.multiply(_tint);
@@ -1079,9 +1135,14 @@ export class SceneMaterialManager implements KernelTask {
             // last palette's dimming in place".
             const raw = this.colorCache.getColor(d.rawColor);
             // Under artificial light it is the same colour day and night.
-            const light = d.interior ? [1, 1, 1] : palette.light ?? [1, 1, 1];
-            u.color.value.setRGB(raw.r * light[0], raw.g * light[1], raw.b * light[2]);
+            const light = palette.light ?? [1, 1, 1];
+            const lit = (k: number) => light[k] + (1 - light[k]) * mix;
+            u.color.value.setRGB(raw.r * lit(0), raw.g * lit(1), raw.b * lit(2));
             u.colorSecondary.value.copy(u.color.value);
+        }
+        if (d.shaded && u.uLamp) {
+            // The light's share; the shader works out the lamps' own.
+            (u.uLamp.value as THREE.Vector2).setX(mix);
         }
         if (d.shaded && d.terrain) {
             // Two halves, matching what the modes are made of: the tone
@@ -1106,13 +1167,13 @@ export class SceneMaterialManager implements KernelTask {
         }
         if (!d.shaded && d.secondTone !== undefined) {
             const second = { color: u.uSecondTone, colorSecondary: u.uSecondToneShade } as unknown as SceneMaterialUniforms;
-            second.color.value.copy(this.colorCache.getColor(PaletteColor(from, d.secondTone)));
-            second.colorSecondary.value.copy(this.colorCache.getColor(PaletteColorShade(from, d.secondTone)));
+            this.litColor(palette, d.secondTone, false, mix, second.color.value);
+            this.litColor(palette, d.secondTone, true, mix, second.colorSecondary.value);
             this.applyWaterTweak(d.secondTone, second);
         }
         if (!d.shaded && d.markCategories) {
-            u.uMarkColorA.value.copy(this.colorCache.getColor(PaletteColor(from, d.markCategories[0])));
-            u.uMarkColorB.value.copy(this.colorCache.getColor(PaletteColor(from, d.markCategories[1])));
+            this.litColor(palette, d.markCategories[0], false, mix, u.uMarkColorA.value);
+            this.litColor(palette, d.markCategories[1], false, mix, u.uMarkColorB.value);
         }
         if (d.particles && d.ramp) {
             if (d.category === PaletteCategory.FX_SMOKE) {
