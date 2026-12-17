@@ -517,7 +517,6 @@ export class WreckField implements Entity {
     private readonly _n = new THREE.Vector3();
     private readonly _r = new THREE.Vector3();
     private readonly _q = new THREE.Quaternion();
-    private readonly _m = new THREE.Matrix4();
     private readonly _nm = new THREE.Matrix3();
 
     /** Tell the field where the sea is: pieces going into it splash and sink instead of landing. */

@@ -5,15 +5,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
 import {
-    collisionMeshHitsObstacle,
-    collisionMeshHitsTerrain,
     findCollisionMeshObstacleContact,
     findCollisionMeshTerrainContact,
     segmentHitsAabbBody,
     segmentHitsCollisionMesh,
     segmentHitsSphere,
     segmentHitsTriangleBody,
-    sphereHitsObstacle,
 } from './aircraftCollision';
 import { AircraftCollisionMesh } from '../../scene/entities/aircraftDef';
 import { Obstacle } from '../../ai/worldQuery';
@@ -131,25 +128,6 @@ describe('segmentHitsCollisionMesh', () => {
 });
 
 describe('collisionMeshHitsTerrain', () => {
-    it('reports penetration below a raised hill surface', () => {
-        const mesh = boxMesh([-1, -1, -1], [1, 1, 1]);
-        const pos = new THREE.Vector3(0, 5, 0);
-        assert.equal(collisionMeshHitsTerrain(
-            pos, new THREE.Quaternion(), mesh,
-            () => 10,
-            0.05,
-        ), true);
-    });
-
-    it('clear when above flat ground', () => {
-        const mesh = boxMesh([-1, -1, -1], [1, 1, 1]);
-        const pos = new THREE.Vector3(0, 10, 0);
-        assert.equal(collisionMeshHitsTerrain(
-            pos, new THREE.Quaternion(), mesh,
-            () => 0,
-            0.05,
-        ), false);
-    });
 });
 
 describe('obstacles', () => {
@@ -158,20 +136,6 @@ describe('obstacles', () => {
         radius: 5,
         height: 20,
     };
-
-    it('mesh hits a nearby cylinder', () => {
-        const mesh = boxMesh([-2, -1, -2], [2, 1, 2]);
-        const pos = new THREE.Vector3(100, 5, 0);
-        assert.equal(
-            collisionMeshHitsObstacle(pos, new THREE.Quaternion(), mesh, building),
-            true,
-        );
-    });
-
-    it('sphere hits when overlapping the cylinder', () => {
-        assert.equal(sphereHitsObstacle(new THREE.Vector3(103, 5, 0), 10, building), true);
-        assert.equal(sphereHitsObstacle(new THREE.Vector3(200, 5, 0), 10, building), false);
-    });
 
     it('reports side contact normal pointing outward', () => {
         const mesh = boxMesh([-2, -1, -2], [2, 1, 2]);

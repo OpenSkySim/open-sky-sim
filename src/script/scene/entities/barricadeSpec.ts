@@ -87,8 +87,6 @@ export const BARRICADE_LOWER_LIFT_M = 0.04;
  * staggered assemblies' worth across the span.
  */
 export const BARRICADE_STRAP_COUNT = 30;
-/** Webbing cut width, shackle to shackle, as rigged between the stanchions. */
-export const BARRICADE_WEBBING_WIDTH_M = 2 * BARRICADE_HALF_SPAN_M;
 
 /** Seconds for the stanchions to swing from flush to upright (real rigging takes ~3 min). */
 export const BARRICADE_RAISE_S = 6;

@@ -56,11 +56,6 @@ export class TouchStartGate {
         this.update();
     }
 
-    /** Whether the gate covers the game now. */
-    isBlocking(): boolean {
-        return this.blocking;
-    }
-
     private isTouch(): boolean {
         return this.mode === 'on' || (this.mode === 'auto' && this.coarsePointer.matches);
     }

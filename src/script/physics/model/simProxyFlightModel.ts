@@ -3,7 +3,7 @@ import { FlightModel } from './flightModel';
 import { Fm2AircraftConfig } from '../fm2/fm2AircraftConfig';
 import {
     formatF16ThrottleHud, stepF16ThrottleDetent, isF16AbDetentBand,
-    adjustF16ThrottleInput, getF16ThrottleZone, f16ThrottleAudioLevel, getF16EngineNozzleColor,
+    adjustF16ThrottleInput, f16ThrottleAudioLevel, getF16EngineNozzleColor,
 } from '../f16Engine';
 import { FcsPitchLimiter } from '../fm2/fcs';
 import { CombatSimClient, SimAircraftProxy } from '../sim/combatSimClient';
@@ -41,7 +41,6 @@ export class SimProxyFlightModel extends FlightModel implements SimAircraftProxy
     private simPitchLimiterMode = 0;
     private simArrestorLatch = -1;
     private simBarricade = 0;
-    private readonly simArrestorHook = new THREE.Vector3();
 
     constructor(
         private readonly client: CombatSimClient,
@@ -121,11 +120,6 @@ export class SimProxyFlightModel extends FlightModel implements SimAircraftProxy
         this.limitersEnabled = this.simLimitersEnabled;
         this.simArrestorLatch = buf[base + AC.arrestorLatch] ?? -1;
         this.simBarricade = buf[base + AC.barricade] ?? 0;
-        this.simArrestorHook.set(
-            buf[base + AC.hookX] ?? 0,
-            buf[base + AC.hookY] ?? 0,
-            buf[base + AC.hookZ] ?? 0,
-        );
 
         // The state is the model's last 120 Hz step, which ends `deltaRemainder`
         // before the snapshot's time. (Its previous step is left out: a parked
@@ -218,10 +212,6 @@ export class SimProxyFlightModel extends FlightModel implements SimAircraftProxy
         return this.client.getManeuverLabel(this.simId);
     }
 
-    getSimWheelBrakes(): boolean {
-        return this.simWheelBrakes;
-    }
-
     /** Latched arrestor cable index, or -1 when free. */
     /** Barricade engagement from the sim (see BarricadeEngagement). */
     getBarricadeEngagement(): number {
@@ -230,11 +220,6 @@ export class SimProxyFlightModel extends FlightModel implements SimAircraftProxy
 
     getArrestorLatch(): number {
         return this.simArrestorLatch;
-    }
-
-    /** World-space hook position from the latest worker snapshot. */
-    getArrestorHookWorld(out: THREE.Vector3): THREE.Vector3 {
-        return out.copy(this.simArrestorHook);
     }
 
     // --- FlightModel overrides ------------------------------------------------
@@ -335,11 +320,6 @@ export class SimProxyFlightModel extends FlightModel implements SimAircraftProxy
     adjustThrottleInput(current: number, step: number): number {
         if (!this.isAfterburner()) return super.adjustThrottleInput(current, step);
         return adjustF16ThrottleInput(current, step);
-    }
-
-    getThrottleZone(): string {
-        if (!this.isAfterburner()) return 'mil';
-        return getF16ThrottleZone(this.effectiveThrottle);
     }
 
     getThrottleAudioLevel(): number {

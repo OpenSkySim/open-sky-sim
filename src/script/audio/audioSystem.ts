@@ -9,7 +9,7 @@ export class AudioClip {
     /** Wanted audible: play() may come before the buffer has decoded. */
     private playing = false;
 
-    constructor(url: string, private context: AudioContext, resources: AudioResourceManager, private loop: boolean, private destination: AudioNode) {
+    constructor(url: string, context: AudioContext, resources: AudioResourceManager, loop: boolean, private destination: AudioNode) {
         resources.load(url, resource => {
             this.audioSource = new AudioBufferSourceNode(context, { buffer: resource.getBuffer(), loop, playbackRate: this._rate });
             this.gainNode = new GainNode(context, { gain: this._gain });
@@ -80,15 +80,7 @@ export class AudioSystem {
         return clip;
     }
 
-    getInstance(url: string, loop: boolean): AudioClip {
-        return new AudioClip(url, this.context, this.resources, loop, this.masterGain);
-    }
-
     setMasterVolume(volume: number): void {
         this.masterGain.gain.value = Math.max(0, Math.min(1, volume));
-    }
-
-    getMasterVolume(): number {
-        return this.masterGain.gain.value;
     }
 }

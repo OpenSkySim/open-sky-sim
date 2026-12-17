@@ -110,8 +110,6 @@ export class AceAiPilot implements AiPilotController {
         this.fcc = new FlightControlComputer(aircraft, world, {
             maxSpeed: options.maxSpeed ?? 240,
             hardDeck: options.hardDeck ?? 150,
-            pitchKp: options.pitchKp,
-            pitchKd: options.pitchKd,
             pitchSlew: options.pitchSlew,
         });
 

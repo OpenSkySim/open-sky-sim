@@ -95,10 +95,6 @@ export class Mp4VideoWriter {
         return writer;
     }
 
-    get framesWritten(): number {
-        return this.frameIndex;
-    }
-
     /**
      * Grab `canvas` as the next frame. The grab itself happens before the
      * first await, so call this in the same task as the render that drew it.

@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { buildTriangleBvh, bvhClosest, bvhClosestPoint } from '../collision/triangleBvh';
 import { buildWebCollider, WebCollider, withoutGear } from './webCollider';
 import { decimateSoup } from './webDecimate';
-import { BARRICADE_DECK_Y, BARRICADE_LOCAL_Z, BARRICADE_MID_X } from '../../scene/entities/barricadeSpec';
+import { BARRICADE_LOCAL_Z, BARRICADE_MID_X } from '../../scene/entities/barricadeSpec';
 import { buildRiggedWeb, WebLayout } from './webLayout';
 import { WebSolver, WebSolverState } from './webSolver';
 import { WebDeck } from './webDeck';

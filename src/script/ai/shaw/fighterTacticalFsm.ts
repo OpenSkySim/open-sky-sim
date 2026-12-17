@@ -66,7 +66,7 @@ export class FighterTacticalFSM {
 
     update(self: AircraftSnapshot, target: AircraftSnapshot, delta: number): FlightCommand {
         const geom = computeTacticalGeometry(self, target);
-        this.currentState = this.evaluateState(geom);
+        this.currentState = classifyTacticalState(geom);
         this.maneuverTimer += delta;
 
         switch (this.currentState) {
@@ -78,22 +78,6 @@ export class FighterTacticalFSM {
             default:
                 return this.executeNeutral(self, target, geom);
         }
-    }
-
-    private evaluateState(geom: TacticalGeometry): TacticalState {
-        // Defensive: bandit is in our rear hemisphere AND tracking us.
-        // (TAA alone is also small in a head-on pass — require ATA > 120° so
-        // the threat is actually on our six, not merging from the front.)
-        if (geom.taa < 60 * Math.PI / 180
-            && geom.ata > 120 * Math.PI / 180
-            && geom.range < 2500) {
-            return 'DEFENSIVE';
-        }
-        // Offensive: we are on their six inside engagement range.
-        if (geom.aot < 60 * Math.PI / 180 && geom.range < 4000) {
-            return 'OFFENSIVE';
-        }
-        return 'NEUTRAL';
     }
 
     private executeOffensive(
@@ -240,13 +224,17 @@ export class FighterTacticalFSM {
     }
 }
 
-/** Convenience for unit tests that only need state classification. */
+/** The tactical posture the geometry puts us in. */
 export function classifyTacticalState(geom: TacticalGeometry): TacticalState {
+    // Defensive: bandit is in our rear hemisphere AND tracking us.
+    // (TAA alone is also small in a head-on pass — require ATA > 120° so
+    // the threat is actually on our six, not merging from the front.)
     if (geom.taa < 60 * Math.PI / 180
         && geom.ata > 120 * Math.PI / 180
         && geom.range < 2500) {
         return 'DEFENSIVE';
     }
+    // Offensive: we are on their six inside engagement range.
     if (geom.aot < 60 * Math.PI / 180 && geom.range < 4000) {
         return 'OFFENSIVE';
     }

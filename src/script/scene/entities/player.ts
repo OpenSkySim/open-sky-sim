@@ -26,7 +26,7 @@ import { attachToRenderList } from '../../render/renderList';
 import { trackAircraftMaterial, trackAircraftMesh } from './aircraftDebug';
 import { SUN_STATE } from '../materials/shaders/sun';
 import { WeaponsTarget } from './weaponsTarget';
-import { AircraftCollisionMesh, ControlAxis, ControlSurfaceConfig, FlyableAircraftDef, SwingWingsConfig } from './aircraftDef';
+import { AircraftCollisionMesh, ControlSurfaceConfig, FlyableAircraftDef, SwingWingsConfig } from './aircraftDef';
 import { bakeCollisionMeshFromModel } from './carrierDeck';
 import { nextWingSweepMode, poseSurface, stepWingSweep, WingSweepMode, wingSweepTarget } from './wingSweep';
 import { Combatant, Faction } from '../../weapons/combatant';
@@ -995,11 +995,6 @@ export class PlayerEntity implements Entity {
         this.combatSim?.setForceVectorsRequested(PLAYER_SIM_ID, enabled);
     }
 
-    /** Get aircraft model node for debug manipulation. */
-    getModelNode(): LODHelper {
-        return this.modelBody;
-    }
-
     /**
      * Not drawn at all: the hangar spawn shows a stand-in coming up from the
      * hangar while this one waits, held, where it will take over.
@@ -1352,10 +1347,6 @@ export class PlayerEntity implements Entity {
         this.combatSim?.setInputEnabled(PLAYER_SIM_ID, !this.simulationPaused && !out);
     }
 
-    get isPilotOut(): boolean {
-        return this.pilotOut;
-    }
-
     /** The first crew seat (body frame, unscaled), or none for an aircraft with no canopy to sit under. */
     getPilotSeat(out: THREE.Vector3): THREE.Vector3 | undefined {
         const seat = this.pilotSeats[0];
@@ -1396,10 +1387,6 @@ export class PlayerEntity implements Entity {
     setReplayPose(pose: PlayerReplayPose | undefined): void {
         this.replayPose = pose;
         this.updateDisplayTransform();
-    }
-
-    get showcaseMode(): boolean {
-        return this._showcaseMode;
     }
 
     get controlsEnabled(): boolean {
@@ -1744,13 +1731,6 @@ export class PlayerEntity implements Entity {
         return out.copy(this._hookHingeBody);
     }
 
-    /** World-space hook tip matching the rendered tailhook / cable V-mid. */
-    getArrestorHookTipWorld(out: THREE.Vector3): THREE.Vector3 {
-        return out.copy(this._hookTipBody)
-            .applyQuaternion(this.displayQuaternion)
-            .add(this.displayPosition);
-    }
-
     /** Provide the live carrier pose so a latched hook aims at the moving sheave. */
     setArrestorCarrierPoseProvider(getPose: () => ArrestorCarrierPose): void {
         this.getArrestorCarrierPose = getPose;
@@ -1795,18 +1775,6 @@ export class PlayerEntity implements Entity {
         return this.obj.getWorldDirection(v);
     }
 
-    getWorldUp(v: THREE.Vector3): THREE.Vector3 {
-        return v
-            .copy(UP)
-            .applyQuaternion(this.obj.quaternion);
-    }
-
-    getWorldRight(v: THREE.Vector3): THREE.Vector3 {
-        return v
-            .copy(RIGHT)
-            .applyQuaternion(this.obj.quaternion);
-    }
-
     get throttleUnit(): number {
         return this.isWorkerControlled()
             ? this.flightModel.getPilotThrottle()
@@ -1841,10 +1809,6 @@ export class PlayerEntity implements Entity {
             : this.yaw;
     }
 
-    get rawSpeed(): number {
-        return this.velocity.length();
-    }
-
     get velocityVector(): THREE.Vector3 {
         return this.velocity;
     }
@@ -1871,10 +1835,6 @@ export class PlayerEntity implements Entity {
 
     get loadFactorG(): number {
         return this.flightModel.getLoadFactorG();
-    }
-
-    get engineThrustKn(): number {
-        return this.flightModel.getEngineThrustKn();
     }
 
     get throttleHudText(): string {

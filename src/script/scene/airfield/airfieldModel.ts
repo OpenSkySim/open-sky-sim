@@ -497,25 +497,10 @@ class MeshParts {
     }
 
     /**
-     * A quad in a material of its own, with UVs (0,0), (0,1), (1,1), (1,0) at
-     * a, b, c, d. Never merged: it goes out as its own mesh, in its place in
-     * the drawing order.
-     */
-    addTexturedQuad(
-        paint: Paint, material: THREE.Material,
-        a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3,
-    ): void {
-        this.parts.set('textured#' + this.parts.size, {
-            paint,
-            material,
-            positions: [a, b, c, a, c, d].flatMap(p => [p.x, p.y, p.z]),
-            uvs: [0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0],
-        });
-    }
-
-    /**
-     * {@link addTexturedQuad} for a strip of quads laid end to end, one mesh:
-     * each piece's corners wound as there, its UVs running u0 to u1 along it.
+     * A strip of quads laid end to end in a material of its own, one mesh.
+     * Never merged: it goes out as its own mesh, in its place in the drawing
+     * order. Each piece's corners a, b, c, d take UVs (u0,0), (u0,1), (u1,1),
+     * (u1,0).
      */
     addTexturedQuads(
         paint: Paint, material: THREE.Material,

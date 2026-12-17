@@ -218,8 +218,6 @@ type FirePool = {
 
 const MAX_FIRE_POOLS = 6;
 const MAX_POOL_POINTS = 96;
-/** A new point is dropped each time the fuselage has moved this far (m). */
-const POOL_POINT_STEP_M = 2.5;
 const POOL_LIFE_S = 170;
 /** Time constant (s) for each point to spread out to its full radius. */
 const POOL_SPREAD_S = 3.5;
@@ -1273,7 +1271,6 @@ export class DamageSmokeField implements Entity {
         }
     }
 
-    private readonly poolScratch = new THREE.Vector3();
     private readonly poolScratch2 = new THREE.Vector3();
     private readonly markScratch = new THREE.Vector3();
 

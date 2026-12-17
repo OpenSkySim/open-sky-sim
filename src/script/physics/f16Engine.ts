@@ -39,47 +39,6 @@ export function getF16EngineNozzleColor(lever: number): string {
     return F16_ENGINE_NOZZLE_COLORS.mil;
 }
 
-export interface F16AfterburnerConeDither {
-    primary: string;
-    secondary: string;
-}
-
-/** AB cone dither pair (solid orange in AB1, solid yellow in AB2); null when MIL. */
-export function getF16AfterburnerConeDither(lever: number): F16AfterburnerConeDither | null {
-    const zone = getF16ThrottleZone(lever);
-    if (zone === 'ab-min') {
-        return {
-            primary: F16_ENGINE_NOZZLE_COLORS.abMin,
-            secondary: F16_ENGINE_NOZZLE_COLORS.abMin,
-        };
-    }
-    if (zone === 'ab-max') {
-        return {
-            primary: F16_ENGINE_NOZZLE_COLORS.abMax,
-            secondary: F16_ENGINE_NOZZLE_COLORS.abMax,
-        };
-    }
-    return null;
-}
-
-
-const F16_AFTERBURNER_CONE_LENGTH_M = {
-    mil: 0,
-    abMin: 1.96,
-    abMax: 3.43,
-} as const;
-
-export function getF16AfterburnerConeLengthM(lever: number): number {
-    const zone = getF16ThrottleZone(lever);
-    if (zone === 'ab-min') {
-        return F16_AFTERBURNER_CONE_LENGTH_M.abMin;
-    }
-    if (zone === 'ab-max') {
-        return F16_AFTERBURNER_CONE_LENGTH_M.abMax;
-    }
-    return F16_AFTERBURNER_CONE_LENGTH_M.mil;
-}
-
 /** Lever [0, 1] as 0–100 throttle quadrant position. */
 function leverToPercent(lever: number): number {
     return clampLever(lever) * 100;
@@ -124,10 +83,6 @@ export function computeF16EngineThrustN(lever: number, altitudeMeters: number): 
     const rho = computeAirDensity(altitudeMeters);
     const factor = computeThrustDensityFactor(rho, altitudeMeters);
     return slKn * 1000 * factor;
-}
-
-export function computeF16EngineThrustKn(lever: number, altitudeMeters: number): number {
-    return computeF16EngineThrustN(lever, altitudeMeters) / 1000;
 }
 
 /** HUD label: MIL 20–100% → AB1 → AB2. */

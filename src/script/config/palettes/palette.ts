@@ -171,41 +171,6 @@ export interface Palette {
     light?: readonly [number, number, number];
 }
 
-export type PaletteFogCategories = PaletteCategory.FOG_SKY | PaletteCategory.FOG_TERRAIN | PaletteCategory.FOG_SPECKLE | PaletteCategory.FOG_LIGHT;
-
-const FogColorCategoryMap: Map<PaletteCategory, PaletteFogCategories> = new Map([
-    [PaletteCategory.SKY, PaletteCategory.FOG_SKY],
-    [PaletteCategory.SCENERY_SPECKLE, PaletteCategory.FOG_SPECKLE],
-    [PaletteCategory.LIGHT_RED, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.LIGHT_GREEN, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.LIGHT_YELLOW, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.LIGHT_WHITE, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.LIGHT_BLUE, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.FX_FIRE, PaletteCategory.FOG_LIGHT],
-]);
-
-const FogValueCategoryMap: Map<PaletteCategory, PaletteFogCategories> = new Map([
-    [PaletteCategory.SKY, PaletteCategory.FOG_SKY],
-    [PaletteCategory.SCENERY_SPECKLE, PaletteCategory.FOG_SPECKLE],
-    [PaletteCategory.LIGHT_RED, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.LIGHT_GREEN, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.LIGHT_YELLOW, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.LIGHT_WHITE, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.LIGHT_BLUE, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.FX_FIRE, PaletteCategory.FOG_LIGHT],
-    // Ocean keeps reading farther than land fog would allow.
-    [PaletteCategory.TERRAIN_WATER, PaletteCategory.FOG_LIGHT],
-    [PaletteCategory.TERRAIN_SHALLOW_WATER, PaletteCategory.FOG_LIGHT],
-]);
-
-export function FogColorCategory(cat: PaletteCategory): PaletteFogCategories {
-    return FogColorCategoryMap.get(cat) || PaletteCategory.FOG_TERRAIN;
-}
-
-export function FogValueCategory(cat: PaletteCategory): PaletteFogCategories {
-    return FogValueCategoryMap.get(cat) || PaletteCategory.FOG_TERRAIN;
-}
-
 export function PaletteColor(p: Palette, c: PaletteCategory): string {
     const v = p.colors[c];
     return typeof v === 'string' ? v : v[0];

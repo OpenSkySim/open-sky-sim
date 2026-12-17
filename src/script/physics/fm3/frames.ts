@@ -78,5 +78,4 @@ export function simOmegaFromNasaRates(p: number, q: number, r: number, out: Floa
     return out;
 }
 
-export const FT_TO_M = 0.3048;
 export const DEG = Math.PI / 180;

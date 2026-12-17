@@ -1,7 +1,3 @@
-import * as THREE from 'three';
-
-const GRAVITY = 9.8;
-
 const GROUND_AIR_DENSITY = 1.225; // kg/m³ at sea level, ISA
 const VNE_MACH = 0.95; // transonic drag rise onset (sim only; paper k₂ = 0)
 
@@ -83,7 +79,3 @@ export function computeDynamicPressureDragPenalty(speedMps: number, altitudeMete
 }
 
 
-
-export function computeLoadFactorG(accel: THREE.Vector3, up: THREE.Vector3, gravity = GRAVITY): number {
-    return (accel.x * up.x + (accel.y + gravity) * up.y + accel.z * up.z) / gravity;
-}

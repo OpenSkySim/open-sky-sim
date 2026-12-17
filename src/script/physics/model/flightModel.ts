@@ -384,10 +384,6 @@ export abstract class FlightModel {
         this.wheelBrakesApplied = applied;
     }
 
-    isWheelBrakesApplied(): boolean {
-        return this.wheelBrakesApplied;
-    }
-
     /**
      * Select the high-alpha forebody Reynolds regime (Ericsson, ICAS-92-4.6R).
      * false (default) = full-scale flight, laterally symmetric (no nose slice);

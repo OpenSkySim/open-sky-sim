@@ -120,9 +120,9 @@ describe('AggressiveAiPilot engage scenarios', () => {
             pilot.update(1 / 60);
             ac.step(1 / 60);
             fired = fired || pilot.isFiring;
-            if (pilot.getAggressiveStateLabel() === 'ATTACK' && fired) break;
+            if (pilot.getTacticalState() === 'ATTACK' && fired) break;
         }
-        assert.equal(pilot.getAggressiveStateLabel(), 'ATTACK');
+        assert.equal(pilot.getTacticalState(), 'ATTACK');
         assert.ok(pilot.getManeuverLabel().startsWith('AGGRESSIVE:'));
         assert.ok(fired || pilot.getManeuverLabel().includes('PURSUIT') || pilot.getManeuverLabel().includes('YO_YO'));
     });
@@ -145,7 +145,7 @@ describe('AggressiveAiPilot engage scenarios', () => {
         for (let i = 0; i < 90; i++) {
             pilot.update(1 / 60);
             ac.step(1 / 60);
-            sawCounter = sawCounter || pilot.getAggressiveStateLabel() === 'COUNTER';
+            sawCounter = sawCounter || pilot.getTacticalState() === 'COUNTER';
             // Never a "defensive"/disengage label — every maneuver keeps pressing.
             assert.ok(!pilot.getManeuverLabel().toUpperCase().includes('EXTEND'));
             assert.ok(!pilot.getManeuverLabel().toUpperCase().includes('BREAK'));
@@ -167,7 +167,7 @@ describe('AggressiveAiPilot engage scenarios', () => {
         pilot.setPhase(AiFlightPhase.ENGAGE);
         pilot.setTarget(tgt);
         pilot.update(1 / 60);
-        assert.equal(pilot.getAggressiveStateLabel(), 'ATTACK');
+        assert.equal(pilot.getTacticalState(), 'ATTACK');
         assert.equal(pilot.getManeuverLabel(), 'AGGRESSIVE:HIGH_YO_YO');
     });
 });

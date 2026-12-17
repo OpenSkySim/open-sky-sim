@@ -132,7 +132,6 @@ export interface Fm3FcsInput {
 export class Fm3Fcs {
     private integrator = 0;
     private yawLowPass = 0;
-    private lastStab = 0;
     private alphaRate = 0;
     private nzRate = 0;
     private prevAlpha = 0;
@@ -147,7 +146,6 @@ export class Fm3Fcs {
     reset(): void {
         this.integrator = 0;
         this.yawLowPass = 0;
-        this.lastStab = 0;
         this.alphaRate = 0;
         this.nzRate = 0;
         this.hasPrev = false;
@@ -161,7 +159,6 @@ export class Fm3Fcs {
         const k = this.schedule(input.qbar);
         const feedback = k * (p.kq * input.q + p.kAlpha * input.alpha);
         this.integrator = clamp((feedback - stab) / Math.max(1e-6, k * p.ki), -p.integratorLimit, p.integratorLimit);
-        this.lastStab = stab;
         this.hasPrev = false;
     }
 
@@ -231,7 +228,6 @@ export class Fm3Fcs {
             this.integrator = clamp(this.integrator + error * dt, -cp.integratorLimit, cp.integratorLimit);
         }
         stab = clamp(stab, -cp.maxStab, cp.maxStab);
-        this.lastStab = stab;
 
         // ---- Roll ----
         let rollFade = 1;
@@ -281,11 +277,6 @@ export class Fm3Fcs {
         out[CHANNEL_INDEX.lef] = this.cfg.lef.enabled && !input.landed
             ? leadingEdgeFlapSchedule(alpha, input.qbar, input.staticPressure)
             : 0;
-    }
-
-    /** Last symmetric stabilator command (rad). */
-    get stabCommand(): number {
-        return this.lastStab;
     }
 }
 

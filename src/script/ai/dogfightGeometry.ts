@@ -17,8 +17,6 @@ const _tail = new THREE.Vector3();
 const _relPos = new THREE.Vector3();
 const _relVel = new THREE.Vector3();
 const _iter = new THREE.Vector3();
-const _bullet = new THREE.Vector3();
-const _tgt = new THREE.Vector3();
 
 /**
  * "Energy height" (m): altitude plus the altitude-equivalent of kinetic

@@ -123,7 +123,6 @@ export class MapView {
     /** Share of the page's width the empty left pane takes. */
     private split = 0.5;
     private urlTimer = 0;
-    private readonly _p = new THREE.Vector3();
 
     /** Built once, closed; {@link open} shows it. */
     constructor(private readonly host: MapViewHost) {

@@ -172,10 +172,6 @@ const HOLD_WEIGHT = 1e4;
 const OFF_LAND_M = 2;
 /** ... and this far off, it is a structure, and the land is left alone, metres. */
 const NO_BED_OFF_LAND_M = 15;
-/** Deepest cutting or highest embankment a bed may need, metres. */
-const MAX_EARTHWORK_M = 6;
-/** Half length of the vertical curve a grade break is rounded into, metres. */
-const CURVE_RADIUS_M = 80;
 /**
  * Cost of climbing a metre past the limit, against a squared metre of
  * earthworks at one sample: high, so the grade only gives way where the
@@ -5859,19 +5855,6 @@ class SoupMesh {
         const wd = ((p[b * 3] - p[a * 3]) * (v - p[a * 3 + 1]) - (u - p[a * 3]) * (p[b * 3 + 1] - p[a * 3 + 1])) / det;
         const wa = 1 - wb - wd;
         return wa >= -1e-6 && wb >= -1e-6 && wd >= -1e-6 ? [wa, wb, wd] : undefined;
-    }
-
-    /** Plan points (u, v pairs) of the corners of every face markWalls flagged. */
-    wallPoints(): number[] {
-        const out: number[] = [];
-        for (const tri of this.tris) {
-            if (tri.alive && tri.wall) {
-                for (const id of tri.c) {
-                    out.push(this.pos[id * 3], this.pos[id * 3 + 1]);
-                }
-            }
-        }
-        return out;
     }
 
     /**

@@ -22,7 +22,7 @@ import {
 } from '../aeroUtils';
 import {
     adjustF16ThrottleInput, computeF16EngineThrustN, f16ThrottleAudioLevel,
-    formatF16ThrottleHud, getF16EngineNozzleColor, getF16ThrottleZone,
+    formatF16ThrottleHud, getF16EngineNozzleColor,
     isF16AbDetentBand, stepF16ThrottleDetent,
 } from '../f16Engine';
 import { AeroSurface } from '../fm2/aeroSurface';
@@ -993,7 +993,6 @@ export class Fm2FlightModel extends FlightModel {
     stepThrottleDetent(current: number, direction: 1 | -1): number { return this.afterburner ? stepF16ThrottleDetent(current, direction) : super.stepThrottleDetent(current, direction); }
     isInThrottleAbDetentBand(lever: number): boolean { return this.afterburner ? isF16AbDetentBand(lever) : super.isInThrottleAbDetentBand(lever); }
     adjustThrottleInput(current: number, step: number): number { return this.afterburner ? adjustF16ThrottleInput(current, step) : super.adjustThrottleInput(current, step); }
-    getThrottleZone(): string { return this.afterburner ? getF16ThrottleZone(this.effectiveThrottle) : 'mil'; }
     getThrottleAudioLevel(): number { return this.afterburner ? f16ThrottleAudioLevel(this.effectiveThrottle) : super.getThrottleAudioLevel(); }
     getEngineNozzleColor(): string { return this.afterburner ? getF16EngineNozzleColor(this.effectiveThrottle) : super.getEngineNozzleColor(); }
 }

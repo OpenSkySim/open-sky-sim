@@ -9,11 +9,10 @@ import {
     MPS_TO_KTS,
 } from './f16Profile';
 import {
-    computeF16AfterburnerThrust,
     computeF16LevelFlightMaxSpeed,
     findF16PeakLevelFlightSpeed,
 } from './levelFlightEquilibrium';
-import { computeF16EngineThrustKn } from './f16Engine';
+import { computeF16EngineThrustN } from './f16Engine';
 
 function evaluateFlightModel(caseRow: F16ReferenceCase): number {
     switch (caseRow.metric) {
@@ -34,7 +33,7 @@ function evaluateFlightModel(caseRow: F16ReferenceCase): number {
         case 'cruiseSpeedMps':
             return F16_PROFILE.cruiseSpeedMps;
         case 'abThrustKn':
-            return computeF16EngineThrustKn(1.0, caseRow.altitudeMeters);
+            return computeF16EngineThrustN(1.0, caseRow.altitudeMeters) / 1000;
         case 'maxMach': {
             const speedMps = computeF16LevelFlightMaxSpeed(caseRow.altitudeMeters);
             return computeMachNumber(speedMps, caseRow.altitudeMeters);

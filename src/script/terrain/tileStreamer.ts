@@ -335,22 +335,6 @@ export class TileStreamer<T, G> {
 }
 
 /**
- * Extrapolate the camera position along its velocity, for prefetch. Returns
- * the point the camera is expected to reach in `lookaheadS` seconds.
- */
-export function predictPosition(
-    x: number, y: number, z: number,
-    vx: number, vy: number, vz: number,
-    lookaheadS: number,
-): { x: number; y: number; z: number } {
-    return {
-        x: x + vx * lookaheadS,
-        y: y + vy * lookaheadS,
-        z: z + vz * lookaheadS,
-    };
-}
-
-/**
  * Where to prefetch: ahead along the direction the camera is *looking*.
  *
  * Extrapolating along velocity instead only works when the camera faces the

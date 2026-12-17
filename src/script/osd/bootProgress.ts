@@ -194,15 +194,6 @@ export function setBootProgress(percent: number, label: string): void {
     runBar();
 }
 
-export function hideBootProgress(): void {
-    const root = document.getElementById('boot-progress');
-    if (!root) {
-        return;
-    }
-    root.classList.add('hidden');
-    stopBar();
-}
-
 /**
  * Switch the overlay from the opaque boot screen to a blurred pane over the
  * live view, for the streaming hold after boot (see Game.holdUntilStreamed).

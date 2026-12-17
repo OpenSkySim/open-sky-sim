@@ -42,7 +42,6 @@ const DOOR_TRAVEL_S = 10;
 const DOOR_ROLL_SIGN = { fwd: -1, aft: 1 } as const;
 
 export type CarrierMachineId = 'lift_fwd' | 'lift_aft' | 'door_fwd' | 'door_aft';
-export const CARRIER_MACHINES: readonly CarrierMachineId[] = ['lift_fwd', 'lift_aft', 'door_fwd', 'door_aft'];
 
 /** One moving piece: the nodes whose names start with `prefix`, carried along `travel` (m) at full stroke. */
 interface MachinePart {

@@ -88,10 +88,6 @@ export class TunableTacticalFSM {
         private readonly options: { gunRange: number; maxSpeed: number; hardDeck: number; bulletSpeed: number },
     ) { }
 
-    getState(): TunableState {
-        return this.state;
-    }
-
     /** `agl`: our height (m) over the ground below. */
     update(self: AircraftSnapshot, target: AircraftSnapshot, delta: number, agl: number): TunableCommand {
         this.agl = agl;

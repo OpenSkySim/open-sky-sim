@@ -16,7 +16,7 @@ export class StaticSceneryEntity implements Entity {
 
     enabled: boolean = true;
 
-    constructor(private model: Model, lodBias: number = DEFAULT_LOD_BIAS) {
+    constructor(model: Model, lodBias: number = DEFAULT_LOD_BIAS) {
         this.lodHelper = new LODHelper(model, lodBias);
     }
 

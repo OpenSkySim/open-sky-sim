@@ -78,10 +78,6 @@ export class RigidBody6 {
         out.set(this.s.data);
     }
 
-    copyStateFrom(src: ArrayLike<number>): void {
-        for (let i = 0; i < N; i++) this.s.data[i] = src[i];
-    }
-
     /**
      * Advance by `dt` seconds. Returns false if the step produced a non-finite
      * state, in which case the state is left exactly as it was before the call.

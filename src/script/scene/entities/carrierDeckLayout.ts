@@ -69,11 +69,6 @@ export function angledDeckCoords(x: number, z: number): { station: number; offse
     };
 }
 
-/** Station on the ship's own centreline (m from the stern) to carrier-local Z. */
-export function shipStationZ(stationM: number): number {
-    return KUZ_STERN_Z - stationM;
-}
-
 /*
  * Ski-jump take-off positions (plan view, measured like the angled deck).
  * Positions 1 and 2 stand either side of the centreline about 110 m from the

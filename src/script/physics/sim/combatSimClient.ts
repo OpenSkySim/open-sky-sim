@@ -78,7 +78,6 @@ export class CombatSimClient {
 
     private readonly worker: Worker;
     private readonly proxies = new Map<string, SimAircraftProxy>();
-    private readonly firing = new Map<string, boolean>();
 
     private busy = false;
     private pendingDelta = 0;
@@ -170,11 +169,6 @@ export class CombatSimClient {
             console.error('[combatSimWorker] unreadable message from the worker', event.data);
             this.releaseStep();
         };
-    }
-
-    /** Whether the worker died (see {@link onFatal}); the sim is frozen for good. */
-    isDead(): boolean {
-        return this.fatal !== undefined;
     }
 
     /** Stop waiting for the step in flight, and send the next one. */
@@ -464,11 +458,6 @@ export class CombatSimClient {
         this.post({ type: 'clearExternalState', id });
     }
 
-    /** Latch this frame's trigger for an externally-controlled aircraft. */
-    setFiring(id: string, firing: boolean): void {
-        this.firing.set(id, firing);
-    }
-
     postKeyDown(id: string, key: string, repeat = false): void {
         this.post({ type: 'keyDown', id, key, repeat });
     }
@@ -614,7 +603,6 @@ export class CombatSimClient {
         const inputs: Record<string, SimControlInputs> = {};
         for (const proxy of this.proxies.values()) {
             const i = proxy.collectInputs();
-            i.firing = this.firing.get(proxy.simId) ?? false;
             inputs[proxy.simId] = i;
         }
         // Cap step size and drop large backlogs so a slow main thread cannot

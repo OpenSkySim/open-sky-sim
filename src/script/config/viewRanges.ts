@@ -93,35 +93,3 @@ export function viewBandsM(r: ViewRanges): { textureFromM: number; coarseTexture
 export function viewLayerM(r: ViewRanges, layer: ViewLayer): number {
     return rangeM(r[`${layer}Km`], VIEW_LAYER_MAX_KM[layer]);
 }
-
-export type ViewRangesChangeListener = (ranges: ViewRanges) => void;
-
-export class ViewRangesSetting {
-    private active: ViewRanges;
-    private listeners: Set<ViewRangesChangeListener> = new Set();
-
-    constructor(initial: ViewRanges = DEFAULT_VIEW_RANGES) {
-        this.active = sanitizeViewRanges(initial);
-    }
-
-    getActive(): ViewRanges {
-        return this.active;
-    }
-
-    setActive(ranges: ViewRanges) {
-        const next = sanitizeViewRanges(ranges);
-        if (sameViewRanges(next, this.active)) return;
-        this.active = next;
-        for (const listener of this.listeners.values()) {
-            listener(this.active);
-        }
-    }
-
-    addChangeListener(listener: ViewRangesChangeListener) {
-        this.listeners.add(listener);
-    }
-
-    removeChangeListener(listener: ViewRangesChangeListener) {
-        this.listeners.delete(listener);
-    }
-}

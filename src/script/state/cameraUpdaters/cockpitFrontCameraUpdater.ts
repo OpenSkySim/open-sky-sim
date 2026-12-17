@@ -18,10 +18,6 @@ export class CockpitFrontCameraUpdater extends CameraUpdater {
         this.padlock = enabled;
     }
 
-    isPadlock(): boolean {
-        return this.padlock;
-    }
-
     update(_delta: number): void {
         const offset = this.actor.getCockpitOffset(this._offset);
 

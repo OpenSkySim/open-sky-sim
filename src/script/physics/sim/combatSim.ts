@@ -722,9 +722,6 @@ class SimAircraft implements PilotableAircraft, Combatant, SimPlayerInputSink {
         out[base + AC.pitchLimiterMode] = mirror.pitchLimiterMode;
         out[base + AC.autopilot] = mirror.autopilot ? 1 : 0;
         out[base + AC.arrestorLatch] = this.arrestorLatch < 0 ? -1 : this.arrestorLatchId;
-        out[base + AC.hookX] = this.hookNow.x;
-        out[base + AC.hookY] = this.hookNow.y;
-        out[base + AC.hookZ] = this.hookNow.z;
         out[base + AC.barricade] = this.barricadeState;
         out[base + AC.wingsFolded] = this.isWingsFolded() ? 1 : 0;
         out[base + AC.wingFoldRefusals] = this.wingFoldRefusals;

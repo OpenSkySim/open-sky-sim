@@ -32,8 +32,6 @@ export interface FlightSetpoint {
 // docs/ai-dogfight-strategy.md "Merge bench").
 const ROLL_KP = 2.2;
 const ROLL_YAW_COORD = 0.05;
-const PITCH_KP = 1.0;
-const PITCH_KD = 0.35;
 const PITCH_CMD_SLEW = 2.5;
 const PITCH_MIN = -0.7;
 const PITCH_MAX = 1.0;
@@ -126,8 +124,6 @@ const ZERO_ACCEL = new THREE.Vector3();
 export class FlightControlComputer {
     private readonly maxSpeed: number;
     private readonly hardDeck: number;
-    private readonly pitchKp: number;
-    private readonly pitchKd: number;
     private readonly pitchSlew: number;
 
     private throttleCmd = 0.5;
@@ -166,8 +162,6 @@ export class FlightControlComputer {
         options: {
             maxSpeed?: number;
             hardDeck?: number;
-            pitchKp?: number;
-            pitchKd?: number;
             pitchSlew?: number;
             bulletSpeed?: number;
             /** Take the head-on gun pass (default); false leaves the merge to the tactics. */
@@ -188,8 +182,6 @@ export class FlightControlComputer {
         this.gunPassBrakes = options.gunPassBrakes ?? false;
         this.maxSpeed = options.maxSpeed ?? 240;
         this.hardDeck = options.hardDeck ?? 150;
-        this.pitchKp = options.pitchKp ?? PITCH_KP;
-        this.pitchKd = options.pitchKd ?? PITCH_KD;
         this.pitchSlew = options.pitchSlew ?? PITCH_CMD_SLEW;
     }
 
@@ -281,10 +273,6 @@ export class FlightControlComputer {
 
     private get bank(): number {
         return Math.atan2(this.right.y, this.up.y);
-    }
-
-    private get nosePitch(): number {
-        return Math.asin(clamp(this.fwd.y, -1, 1));
     }
 
     private commandBank(desiredBank: number): void {

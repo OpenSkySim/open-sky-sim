@@ -84,7 +84,7 @@ export class TunableAiPilot implements AiPilotController {
         });
         this.fcc = new FlightControlComputer(aircraft, world, {
             maxSpeed, hardDeck, bulletSpeed: this.bulletSpeed,
-            pitchKp: options.pitchKp, pitchKd: options.pitchKd, pitchSlew: options.pitchSlew,
+            pitchSlew: options.pitchSlew,
             headOnGunPass: this.tune.headOnPass,
             headOnSetupRange: this.tune.headOnSetupRange,
             gunPassBrakes: this.tune.gunPassBrakes,
@@ -133,11 +133,6 @@ export class TunableAiPilot implements AiPilotController {
 
     getManeuverLabel(): string {
         return this.phase === AiFlightPhase.ENGAGE ? `TUNABLE:${this.lastManeuver}` : this.classic.getManeuverLabel();
-    }
-
-    /** Test hook: the tactical posture while engaging. */
-    getTunableStateLabel(): string {
-        return this.fsm.getState();
     }
 
     update(delta: number): void {

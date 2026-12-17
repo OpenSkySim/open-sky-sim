@@ -34,7 +34,6 @@ import {
     BARRICADE_LOCAL_Z,
     BARRICADE_LOWER_LIFT_M,
     BARRICADE_MID_X,
-    BARRICADE_PULL_OUT_M,
     BARRICADE_STRAP_COUNT,
 } from '../../scene/entities/barricadeSpec';
 

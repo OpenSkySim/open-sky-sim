@@ -985,7 +985,7 @@ export class SceneMaterialManager implements KernelTask {
             uShadeWindow: { value: new THREE.Vector2(spec.shadeMid, spec.shadeSpread) },
             uRawLight: { value: new THREE.Vector3(1, 1, 1) },
             // Share of a land-use facet's Hybrid colour taken from its palette
-            // tone; the rest is its sampled colour. See LanduseBlendSetting.
+            // tone; the rest is its sampled colour. See ConfigService.landuseBlend.
             uLanduseBlend: { value: LANDUSE_BLEND_DEFAULT },
             // The leaf dissolve, per tile, set per draw by the terrain
             // entity's tileBeforeRender. See lodReveal in terrainVP and
@@ -1220,11 +1220,6 @@ export class SceneMaterialManager implements KernelTask {
     }
 
     // This shouldn't be handled by the material system
-    /** Current shading mode. */
-    getShadingType(): DisplayShading {
-        return this.shading;
-    }
-
     setShadingType(shadingType: DisplayShading) {
         this.shading = shadingType;
 

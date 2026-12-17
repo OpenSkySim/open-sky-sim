@@ -2,11 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
     adjustF16ThrottleInput,
-    computeF16EngineThrustKn,
+    computeF16EngineThrustN,
     computeF16SlThrustKn,
     formatF16ThrottleHud,
-    getF16AfterburnerConeDither,
-    getF16AfterburnerConeLengthM,
     getF16EngineNozzleColor,
     getF16ThrottleZone,
     stepF16ThrottleDetent,
@@ -33,7 +31,7 @@ describe('F-16 F100-PW-229 throttle quadrant', () => {
     });
 
     it('full lever gives max AB thrust at sea level', () => {
-        assert.ok(Math.abs(computeF16EngineThrustKn(1.0, 0) - F16_ENGINE.abMaxThrustKn) < 0.1);
+        assert.ok(Math.abs(computeF16EngineThrustN(1.0, 0) / 1000 - F16_ENGINE.abMaxThrustKn) < 0.1);
         assert.equal(formatF16ThrottleHud(1.0), 'AB2');
     });
 
@@ -73,24 +71,6 @@ describe('F-16 F100-PW-229 throttle quadrant', () => {
         assert.equal(getF16EngineNozzleColor(0.98), F16_ENGINE_NOZZLE_COLORS.mil);
         assert.equal(getF16EngineNozzleColor(0.99), F16_ENGINE_NOZZLE_COLORS.abMin);
         assert.equal(getF16EngineNozzleColor(1.0), F16_ENGINE_NOZZLE_COLORS.abMax);
-    });
-
-    it('returns dither pair for AB cones and null at MIL', () => {
-        assert.equal(getF16AfterburnerConeDither(0.98), null);
-        assert.deepEqual(getF16AfterburnerConeDither(0.99), {
-            primary: F16_ENGINE_NOZZLE_COLORS.abMin,
-            secondary: F16_ENGINE_NOZZLE_COLORS.abMin,
-        });
-        assert.deepEqual(getF16AfterburnerConeDither(1.0), {
-            primary: F16_ENGINE_NOZZLE_COLORS.abMax,
-            secondary: F16_ENGINE_NOZZLE_COLORS.abMax,
-        });
-    });
-
-    it('returns AB cone plume length in meters', () => {
-        assert.equal(getF16AfterburnerConeLengthM(0.98), 0);
-        assert.equal(getF16AfterburnerConeLengthM(0.99), 1.96);
-        assert.equal(getF16AfterburnerConeLengthM(1.0), 3.43);
     });
 
     it('continuous ramp stops at MIL 100 without entering AB', () => {

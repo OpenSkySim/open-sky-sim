@@ -9,7 +9,7 @@ import { LODHelper, getLodLevel } from '../../render/helpers';
 import { SimProxyFlightModel } from '../../physics/model/simProxyFlightModel';
 import { CombatSimClient } from '../../physics/sim/combatSimClient';
 import { SimAircraftSpawn, SimGunConfig } from '../../physics/sim/simTypes';
-import { clamp, UP } from '../../utils/math';
+import { UP } from '../../utils/math';
 import { AiPilotOptions } from '../../ai/aiPilot';
 import { Combatant, Faction } from '../../weapons/combatant';
 import { Entity, ENTITY_TAGS } from '../entity';

@@ -883,11 +883,6 @@ export class AiPilot implements AiPilotController {
         return this.firing;
     }
 
-    /** Begin an autonomous takeoff from the current runway. */
-    startTakeoff(): void {
-        this.setPhase(AiFlightPhase.TAKEOFF_ROLL);
-    }
-
     /**
      * Line up for a takeoff from where the aircraft stands: the runway under
      * it, flown the way the nose already points (not its landing direction,
@@ -1294,7 +1289,6 @@ export class AiPilot implements AiPilotController {
      * true when the pull-up override is engaged this frame.
      */
     private updateTerrainAvoidance(delta: number): boolean {
-        let minClearance = Infinity;
         // Probe points from now to the look-ahead horizon.
         // Clearance is measured against the deck at each point, not the deck
         // here: on an approach the deck shrinks to nothing at the runway.

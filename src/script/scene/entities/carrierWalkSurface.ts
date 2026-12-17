@@ -275,8 +275,8 @@ export class CarrierWalkSurface {
                 const cell = this.wallCells.get(cellKey(cx, cz));
                 if (!cell) continue;
                 for (const i of cell) {
-                    if (this.wallStamp[i] === this.stamp) continue;
-                    this.wallStamp[i] = this.stamp;
+                    if (this.wallStamp[i] === stamp) continue;
+                    this.wallStamp[i] = stamp;
                     const t = segmentTriangle(this.walls[i], x0, y0, z0, dx, dy, dz);
                     if (t < best) best = t;
                 }

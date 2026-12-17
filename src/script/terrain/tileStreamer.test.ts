@@ -4,7 +4,7 @@ import { TileKey, tileKeyString } from './tiling';
 import { TileStore } from './tileStore';
 import {
     PRIORITY_IN_FRUSTUM, PRIORITY_PARENT_MISSING, PRIORITY_PINNED, TileStreamer, TileWant,
-    predictPosition, predictViewTarget, scoreWant,
+    predictViewTarget, scoreWant,
 } from './tileStreamer';
 
 const t = (z: number, x: number, y: number): TileKey => ({ z, x, y });
@@ -430,10 +430,6 @@ describe('predictive prefetch', () => {
         const look = predictViewTarget(0, 1000, 0, 1, 0, 0, 300, 4, 3000);
         assert.ok(look.x > 1000, `should reach east, got x=${look.x}`);
         assert.equal(look.z, 0, 'and not north, where the aircraft is going');
-
-        const travel = predictPosition(0, 1000, 0, 0, 0, 300, 4);
-        assert.equal(travel.x, 0);
-        assert.ok(travel.z > 1000, 'velocity-based prefetch goes north instead');
     });
 
     it('reaches further the faster the camera moves', () => {
@@ -461,16 +457,5 @@ describe('predictive prefetch', () => {
     it('is a no-op for a degenerate direction', () => {
         const p = predictViewTarget(5, 6, 7, 0, 0, 0, 300, 4, 3000);
         assert.deepEqual(p, { x: 5, y: 6, z: 7 });
-    });
-
-    it('extrapolates ahead of the camera, not behind it', () => {
-        const p = predictPosition(0, 0, 0, 300, 0, 0, 4);
-        assert.equal(p.x, 1200, 'four seconds at 300 m/s');
-        assert.equal(p.z, 0);
-    });
-
-    it('is a no-op when stationary', () => {
-        const p = predictPosition(10, 20, 30, 0, 0, 0, 4);
-        assert.deepEqual(p, { x: 10, y: 20, z: 30 });
     });
 });

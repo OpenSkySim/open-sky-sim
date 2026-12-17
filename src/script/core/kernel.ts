@@ -42,11 +42,6 @@ export class Kernel {
         this.renderTasks.push(task);
     }
 
-    /** @deprecated Use addUpdateTask. */
-    addTask(task: KernelUpdateTask) {
-        this.addUpdateTask(task);
-    }
-
     setTargetFPS(targetFPS?: number) {
         if (targetFPS) {
             this.targetFPSLength = 1.0 / targetFPS * 1000.0;

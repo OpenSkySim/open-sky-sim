@@ -126,9 +126,9 @@ describe('ShawAiPilot engage scenarios', () => {
             pilot.update(1 / 60);
             ac.step(1 / 60);
             fired = fired || pilot.isFiring;
-            if (pilot.getShawStateLabel() === 'OFFENSIVE' && fired) break;
+            if (pilot.getTacticalState() === 'OFFENSIVE' && fired) break;
         }
-        assert.equal(pilot.getShawStateLabel(), 'OFFENSIVE');
+        assert.equal(pilot.getTacticalState(), 'OFFENSIVE');
         assert.ok(pilot.getManeuverLabel().startsWith('SHAW:'));
         // Firing is gated tightly; accept either a shot or sustained offensive tracking.
         assert.ok(fired || pilot.getManeuverLabel().includes('PURSUIT') || pilot.getManeuverLabel().includes('YO_YO'));
@@ -152,7 +152,7 @@ describe('ShawAiPilot engage scenarios', () => {
         for (let i = 0; i < 90; i++) {
             pilot.update(1 / 60);
             ac.step(1 / 60);
-            sawDefensive = sawDefensive || pilot.getShawStateLabel() === 'DEFENSIVE';
+            sawDefensive = sawDefensive || pilot.getTacticalState() === 'DEFENSIVE';
             assert.equal(pilot.isFiring, false, 'must not fire while purely defensive');
         }
         assert.ok(sawDefensive, 'expected DEFENSIVE state');
@@ -172,7 +172,7 @@ describe('ShawAiPilot engage scenarios', () => {
         pilot.setPhase(AiFlightPhase.ENGAGE);
         pilot.setTarget(tgt);
         pilot.update(1 / 60);
-        assert.equal(pilot.getShawStateLabel(), 'OFFENSIVE');
+        assert.equal(pilot.getTacticalState(), 'OFFENSIVE');
         assert.equal(pilot.getManeuverLabel(), 'SHAW:HIGH_YO_YO');
     });
 });

@@ -36,7 +36,7 @@ import { behindHorizon, sphereInFrustum } from './culling';
 import { DemTile, decodePdm } from './demTile';
 import {
     EnuBasis, FrameShift, WGS84_A, cloneEnuBasis, ecefToEnu, enuFrameRotation, geodeticToEcef, makeEnuBasis,
-    northFromSceneZ, worldToGeodetic,
+    northFromSceneZ,
 } from './geodesy';
 import { AirfieldsFile, EMPTY_AIRFIELDS, loadAirfields } from './airfields';
 import { FlattenPad, padFromRecord, padReachM } from './flattenPad';
@@ -55,7 +55,8 @@ import {
     farLandIndexUrl,
 } from './manifest';
 import { CoverBinding, CoverTextures, setCoverFromM } from './coverTextures';
-import { ViewRanges, ViewRangesSetting, viewBandsM, viewLayerM } from '../config/viewRanges';
+import { ViewRanges, viewBandsM, viewLayerM } from '../config/viewRanges';
+import { Setting } from '../config/setting';
 import { BridgeMeshes } from './bridgeMeshes';
 import { BUILDING_BUILD_MS, BuildingMeshes } from './buildingMeshes';
 import { buildBuildingExclusion } from './buildingExclusion';
@@ -77,7 +78,7 @@ import { canCarryFill, fillVersionOf, showFill, writeFill } from './seamFillTail
 import { TileIndex } from './tileIndex';
 import {
     TileMeshes, TileRailBed, buildTileMeshes, disposeTileMeshes, smoothGeometryFromWeld,
-    landGeometryFromArrays, riverStrokeRange, tileOriginWorld,
+    riverStrokeRange, tileOriginWorld,
 } from './tileMesh';
 import { RailWalls, buildRailBedExclusion } from './railBed';
 import { TilePlacement, bedsToGeodetic } from './railBedField';
@@ -93,10 +94,6 @@ import {
     CLASS_TO_TONE, LAND_TONE_BASE, LAND_TONE_COUNT, TONE_COUNT, TerrainTone,
 } from './tones';
 import { RoadsMode, TERRAIN_COLOUR_MODE_INDEX, TerrainColours, TerrainShading } from '../state/gameDefs';
-import {
-    BuildingsSetting, FarTileTexturesSetting, LanduseBlendSetting, LanduseReachSetting, LanduseRevealSetting, RoadsSetting, TerrainColourSetting,
-    TerrainDetailSetting, TerrainShadingSetting, TreeDensitySetting, TriangleBudgetSetting, VisibleZoomSetting,
-} from '../config/configService';
 import { publishTerrainStats, trackTerrainMaterial } from './debug';
 import { refreshWeldPositions } from './smoothWeld';
 import { SmoothWelder } from './smoothWelder';
@@ -267,37 +264,37 @@ export interface TerrainEntityOptions {
     enuOrigin?: { lat: number; lon: number; height?: number };
     maxZoom?: number;
     /** Live terrain colour mode. Omit and the entity stays on its default. */
-    terrainColour?: TerrainColourSetting;
+    terrainColour?: Setting<TerrainColours>;
     /** Live faceted/smooth land shading. Omit and the entity stays FACETED. */
-    terrainShading?: TerrainShadingSetting;
-    terrainDetail?: TerrainDetailSetting;
+    terrainShading?: Setting<TerrainShading>;
+    terrainDetail?: Setting<number>;
     /** Live land-use tone/sampled colour blend. Omit and the shader default stays. */
-    landuseBlend?: LanduseBlendSetting;
+    landuseBlend?: Setting<number>;
     /** Live leaf-refine reach. Omit and the LOD default stays. */
-    landuseReach?: LanduseReachSetting;
+    landuseReach?: Setting<number>;
     /** Live finest-drawn-level cap. Omit and the bake's leaf is drawn. */
-    visibleZoom?: VisibleZoomSetting;
+    visibleZoom?: Setting<number>;
     /** Live land-use region size threshold. Omit and LANDUSE_REVEAL_MIN_PX stays. */
-    landuseReveal?: LanduseRevealSetting;
+    landuseReveal?: Setting<number>;
     /** Live per-frame triangle ceiling. Omit and TERRAIN_TRIANGLE_BUDGET stays. */
-    triangleBudget?: TriangleBudgetSetting;
+    triangleBudget?: Setting<number>;
     /** Live far-tile texture switch. Omit and textures are drawn where the bake shipped them. */
-    farTileTextures?: FarTileTexturesSetting;
-    buildings?: BuildingsSetting;
+    farTileTextures?: Setting<boolean>;
+    buildings?: Setting<boolean>;
     /** Live road switch. Omit and every road the bake shipped is drawn. */
-    roads?: RoadsSetting;
+    roads?: Setting<RoadsMode>;
     /**
      * Live overall tree density multiplier (0..20). A change re-scatters
      * every resident tile's trees (paced - see rebuildResidentTrees), not
      * just tiles streamed in afterward. Omit and TREE_DENSITY_MULTIPLIER_DEFAULT stays.
      */
-    treeDensity?: TreeDensitySetting;
+    treeDensity?: Setting<number>;
     /**
      * Live view ranges: where the cover textures start, past which only the
      * 256-texel tiles are drawn, and how far roads, buildings and trees
      * reach. Omit and everything is drawn as far as the LOD takes it.
      */
-    viewRanges?: ViewRangesSetting;
+    viewRanges?: Setting<ViewRanges>;
 }
 
 export interface TerrainStats {

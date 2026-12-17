@@ -22,7 +22,7 @@ import { clamp, FORWARD, RIGHT } from '../../utils/math';
 import { computeAirDensity, computeSpeedOfSound } from '../aeroUtils';
 import {
     adjustF16ThrottleInput, f16ThrottleAudioLevel, formatF16ThrottleHud, getF16EngineNozzleColor,
-    getF16ThrottleZone, isF16AbDetentBand, stepF16ThrottleDetent,
+    isF16AbDetentBand, stepF16ThrottleDetent,
 } from '../f16Engine';
 import { defaultFm2Config, Fm2AircraftConfig } from '../fm2/fm2AircraftConfig';
 import { Fm3Actuators } from '../fm3/actuators';
@@ -33,7 +33,7 @@ import { CHANNEL_INDEX, Fm3Airframe } from '../fm3/fm3Airframe';
 import { inertiaNasaToSim, nasaToSim, Vec3 } from '../fm3/frames';
 import { Fm3GroundContact } from '../fm3/groundContact';
 import { Fm3Engine } from '../fm3/propulsion';
-import { invert3x3, RigidBody6, rotateBodyToWorld, rotateWorldToBody, WrenchFunction } from '../fm3/rigidBody6';
+import { RigidBody6, rotateBodyToWorld, rotateWorldToBody, WrenchFunction } from '../fm3/rigidBody6';
 import { FlightModel, ForceVectorSample } from './flightModel';
 import { FrameShift } from '../../terrain/geodesy';
 import {
@@ -41,7 +41,6 @@ import {
 } from './landingLimits';
 
 const GRAVITY = 9.80665;
-const DEG = Math.PI / 180;
 
 export class Fm3FlightModel extends FlightModel {
     private readonly config: Fm2AircraftConfig;
@@ -527,9 +526,7 @@ export class Fm3FlightModel extends FlightModel {
     stepThrottleDetent(current: number, direction: 1 | -1): number { return this.afterburner ? stepF16ThrottleDetent(current, direction) : super.stepThrottleDetent(current, direction); }
     isInThrottleAbDetentBand(lever: number): boolean { return this.afterburner ? isF16AbDetentBand(lever) : super.isInThrottleAbDetentBand(lever); }
     adjustThrottleInput(current: number, step: number): number { return this.afterburner ? adjustF16ThrottleInput(current, step) : super.adjustThrottleInput(current, step); }
-    getThrottleZone(): string { return this.afterburner ? getF16ThrottleZone(this.effectiveThrottle) : 'mil'; }
     getThrottleAudioLevel(): number { return this.afterburner ? f16ThrottleAudioLevel(this.effectiveThrottle) : super.getThrottleAudioLevel(); }
     getEngineNozzleColor(): string { return this.afterburner ? getF16EngineNozzleColor(this.effectiveThrottle) : super.getEngineNozzleColor(); }
 }
 
-export { invert3x3, DEG };

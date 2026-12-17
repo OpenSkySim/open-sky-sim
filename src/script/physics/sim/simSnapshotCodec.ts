@@ -13,7 +13,7 @@ import { SimHitEvent } from './simTypes';
  */
 
 /** Floats per aircraft row. Keep in sync with the AC_* offsets below. */
-export const AC_STRIDE = 58;
+export const AC_STRIDE = 55;
 
 export const AC = {
     posX: 0, posY: 1, posZ: 2,
@@ -52,19 +52,16 @@ export const AC = {
     airbrakesExtended: 48,
     /** Latched arrestor cable index, or -1 when free. */
     arrestorLatch: 49,
-    hookX: 50,
-    hookY: 51,
-    hookZ: 52,
     /** Tailhook lowered (arrestor-capable). */
-    hookDeployed: 53,
+    hookDeployed: 50,
     /** Barricade engagement: 0 free, 1 paying out, 2 held (BarricadeEngagement). */
-    barricade: 54,
+    barricade: 51,
     /** Wings folded for parking (carrier aircraft, R key). */
-    wingsFolded: 55,
+    wingsFolded: 52,
     /** How many times R was refused (counts up; the HUD notices each new one). */
-    wingFoldRefusals: 56,
+    wingFoldRefusals: 53,
     /** Why the last R was refused, a {@link WingFoldRefusal}. */
-    wingFoldRefusal: 57,
+    wingFoldRefusal: 54,
 } as const;
 
 /** Why a wing fold was refused. */

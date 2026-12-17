@@ -7,35 +7,48 @@ import { PilotableAircraft } from '../aircraftControls';
 import { WorldQuery } from '../worldQuery';
 import { FighterTacticalFSM } from './fighterTacticalFsm';
 import { HEAD_ON_GUN_RANGE } from '../dogfightGeometry';
-import { FIGHT_CORNER_SPEED, FlightControlComputer } from './flightControlComputer';
+import { FIGHT_CORNER_SPEED, FlightControlComputer, FlightSetpoint } from './flightControlComputer';
 import { gunMissDistance, TargetAccelEstimator } from './gunSolution';
 import { setFlightPathAxes } from './shawGeometry';
 import { AircraftSnapshot } from './shawTypes';
 
-/**
- * A trigger pull needs the round predicted to pass within the target's hit
- * radius times this, plus {@link FIRE_MISS_SLACK_M}, as the classic pilot's
- * (tighter than it was, x 1.35 + 3 m: every valid shot is taken now,
- * whatever the tactical FSM is flying, and the miss is solved exactly).
- */
-const FIRE_MISS_MULT = 0.85;
 const FIRE_MISS_SLACK_M = 2;
 
+/** The tactics an {@link FsmAiPilot} flies while engaging. */
+export interface TacticalFsm {
+    getState(): string;
+    update(self: AircraftSnapshot, target: AircraftSnapshot, delta: number): FlightSetpoint & { maneuverName: string };
+}
+
+/** What sets one FSM-driven pilot model apart from another. */
+export interface FsmDoctrine {
+    /** Prefix of the maneuver label while engaging. */
+    label: string;
+    /** Corner speed (m/s) when the options give no combat speed. */
+    combatSpeed: number;
+    /**
+     * A trigger pull needs the round predicted to pass within the target's hit
+     * radius times this, plus {@link FIRE_MISS_SLACK_M}.
+     */
+    fireMissMult: number;
+    makeFsm(options: { bulletSpeed: number; gunRange: number; combatSpeed: number; maxSpeed: number }): TacticalFsm;
+}
+
 /**
- * Shaw Fighter Combat AI pilot model. During ENGAGE it runs the doctrinal
- * tactical FSM → Flight Control Computer pipeline; all other mission phases
- * delegate to a classic {@link AiPilot} so takeoff/RTB/nav stay shared.
+ * A pilot model that, during ENGAGE, runs a tactical FSM → Flight Control
+ * Computer pipeline; all other mission phases delegate to a classic
+ * {@link AiPilot} so takeoff/RTB/nav stay shared.
  */
-export class ShawAiPilot implements AiPilotController {
+export class FsmAiPilot implements AiPilotController {
     private readonly classic: AiPilot;
-    private readonly fsm: FighterTacticalFSM;
+    private readonly fsm: TacticalFsm;
     private readonly fcc: FlightControlComputer;
 
     private phase: AiFlightPhase = AiFlightPhase.NAVIGATE;
     private target: Combatant | undefined;
     private firing = false;
     private readonly gunRange: number;
-    private lastManeuver = 'SHAW';
+    private lastManeuver: string;
     private readonly bulletSpeed: number;
     private readonly targetAccel = new TargetAccelEstimator();
 
@@ -51,26 +64,25 @@ export class ShawAiPilot implements AiPilotController {
     constructor(
         private readonly aircraft: PilotableAircraft,
         world: WorldQuery,
-        options: AiPilotOptions = {},
+        options: AiPilotOptions,
+        private readonly doctrine: FsmDoctrine,
     ) {
         this.classic = new AiPilot(aircraft, world, options);
+        this.lastManeuver = doctrine.label;
         this.bulletSpeed = options.bulletSpeed ?? 1000;
-        this.fsm = new FighterTacticalFSM({
+        const corner = Math.max(options.combatSpeed ?? doctrine.combatSpeed, FIGHT_CORNER_SPEED);
+        this.fsm = doctrine.makeFsm({
             bulletSpeed: this.bulletSpeed,
             gunRange: (this.gunRange = options.gunRange ?? 900),
-            combatSpeed: Math.max(options.combatSpeed ?? 200, FIGHT_CORNER_SPEED),
+            combatSpeed: corner,
             maxSpeed: options.maxSpeed ?? 240,
-            overshootVc: 80,
         });
         this.fcc = new FlightControlComputer(aircraft, world, {
             maxSpeed: options.maxSpeed ?? 240,
             hardDeck: options.hardDeck ?? 150,
-            pitchKp: options.pitchKp,
-            pitchKd: options.pitchKd,
             pitchSlew: options.pitchSlew,
         });
 
-        const corner = Math.max(options.combatSpeed ?? 200, FIGHT_CORNER_SPEED);
         this.selfSnap = {
             position: new THREE.Vector3(),
             velocity: new THREE.Vector3(),
@@ -133,11 +145,11 @@ export class ShawAiPilot implements AiPilotController {
         if (this.phase !== AiFlightPhase.ENGAGE) {
             return this.classic.getManeuverLabel();
         }
-        return `SHAW:${this.lastManeuver}`;
+        return `${this.doctrine.label}:${this.lastManeuver}`;
     }
 
-    /** Test hook: current Shaw tactical posture while engaging. */
-    getShawStateLabel(): string {
+    /** Test hook: the tactical posture while engaging. */
+    getTacticalState(): string {
         return this.fsm.getState();
     }
 
@@ -173,7 +185,7 @@ export class ShawAiPilot implements AiPilotController {
         this.firing = !preempted
             && this.selfSnap.position.distanceTo(this.tgtSnap.position) <= maxRange
             && gunMissDistance(this.selfSnap, this.tgtSnap, this.bulletSpeed)
-                <= 1 * (this.target.getHitRadius() * FIRE_MISS_MULT + FIRE_MISS_SLACK_M);
+                <= this.target.getHitRadius() * this.doctrine.fireMissMult + FIRE_MISS_SLACK_M;
     }
 
     private fillSnapshots(delta: number): void {
@@ -202,7 +214,7 @@ export class ShawAiPilot implements AiPilotController {
         } else {
             this.tgtSnap.forward.set(0, 0, 1);
         }
-        // Approximate target body axes from velocity for scissors / lead-turn.
+        // Approximate target body axes from velocity for scissors / lead-turn / reversal.
         this.tgtSnap.up.set(0, 1, 0);
         this.tgtSnap.right.crossVectors(this.tgtSnap.up, this.tgtSnap.forward);
         if (this.tgtSnap.right.lengthSq() < 1e-6) {
@@ -211,5 +223,22 @@ export class ShawAiPilot implements AiPilotController {
             this.tgtSnap.right.normalize();
         }
         this.tgtSnap.up.crossVectors(this.tgtSnap.forward, this.tgtSnap.right).normalize();
+    }
+}
+
+/**
+ * Shaw Fighter Combat AI pilot model: the doctrinal {@link FighterTacticalFSM}.
+ * Its trigger is tighter than the classic pilot's (x 1.35 + 3 m): every valid
+ * shot is taken, whatever the tactical FSM is flying, and the miss is solved
+ * exactly.
+ */
+export class ShawAiPilot extends FsmAiPilot {
+    constructor(aircraft: PilotableAircraft, world: WorldQuery, options: AiPilotOptions = {}) {
+        super(aircraft, world, options, {
+            label: 'SHAW',
+            combatSpeed: 200,
+            fireMissMult: 0.85,
+            makeFsm: o => new FighterTacticalFSM({ ...o, overshootVc: 80 }),
+        });
     }
 }

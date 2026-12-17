@@ -61,7 +61,7 @@ import { setMapDetailScale, setMapLod } from '../terrain/quadtree';
 import { setCoverUnderlay, setLeafCoverFromM } from '../terrain/coverTextures';
 import { setBuildingsAtOnce } from '../terrain/buildingMeshes';
 import { ArrestorCablesEntity } from '../scene/entities/arrestorCablesEntity';
-import { BarricadeEntity, BarricadeRigPhase } from '../scene/entities/barricadeEntity';
+import { BarricadeEntity } from '../scene/entities/barricadeEntity';
 import { CarrierDeckEntity } from '../scene/entities/carrierDeckEntity';
 import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors, kuzLampShare } from '../scene/entities/carrierParkedAircraft';
 import { CarrierHangarSpawnEntity } from '../scene/entities/carrierHangarSpawn';
@@ -916,12 +916,6 @@ export class Game {
      */
     private sceneryIndex: MeshColliderIndex | undefined;
     private sceneryIndexCount = -1;
-    /**
-     * Baked scenery colliders held here until all scenery is placed, then moved
-     * into {@link sceneryMeshes}. Keeps ground sampling during placement from
-     * seeing earlier buildings and stacking later ones on their roofs.
-     */
-    private readonly stagedSceneryMeshes: CarrierMeshCollider[] = [];
     /** Geographic DEM / ocean terrain when `terrain=planet` (default). */
     private planetTerrain!: TerrainEntity;
     /** Atmospheric sky dome; disabled above {@link SPACE_SKY_ALTITUDE_M}. */
@@ -950,8 +944,6 @@ export class Game {
         entity !== this.cloudField && entity !== this.cirrusField && entity !== this.atmosphereShell;
     /** F9-toggled live FPS / draw-call / terrain-LOD readout. */
     private perfHud: PerfHudEntity | undefined;
-    /** The cockpit HUD, whose corner readout a clean video export hides. */
-    private hud: HUDEntity | undefined;
 
     /** Baked area this session flies in; decides the ENU origin and the scenery. */
     private playArea!: ActivePlayArea;
@@ -7766,15 +7758,12 @@ export class Game {
         this.surfacePads.clear();
         this.sceneryMeshes.length = 0;
         this.sceneryIndex = undefined;
-        this.stagedSceneryMeshes.length = 0;
         await this.addOsmAirfields(this.scene);
 
         setBootProgress(71, 'Loading airbase...');
         await this.addAirBase(this.scene, this.models);
 
-        // All scenery is placed — its colliders become solid ground from here on.
-        this.activateSceneryColliders();
-        // And nothing grows on the pavement and roofs those pads stand for.
+        // Nothing grows on the pavement and roofs the surface pads stand for.
         this.planetTerrain.setSurfaceExclusion(buildSurfaceExclusion(this.surfacePads.pads));
 
         this.scene.add(this.player);
@@ -7782,7 +7771,6 @@ export class Game {
         this.setupCombat();
 
         const hud = new HUDEntity(this.player, this.configService);
-        this.hud = hud;
         this.cockpitEntities.push(hud);
         this.scene.add(hud);
 
@@ -8992,9 +8980,6 @@ export class Game {
             rebaseMeshCollider(m, shift);
         }
         this.sceneryIndex = undefined;
-        for (const m of this.stagedSceneryMeshes) {
-            rebaseMeshCollider(m, shift);
-        }
         for (const o of this.obstacles) {
             shift.point(o.position);
         }
@@ -9269,32 +9254,6 @@ export class Game {
             centerX, centerZ, heading, halfLength, halfWidth,
             surfaceY, baseY, feather: SURFACE_PAD_FEATHER_M,
         });
-    }
-
-    /**
-     * Bake a placed scenery model into a solid ground collider (same soup
-     * sampling as the carrier deck), applying the entity's rotation and scale.
-     * Staged until {@link activateSceneryColliders} so it does not disturb
-     * the placement of nearby scenery still being positioned.
-     */
-    private async addSolidSceneryMesh(
-        url: string,
-        entity: { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 },
-    ): Promise<void> {
-        await this.models.waitForModel(url);
-        const root = new THREE.Matrix4().compose(new THREE.Vector3(), entity.quaternion, entity.scale);
-        const soup = bakeCollisionMeshFromModel(this.models.getModel(url), root);
-        if (soup) {
-            this.stagedSceneryMeshes.push(createCarrierMeshCollider(
-                entity.position.x, entity.position.y, entity.position.z, soup,
-            ));
-        }
-    }
-
-    /** Make all staged scenery colliders solid; call once all scenery is placed. */
-    private activateSceneryColliders(): void {
-        this.sceneryMeshes.push(...this.stagedSceneryMeshes);
-        this.stagedSceneryMeshes.length = 0;
     }
 
     /**

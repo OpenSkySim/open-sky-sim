@@ -381,22 +381,6 @@ function forEachContactWorldSample(
 }
 
 /**
- * True when any hull contact point is below local terrain by more than
- * `margin` metres. `groundHeightAt` returns solid ground Y (flat datum and hills).
- */
-export function collisionMeshHitsTerrain(
-    position: THREE.Vector3,
-    quaternion: THREE.Quaternion,
-    mesh: AircraftCollisionMesh,
-    groundHeightAt: (x: number, z: number) => number,
-    margin: number,
-): boolean {
-    return findCollisionMeshTerrainContact(
-        position, quaternion, mesh, groundHeightAt, margin, _best, _normal,
-    ) !== null;
-}
-
-/**
  * Deepest terrain penetration of the airframe, or null if clear.
  * Writes into `outPoint` / `outNormal` (heightfield normal) when contacting.
  */
@@ -475,18 +459,6 @@ export function collectCollisionMeshTerrainContacts(
     return n;
 }
 
-/** True when any hull contact point lies inside an upright obstacle cylinder. */
-export function collisionMeshHitsObstacle(
-    position: THREE.Vector3,
-    quaternion: THREE.Quaternion,
-    mesh: AircraftCollisionMesh,
-    obstacle: Obstacle,
-): boolean {
-    return findCollisionMeshObstacleContact(
-        position, quaternion, mesh, obstacle, _best, _normal,
-    ) !== null;
-}
-
 /**
  * Deepest cylinder penetration of the airframe, or null if clear.
  * Side hits use a horizontal outward normal; roof hits use +Y.
@@ -542,19 +514,4 @@ export function findCollisionMeshObstacleContact(
     outPoint.copy(_best);
     outNormal.copy(_normal);
     return { point: outPoint, normal: outNormal, penetration: bestPen };
-}
-
-/** Sphere (hit-radius) vs upright cylinder — fallback when no collision mesh. */
-export function sphereHitsObstacle(
-    position: THREE.Vector3,
-    radius: number,
-    obstacle: Obstacle,
-): boolean {
-    const dx = position.x - obstacle.position.x;
-    const dz = position.z - obstacle.position.z;
-    if (Math.hypot(dx, dz) > obstacle.radius + radius) return false;
-    const y0 = position.y - radius;
-    const y1 = position.y + radius;
-    const top = obstacle.position.y + obstacle.height;
-    return y1 >= obstacle.position.y && y0 <= top;
 }
