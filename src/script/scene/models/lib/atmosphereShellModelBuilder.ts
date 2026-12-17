@@ -485,12 +485,15 @@ ${EARTH_MAP_PARS_FRAGMENT}
       // tangent of half this draw's vertical extent.
       float pixel = 2.0 * uProjInv[1][1] / uViewport.w;
       float incidence = max(abs(dot(nrm, toEye)), 0.02);
-      vec3 albedo = earthAlbedo(hitLatLon, tEnd * pixel / sqrt(incidence));
-      // The map's oceans are near black with a blue cast; they take the
-      // ocean radiance the rest of the planet is drawn with, and the glint.
-      // Open ocean is so dark that JPEG noise swamps the blue cast, so near
-      // black counts as water too; the darkest forest is several times brighter.
-      float water = max(smoothstep(1.6, 3.0, albedo.b / max(albedo.g, 1e-4)),
+      vec4 mapSample = earthAlbedo(hitLatLon, tEnd * pixel / sqrt(incidence));
+      vec3 albedo = mapSample.rgb;
+      // The map's water takes the ocean radiance the rest of the planet is
+      // drawn with, and the glint. Where it is water comes from the mask in
+      // the map's alpha (tools/prep_earth_mask.py). Without one it is told by
+      // colour - near black with a blue cast, or near black at all where JPEG
+      // noise swamps the cast - which takes shallow, green seas such as Azov
+      // for land.
+      float water = uEarthMask > 0.5 ? mapSample.a : max(smoothstep(1.6, 3.0, albedo.b / max(albedo.g, 1e-4)),
         smoothstep(0.006, 0.002, max(albedo.r, albedo.g)));
       vec3 surface = mix(albedo, uSurface, water);
       mapWater = water;

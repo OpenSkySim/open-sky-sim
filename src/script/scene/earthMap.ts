@@ -11,9 +11,17 @@ import * as THREE from 'three';
  * moves. The shell shader asks {@link EARTH_MAP_PARS_FRAGMENT}'s `earthAlbedo`
  * and gets the sharpest level that covers the ground and that the pixel can
  * use.
+ *
+ * Each image carries where the planet is water in its alpha byte, from
+ * greyscale masks beside the colour (tools/prep_earth_mask.py). The colour
+ * alone cannot say: shallow, turbid seas are green in Blue Marble - the Sea
+ * of Azov is sRGB (3, 20, 4), Taganrog Bay the colour of the steppe - and the
+ * shell drew them as land.
  */
 
 const BASE_URL = 'assets/earth/base.jpg';
+const BASE_WATER_URL = 'assets/earth/base_water.png';
+const BASE_SIZE = { width: 4096, height: 2048 };
 const BASE_ROWS = 2048;
 /** Tile edge, pixels; must match tools/prep_earth_tiles.py. */
 const TILE_PX = 675;
@@ -43,6 +51,8 @@ const LEVELS: readonly LevelSpec[] = [
 
 export const EARTH_MAP_UNIFORMS: Record<string, THREE.IUniform> = {
     uEarthBase: { value: null as THREE.Texture | null },
+    /** 1 once the water masks are known to be there: alpha is then water coverage. */
+    uEarthMask: { value: 0 },
 };
 for (const level of LEVELS) {
     EARTH_MAP_UNIFORMS[`uEarthDetail${level.name}`] = { value: null as THREE.DataArrayTexture | null };
@@ -64,7 +74,7 @@ function levelPars(l: LevelSpec): string {
   uniform vec2 uEarthOrigin${l.name};
   uniform float uEarthLayer${l.name}[${w * w}];
 
-  vec3 earthLevel${l.name}(vec3 colour, vec2 uv, float baseLod) {
+  vec4 earthLevel${l.name}(vec4 colour, vec2 uv, float baseLod) {
     float lod = baseLod + ${f(offset)};
     if (lod >= ${f(maxLod)}) {
       return colour;
@@ -80,31 +90,62 @@ function levelPars(l: LevelSpec): string {
     if (layer < 0.0) {
       return colour;
     }
-    vec3 detail = textureLod(uEarthDetail${l.name}, vec3(fract(cell), layer), max(lod, 0.0)).rgb;
+    vec4 detail = textureLod(uEarthDetail${l.name}, vec3(fract(cell), layer), max(lod, 0.0));
     return mix(colour, detail, smoothstep(${f(maxLod)}, ${f(maxLod - 1)}, lod));
   }
 `;
 }
 
 /**
- * `vec3 earthAlbedo(vec2 latLon, float footprint)`: linear surface colour at
+ * `vec4 earthAlbedo(vec2 latLon, float footprint)`: linear surface colour at
  * a geodetic latitude and longitude (radians), filtered for a pixel covering
- * `footprint` metres of ground. Explicit mip levels throughout: the shell
- * calls it from non-uniform control flow, and the date line would break
- * hardware derivatives besides. Needs PI and A defined.
+ * `footprint` metres of ground, and in alpha how much of it is water (when
+ * uEarthMask is 1; meaningless otherwise). Explicit mip levels throughout:
+ * the shell calls it from non-uniform control flow, and the date line would
+ * break hardware derivatives besides. Needs PI and A defined.
  */
 export const EARTH_MAP_PARS_FRAGMENT = `
   uniform sampler2D uEarthBase;
+  uniform float uEarthMask;
 ${LEVELS.map(levelPars).join('')}
-  vec3 earthAlbedo(vec2 ll, float footprint) {
+  vec4 earthAlbedo(vec2 ll, float footprint) {
     // u east from 180 W, v south from the north pole.
     vec2 uv = vec2(ll.y / (2.0 * PI) + 0.5, 0.5 - ll.x / PI);
     float baseLod = log2(max(footprint * ${BASE_ROWS.toFixed(1)} / (PI * A), 1e-6));
-    // The base is an ordinary image texture, flipped on upload: north is v = 1.
-    vec3 colour = textureLod(uEarthBase, vec2(uv.x, 1.0 - uv.y), baseLod).rgb;
+    // The base is uploaded as data, unflipped: its first row, the north edge, is v = 0.
+    vec4 colour = textureLod(uEarthBase, uv, baseLod);
 ${LEVELS.map(l => `    colour = earthLevel${l.name}(colour, uv, baseLod);\n`).join('')}    return colour;
   }
 `;
+
+/**
+ * Put a greyscale mask's grey (its RGBA, as a canvas reads it) into the alpha
+ * byte of `rgba`, in place. Done on the bytes and not on a canvas, which
+ * premultiplies: alpha 0 over land would wipe the colour there.
+ */
+export function mergeWaterIntoAlpha(rgba: Uint8Array | Uint8ClampedArray, mask: Uint8Array | Uint8ClampedArray): void {
+    if (mask.length !== rgba.length) {
+        throw new Error(`water mask is ${mask.length / 4} px, the colour ${rgba.length / 4}`);
+    }
+    for (let i = 3; i < rgba.length; i += 4) {
+        rgba[i] = mask[i - 3];
+    }
+}
+
+/** An image's RGBA bytes, as stored: no colour conversion, no premultiplying. */
+async function decodeImage(url: string, width: number, height: number): Promise<Uint8ClampedArray> {
+    const response = await fetch(url);
+    if (!response.ok) {
+        throw new Error(`${url}: HTTP ${response.status}`);
+    }
+    const bitmap = await createImageBitmap(await response.blob(),
+        { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return ctx.getImageData(0, 0, width, height).data;
+}
 
 /** One level's block of tiles round the camera, streamed into an array texture. */
 class DetailLevel {
@@ -119,7 +160,12 @@ class DetailLevel {
     /** Tiles of the current block, nearest the camera first. */
     private wanted: number[] = [];
 
-    constructor(private readonly spec: LevelSpec) {
+    /**
+     * @param masked Resolves to whether the water masks were cut: if so, a
+     * tile without one counts as failed, so the coarser level shows and its
+     * colour and water never disagree.
+     */
+    constructor(private readonly spec: LevelSpec, private readonly masked: Promise<boolean>) {
         this.layers = spec.window * spec.window;
         this.layerTile = new Int32Array(this.layers).fill(-1);
         const data = new Uint8Array(TILE_PX * TILE_PX * 4 * this.layers);
@@ -216,17 +262,16 @@ class DetailLevel {
     private async load(key: number): Promise<void> {
         const row = Math.floor(key / this.spec.cols);
         const col = key % this.spec.cols;
-        const response = await fetch(`assets/earth/${this.spec.name}/r${row}c${col}.jpg`);
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
+        const stem = `assets/earth/${this.spec.name}/r${row}c${col}`;
+        const [pixels, water] = await Promise.all([
+            decodeImage(`${stem}.jpg`, TILE_PX, TILE_PX),
+            decodeImage(`${stem}_water.png`, TILE_PX, TILE_PX).catch(() => null),
+        ]);
+        if (water) {
+            mergeWaterIntoAlpha(pixels, water);
+        } else if (await this.masked) {
+            throw new Error('no water mask');
         }
-        const bitmap = await createImageBitmap(await response.blob(),
-            { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-        const canvas = new OffscreenCanvas(TILE_PX, TILE_PX);
-        const ctx = canvas.getContext('2d')!;
-        ctx.drawImage(bitmap, 0, 0);
-        bitmap.close();
-        const pixels = ctx.getImageData(0, 0, TILE_PX, TILE_PX).data;
 
         // The block may have moved on while this was in flight.
         if (!this.wanted.includes(key)) {
@@ -255,15 +300,33 @@ class DetailLevel {
 
 /** The base map and its detail levels. */
 export class EarthMap {
-    private readonly levels = LEVELS.map(spec => new DetailLevel(spec));
+    private readonly levels: DetailLevel[];
 
     constructor() {
-        const base = new THREE.TextureLoader().load(BASE_URL);
-        base.colorSpace = THREE.SRGBColorSpace;
-        // Longitude wraps; latitude ends at the poles.
-        base.wrapS = THREE.RepeatWrapping;
-        base.wrapT = THREE.ClampToEdgeWrapping;
-        EARTH_MAP_UNIFORMS.uEarthBase.value = base;
+        const { width, height } = BASE_SIZE;
+        const water = decodeImage(BASE_WATER_URL, width, height).catch(err => {
+            console.warn('earth map: no water mask, telling water by colour', err);
+            return null;
+        });
+        this.levels = LEVELS.map(spec => new DetailLevel(spec, water.then(w => w !== null)));
+        void Promise.all([decodeImage(BASE_URL, width, height), water]).then(([pixels, mask]) => {
+            if (mask) {
+                mergeWaterIntoAlpha(pixels, mask);
+            }
+            // Data, not an image: a canvas would premultiply the alpha the
+            // water lives in. Not flipped, so the north edge is v = 0.
+            const base = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
+            base.colorSpace = THREE.SRGBColorSpace;
+            // Longitude wraps; latitude ends at the poles.
+            base.wrapS = THREE.RepeatWrapping;
+            base.wrapT = THREE.ClampToEdgeWrapping;
+            base.generateMipmaps = true;
+            base.minFilter = THREE.LinearMipmapLinearFilter;
+            base.magFilter = THREE.LinearFilter;
+            base.needsUpdate = true;
+            EARTH_MAP_UNIFORMS.uEarthBase.value = base;
+            EARTH_MAP_UNIFORMS.uEarthMask.value = mask ? 1 : 0;
+        }).catch(err => console.warn('earth map: base failed', err));
     }
 
     /** Follow the point under the camera (geodetic degrees) at a height (m). */
