@@ -627,6 +627,15 @@ export class TerrainEntity implements Entity {
      * away in DACH they lean ~28 degrees off the play frame's, so a point a
      * few hundred metres "up" in tile terms is a few hundred metres sideways
      * in the scene: dropping it left shrubs all over LHZA's strip.
+     *
+     * Everything the test reads is copied here, as of now. A patch's points
+     * are generated long after this, as the camera nears it (growTrees),
+     * and a re-base in between rewrites frameFix and both exclusion frames
+     * in place. Read live, they paired the new frame with the old tile
+     * origin, and every patch grown after a re-base tested the wrong spot:
+     * a camera URL 270 km from its area's origin put bushes all along
+     * Primorsko-Akhtarsk's runways. A copy stays right, because the tile
+     * and its points ride the re-base rigidly.
      */
     private sceneExclusionFor(tile: PtmTile): ((x: number, z: number, y: number) => boolean) | undefined {
         const onAirfield = this.airfieldExclusion;
@@ -635,12 +644,12 @@ export class TerrainEntity implements Entity {
             return undefined;
         }
         const origin = tileOriginWorld(tile.id, tile.centerHeightM, this.basis);
-        const q = this.frameFix;
+        const q = this.frameFix.clone();
         const v = new THREE.Vector3();
         const w = new THREE.Vector3();
         // Each exclusion answers in the frame it was built in; see rebaseTo.
-        const toAirfield = this.airfieldExclusionFrame;
-        const toSurface = this.surfaceExclusionFrame;
+        const toAirfield = this.airfieldExclusionFrame.clone();
+        const toSurface = this.surfaceExclusionFrame.clone();
         return (x, z, y) => {
             v.set(x, y, z).applyQuaternion(q).add(origin);
             if (onAirfield) {
@@ -1284,7 +1293,8 @@ export class TerrainEntity implements Entity {
         this.heights.setPads(this.relevantPads());
         // Trees already scattered are tile-local and stay put; tiles
         // scattered from here on carry their points back to the frames the
-        // exclusions were built in.
+        // exclusions were built in. Mutated in place, so a scatter's test
+        // copies these when it is made (sceneExclusionFor).
         const back = new THREE.Matrix4()
             .compose(shift.offset, shift.rotation, new THREE.Vector3(1, 1, 1))
             .invert();

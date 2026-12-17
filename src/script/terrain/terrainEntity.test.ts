@@ -7,7 +7,7 @@ import { beginRenderListPass, pruneRenderList } from '../render/renderList';
 import { TERRAIN_TRIANGLE_BUDGET } from './lod';
 import { TerrainManifest } from './manifest';
 import { TerrainEntity } from './terrainEntity';
-import { TileMeshes } from './tileMesh';
+import { TileMeshes, tileOriginWorld } from './tileMesh';
 import { QuadNode } from './quadtree';
 
 /**
@@ -463,5 +463,34 @@ describe('terrain triangle budget (safety valve)', () => {
         assert.equal(entity.stats.triangleBudgetHit, true);
         const group = (entity as unknown as { group: THREE.Group }).group;
         assert.deepEqual(land(group).map(c => c.name).sort(), ['5/0/0', '5/1/0', '5/3/0']);
+    });
+});
+
+describe('scatter exclusion across a re-base (regression)', () => {
+    type Excluded = (x: number, z: number, y: number) => boolean;
+    const exclusionFor = (entity: TerrainEntity, tile: { id: { z: number; x: number; y: number }; centerHeightM: number }) =>
+        (entity as unknown as { sceneExclusionFor: (t: unknown) => Excluded | undefined }).sceneExclusionFor(tile);
+
+    it('keeps answering for the spot it was made for after the origin moves', () => {
+        // A patch's points are generated long after its test is made, and the
+        // camera URL that showed this re-based in between: bushes stood all
+        // along a runway 270 km from the area's origin.
+        const entity = makeEntity();
+        const tile = { id: { z: 12, x: 3745, y: 1412 }, centerHeightM: 0 };
+        const basis = (entity as unknown as { basis: Parameters<typeof tileOriginWorld>[2] }).basis;
+        const centre = tileOriginWorld(tile.id, tile.centerHeightM, basis);
+        // A 30 m pad of pavement under the tile's centre, in scene x/z.
+        entity.setSurfaceExclusion((x, z) => Math.hypot(x - centre.x, z - centre.z) < 30);
+        const made = exclusionFor(entity, tile)!;
+        assert.equal(made(0, 0, 0), true, 'the tile centre is on the pad');
+        assert.equal(made(100, 100, 0), false, '140 m off it is not');
+
+        entity.rebaseTo(28.3, -15.0);
+
+        assert.equal(made(0, 0, 0), true, 'still on the pad after the re-base');
+        assert.equal(made(100, 100, 0), false, 'and still clear off it');
+        const fresh = exclusionFor(entity, tile)!;
+        assert.equal(fresh(0, 0, 0), true, 'a test made after the re-base agrees');
+        assert.equal(fresh(100, 100, 0), false);
     });
 });
