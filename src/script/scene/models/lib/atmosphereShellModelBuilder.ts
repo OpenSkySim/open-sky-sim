@@ -47,13 +47,30 @@ const SHELL_TURBIDITY_SCALE = 0.2;
  */
 export const SHELL_MAX_AREAS = 8;
 
-/** Width of the blend at an area's edge, degrees of arc (about 55 km). */
+/** Widest blend at an area's edge, degrees of arc (about 55 km), seen from high up. */
 const AREA_FEATHER_DEG = 0.5;
 /**
  * A small area's blend is narrowed to this share of its shorter side: a full
  * 0.5 deg across an island's box laid the map's coarse land over most of it.
  */
 const AREA_FEATHER_SHARE = 0.1;
+/**
+ * The blend lies inside the area, over baked ground, so near the ground it is
+ * kept narrow: its width is this many times the camera's height, never less
+ * than AREA_FEATHER_MIN_M. A full 55 km band laid the map's land at up to
+ * half strength over real terrain anywhere within it of the box's edge -
+ * low-lying ground passes fillGround's height test - and a coastal town
+ * 24 km in from one looked to be under a green veil. Outside the box there
+ * is only the sea-level padding to blend over, which the map has to hide.
+ */
+const AREA_FEATHER_PER_HEIGHT = 2;
+const AREA_FEATHER_MIN_M = 1000;
+
+/** The edge blend's widest extent (radians) for a camera `heightM` up; see AREA_FEATHER_PER_HEIGHT. */
+export function areaFeatherRad(heightM: number): number {
+    const metres = Math.max(AREA_FEATHER_MIN_M, AREA_FEATHER_PER_HEIGHT * Math.max(0, heightM));
+    return Math.min(AREA_FEATHER_DEG * Math.PI / 180, metres / WGS84_A);
+}
 
 /**
  * How far terrain may lie from the ellipsoid and still be believed: the
@@ -159,6 +176,8 @@ ${SCENE_DEPTH_PARS_FRAGMENT}
   const float PI = 3.14159265;
   const float TERRAIN_SLACK = ${TERRAIN_SLACK_M.toFixed(1)};
   const float AREA_FEATHER = ${(AREA_FEATHER_DEG * Math.PI / 180).toFixed(6)};
+  const float AREA_FEATHER_PER_HEIGHT = ${AREA_FEATHER_PER_HEIGHT.toFixed(3)};
+  const float AREA_FEATHER_MIN_M = ${AREA_FEATHER_MIN_M.toFixed(1)};
 ${EARTH_MAP_PARS_FRAGMENT}
 
   // The ellipsoid becomes a sphere of radius A when the polar axis is stretched
@@ -228,11 +247,15 @@ ${EARTH_MAP_PARS_FRAGMENT}
   }
 
   // How far inside a baked area a point is: 0 outside every area, rising to
-  // 1 at AREA_FEATHER in from the nearest edge (less in a small area). Boxes
-  // clip coasts their bake may not have mapped, so their edges are blended
-  // rather than drawn.
+  // 1 at the feather in from the nearest edge. Boxes clip coasts their bake
+  // may not have mapped, so their edges are blended rather than drawn. The
+  // feather is narrow near the ground (see areaFeatherRad), where it lies
+  // over real baked terrain, and AREA_FEATHER wide from high up; less in a
+  // small area.
   float bakedAreaDepth(vec2 ll) {
     float depth = 0.0;
+    float byHeight = min(AREA_FEATHER,
+      max(AREA_FEATHER_MIN_M, AREA_FEATHER_PER_HEIGHT * max(uCamHeight, 0.0)) / A);
     for (int i = 0; i < ${SHELL_MAX_AREAS}; i++) {
       if (i >= uAreaCount) {
         break;
@@ -240,7 +263,7 @@ ${EARTH_MAP_PARS_FRAGMENT}
       vec4 r = uAreas[i];
       float ew = min(ll.y - r.x, r.z - ll.y) * cos(ll.x);
       float ns = min(ll.x - r.y, r.w - ll.x);
-      float feather = min(AREA_FEATHER,
+      float feather = min(byHeight,
         ${AREA_FEATHER_SHARE.toFixed(3)} * min((r.z - r.x) * cos(ll.x), r.w - r.y));
       depth = max(depth, smoothstep(0.0, feather, min(ew, ns)));
     }
@@ -560,15 +583,18 @@ export const ATMOSPHERE_SHELL_UNIFORMS = {
  * How far (m) round a camera at `latRad`, `lonRad` every point of the ground
  * is sure to be fully inside one of `areas` (west, south, east, north in
  * radians), by the shell's own bakedAreaDepth: its distance in from the
- * nearest edge, less the feather, with the meridians' convergence and a
- * tenth to spare taken off. 0 when the camera is not well inside any.
+ * nearest edge, less the feather (for a camera `heightM` up, as the shader
+ * takes it), with the meridians' convergence and a tenth to spare taken off.
+ * 0 when the camera is not well inside any.
  *
  * The shell runs over every pixel below the air too (it paints the land past
  * an area's edge), and spent most of a 1.2 ms pass at 3440x1300 working out
  * that near ground is baked ground.
  */
-export function bakedInsideRadiusM(latRad: number, lonRad: number, areas: readonly THREE.Vector4[], count: number): number {
-    const feather = AREA_FEATHER_DEG * Math.PI / 180;
+export function bakedInsideRadiusM(
+    latRad: number, lonRad: number, areas: readonly THREE.Vector4[], count: number, heightM: number,
+): number {
+    const feather = areaFeatherRad(heightM);
     const cosLat = Math.cos(latRad);
     let best = 0;
     for (let i = 0; i < Math.min(count, areas.length); i++) {

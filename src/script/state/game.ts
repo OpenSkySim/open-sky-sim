@@ -4328,7 +4328,7 @@ export class Game {
         u.uGlobe.value = THREE.MathUtils.smoothstep(height, GLOBE_MAP_FADE_START_M, GLOBE_MAP_FADE_END_M);
         u.uLowFill.value = lowFill ? 1 : 0;
         u.uMapFromM.value = mapFromM < Infinity ? mapFromM : -1;
-        const inside = bakedInsideRadiusM(Math.atan2(pz, Math.hypot(px, py)), Math.atan2(py, px), u.uAreas.value, count);
+        const inside = bakedInsideRadiusM(Math.atan2(pz, Math.hypot(px, py)), Math.atan2(py, px), u.uAreas.value, count, height);
         u.uInsideM.value = Math.min(inside, mapFromM < Infinity ? mapFromM * 0.9 : Infinity);
         u.uRampM.value = EDGE_LIFT_FADE_M;
         u.uRampTopM.value = this.planetTerrain.edgeLiftTopM;
