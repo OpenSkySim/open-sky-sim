@@ -31,16 +31,16 @@ import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../scene/mater
 import { TreeBillboardPointFragProgram } from '../scene/materials/shaders/treeBillboardFP';
 import { TreeBillboardPointVertProgram } from '../scene/materials/shaders/treeBillboardVP';
 import { ROCK_SHAPE_COUNT } from '../scene/vegetation/stoneSprites';
-import { Species, TREE_SPECIES_COUNT } from '../scene/vegetation/treeSprites';
+import { Species, TREE_LEAF_GAIN } from '../scene/vegetation/treeSprites';
 import { PtmTile } from './ptm';
 import {
     CLUTTER_SPACING_M2, GREEN_DENSITY_BOOST, OPEN_GROUND_CLASSES, STONE_HEIGHT_M, STONE_SCALE_JITTER, STONE_SCALE_MIN,
     TOTAL_CLUTTER_SAFETY_CAP, buildStoneQuadGeometry, greenSplit,
 } from './stones';
 import {
-    BUSH_SCALE, HEATH_CLASS, SHRUB_CLASS, SHRUB_SCALE, TOTAL_TREE_SAFETY_CAP, TREE_HEIGHT_M, TREE_MIN_SIZE_PX,
-    TREE_RANGE_UNIFORM, buildTreeQuadGeometry, grownSizeM, hash01, instancedMeshOver, spacingOf, treeKeepAt,
-    treeSpacingM, writeScaleTranslate,
+    BUSH_SCALE, HEATH_CLASS, MANGROVE_CLASS, SHRUB_CLASS, SHRUB_SCALE, TOTAL_TREE_SAFETY_CAP, TREE_HEIGHT_M,
+    TREE_MIN_SIZE_PX, TREE_RANGE_UNIFORM, buildTreeQuadGeometry, forestSpecies, grownSizeM, hash01, instancedMeshOver,
+    loneTreeSpecies, spacingOf, tileTropicality, treeKeepAt, treeSpacingM, writeScaleTranslate,
 } from './treeBillboards';
 
 /**
@@ -81,6 +81,8 @@ interface ScatterSource {
     onExcluded?: (x: number, z: number, y: number) => boolean;
     /** Metres between the vegetation, for the screen-space thinning (treeSpacingM). */
     vegSpacingM: number;
+    /** The tile's share of tropical forest (tileTropicality). */
+    tropicality: number;
 }
 
 /** One patch of a tile's scatter, built as far as `coverage` of it. */
@@ -170,6 +172,7 @@ export class ScatterCell {
         const q = tile.quantScale;
         const wantVeg = this.source.textures.tree !== undefined;
         const wantRocks = this.source.textures.stone !== undefined;
+        const tropicality = this.source.tropicality;
         let i = this.built;
         for (; i < n; i++) {
             if (((i - this.built) & 255) === 255 && performance.now() >= deadlineMs) {
@@ -208,14 +211,15 @@ export class ScatterCell {
                 // gorse or broom bush.
                 species = cls === SHRUB_CLASS ? Species.SHRUB
                     : cls === HEATH_CLASS ? (pick < 0.25 ? Species.BUSH : Species.SHRUB)
-                        : Math.min(Math.floor(pick * TREE_SPECIES_COUNT), TREE_SPECIES_COUNT - 1);
+                        : cls === MANGROVE_CLASS ? Species.MANGROVE
+                            : forestSpecies(pick, rand(s, 8), tropicality);
             } else {
                 const { pGreen, pTreeGivenGreen, pBushGivenNotTree } = greenSplit(tr, tg, tb);
                 if (rand(s, 3) < pGreen) {
                     // A tree, else a bush or a plain shrub: a gradient from
                     // bare ground through scrub to the odd lone tree.
                     species = rand(s, 4) < pTreeGivenGreen
-                        ? Math.min(Math.floor(pick * TREE_SPECIES_COUNT), TREE_SPECIES_COUNT - 1)
+                        ? loneTreeSpecies(pick, rand(s, 8), tropicality)
                         : rand(s, 5) < pBushGivenNotTree ? Species.BUSH : Species.SHRUB;
                 } else {
                     shape = Math.min(Math.floor(pick * ROCK_SHAPE_COUNT), ROCK_SHAPE_COUNT - 1);
@@ -280,14 +284,15 @@ export class ScatterCell {
         if (!this.vegMaterial) {
             this.vegMaterial = this.source.materials.build({
                 type: SceneMaterialPrimitiveType.TREE_BILLBOARD,
-                // The canopy is a neutral near-white in the atlas (see
-                // treeSprites.ts) and gets tinted in the fragment shader by
+                // The canopy is neutral grey in the atlas, its shading (see
+                // treeSprites.ts), and gets tinted in the fragment shader by
                 // this category's resolved colour, so trees read as the same
                 // forest green the ground is painted - and follow the same
                 // palette/time-of-day changes.
                 category: PaletteCategory.TERRAIN_FOREST,
                 depthWrite: true,
                 map: this.source.textures.tree!,
+                leafGain: TREE_LEAF_GAIN,
             }) as THREE.ShaderMaterial;
             this.vegMaterial.uniforms.uTreeSpacingM = { value: this.source.vegSpacingM };
             this.vegMaterial.uniforms.uTreeRangeM = TREE_RANGE_UNIFORM;
@@ -303,6 +308,7 @@ export class ScatterCell {
                 category: PaletteCategory.TERRAIN_FOREST,
                 depthWrite: true,
                 map: this.source.textures.tree!,
+                leafGain: TREE_LEAF_GAIN,
             }) as THREE.ShaderMaterial;
             this.vegPointMaterial.vertexShader = TreeBillboardPointVertProgram;
             this.vegPointMaterial.fragmentShader = TreeBillboardPointFragProgram;
@@ -629,6 +635,7 @@ export function planScatter(
         // has to know the spacing it left, or it thins the far trees out
         // again for spacing they no longer have.
         tile, materials, textures, onExcluded, vegSpacingM: treeSpacingM(densityScale) / Math.sqrt(forestScale),
+        tropicality: tileTropicality(tile.id),
     };
     const vegHeightM = grownSizeM(TREE_HEIGHT_M, TREE_MAX_SCALE);
     const cells: ScatterCell[] = [];

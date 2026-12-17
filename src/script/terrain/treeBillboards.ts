@@ -8,20 +8,24 @@
  * cover bake), so a tile that streams in with `TerrainClass.Tree` triangles
  * can be scattered with trees the moment it decodes, entirely at runtime.
  *
- * Species selection has no climate/geography model behind it: this roster
- * (see treeSprites.ts) is a look-alike replica of a reference chart of named
- * central European species, not a set of world biomes, so every scattered
- * tree just picks uniformly at random (a deterministic per-instance hash)
- * across the roster - a forest is a mix of all of them, not a monoculture
- * per tile. All species share one atlas, so a patch's whole forest is a
- * single InstancedMesh with a per-instance species attribute.
+ * Species selection has one climate input, the tile's latitude: forest
+ * within TROPICS_FULL_DEG of the equator is tropical (rainforest emergents,
+ * canopy broadleaves, palms), beyond TROPICS_EDGE_DEG temperate (maple,
+ * pine, linden, fir), and mixed in between. Within a biome each tree picks
+ * uniformly at random (a deterministic per-instance hash) across its roster
+ * - a forest is a mix, not a monoculture per tile. Mangrove is its own class
+ * and grows mangroves; a lone tree on open tropical ground is often a
+ * savanna acacia. All species share one atlas, so a patch's whole forest is
+ * a single InstancedMesh with a per-instance species attribute.
  */
 
 import * as THREE from 'three';
 import {
     TREE_MAX_GROW, TREE_MIN_GRAZE, TREE_MIN_SPACING_PX, TREE_RANGE_FADE,
 } from '../scene/materials/shaders/treeBillboardVP';
+import { Species, TEMPERATE_FOREST, TROPICAL_FOREST } from '../scene/vegetation/treeSprites';
 import { nearDistanceInTile, sphereInTile } from './tileFrameBounds';
+import { TileKey, tileBounds } from './tiling';
 
 // TerrainClass.Tree spelled out: it is a `const enum`, and the tsx test
 // runner leaves an imported const-enum binding undefined (see tileMesh.ts's
@@ -62,6 +66,46 @@ const TREE_SPACING_M2 = 200;
 export const TREE_SCATTER_CLASSES: ReadonlySet<number> = new Set([
     TREE_CLASS, SHRUB_CLASS, MANGROVE_CLASS, HEATH_CLASS,
 ]);
+
+/** Within this many degrees of the equator forest is wholly tropical... */
+export const TROPICS_FULL_DEG = 20;
+/** ...and beyond this many wholly temperate, the two mixed in between. */
+export const TROPICS_EDGE_DEG = 27;
+
+/** The share of a forest at latitude `latDeg` that is tropical, 0..1. */
+export function tropicalityAt(latDeg: number): number {
+    return Math.min(Math.max((TROPICS_EDGE_DEG - Math.abs(latDeg)) / (TROPICS_EDGE_DEG - TROPICS_FULL_DEG), 0), 1);
+}
+
+/** tropicalityAt the centre of tile `id`; 0 (temperate) for a tile with no id. */
+export function tileTropicality(id: TileKey | undefined): number {
+    if (!id) {
+        return 0;
+    }
+    const b = tileBounds(id);
+    return tropicalityAt((b.north + b.south) / 2);
+}
+
+function pickFrom(roster: readonly Species[], pick: number): Species {
+    return roster[Math.min(Math.floor(pick * roster.length), roster.length - 1)];
+}
+
+/**
+ * A forest tree's species: from the tropical roster with probability
+ * `tropicality` (by `biomePick`), else the temperate one, uniformly by `pick`.
+ * Both picks are uniform in [0, 1).
+ */
+export function forestSpecies(pick: number, biomePick: number, tropicality: number): Species {
+    return pickFrom(biomePick < tropicality ? TROPICAL_FOREST : TEMPERATE_FOREST, pick);
+}
+
+/** A lone tree on open green ground: in the tropics half of them are savanna acacias. */
+export function loneTreeSpecies(pick: number, biomePick: number, tropicality: number): Species {
+    if (biomePick < tropicality && pick < 0.5) {
+        return Species.ACACIA;
+    }
+    return forestSpecies(biomePick < tropicality ? pick * 2 - 1 : pick, biomePick, tropicality);
+}
 
 /** Square metres per plant for a scattered class, or 0 for one that grows nothing here. */
 export function spacingOf(cls: number): number {

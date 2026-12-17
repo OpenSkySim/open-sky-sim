@@ -3,15 +3,15 @@
  * ../../terrain/stones.ts) scattered on bare/grass/ground/moss facets away
  * from trees, shrubs, roads, runways and built-up areas.
  *
- * Reuses treeSprites.ts/treeBillboardVP.ts's 4-elevation-angle atlas
- * convention (see stoneAtlas.ts) so the existing tree-billboard shader draws
- * stones unmodified - only the atlas texture and instance geometry differ.
+ * Reuses treeSprites.ts/treeBillboardVP.ts's five-elevation-angle atlas
+ * convention (see spriteAtlas.ts) so the tree-billboard shader draws stones
+ * unmodified - only the atlas texture and instance geometry differ.
  * Each "shape" is a small irregular cluster of overlapping rounded lobes,
  * drawn near-white so the runtime tints it from the palette's bare-ground
  * colour (see stones.ts), the same trick treeSprites.ts uses for canopies.
  */
 
-import { TreeView } from './treeSprites';
+import { TREE_VIEW_ANGLES_DEG, TreeView } from './treeSprites';
 
 export enum RockShape {
     ROUND = 0,
@@ -22,7 +22,7 @@ export enum RockShape {
     PEBBLE = 5,
 }
 
-/** Fills the whole 2x3 block grid treeAtlas.ts's layout provides, for maximum variety from one shared atlas. */
+/** Rock shapes in the stone atlas (see stoneAtlas.ts). */
 export const ROCK_SHAPE_COUNT = 6;
 
 const FRAME = { w: 100, h: 100 };
@@ -83,14 +83,7 @@ function rockPath(shape: RockShape, angleDeg: number): string {
     return inner;
 }
 
-const VIEW_ANGLES_DEG: Readonly<Record<TreeView, number>> = {
-    [TreeView.DEG_0]: 0,
-    [TreeView.DEG_30]: 30,
-    [TreeView.DEG_60]: 60,
-    [TreeView.DEG_90]: 90,
-};
-
 /** Generates one stone shape's silhouette at the given view's elevation angle, as an SVG document string. */
 export function generateRockSprite(shape: RockShape, view: TreeView): string {
-    return svgWrap(rockPath(shape, VIEW_ANGLES_DEG[view]));
+    return svgWrap(rockPath(shape, TREE_VIEW_ANGLES_DEG[view]));
 }

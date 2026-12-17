@@ -1,6 +1,7 @@
 import { HAZE_PARS_VERTEX } from './haze';
 import { COLOUR_ADJUST_PARS } from './colourAdjust';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
+import { TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT } from '../../vegetation/treeSprites';
 
 /**
  * Trees closer together on screen than this many pixels are thinned out.
@@ -77,6 +78,8 @@ ${COLOUR_ADJUST_PARS}
   /** The tree's thinning hash in [0, 1): its place in the patch's scatter order (treeScatter.ts), carried with it when the instances are reordered (orderTreesFor). */
   attribute float instanceHash;
   attribute vec3 instanceNormal;
+  /** The atlas's (cols, rows) of cells, from its texture (see spriteAtlas.ts). */
+  uniform vec2 uAtlasGrid;
 
   varying vec3 vPosition;
   varying vec3 vLeaf;
@@ -157,45 +160,43 @@ const TREE_SHADE = `
     vTrunk = lit * clamp(dot(color, lumaW) / max(dot(uNoonForest, lumaW), 0.001), 0.03, 1.0);
 `;
 
+/** The tangents of TREE_VIEW_BAND_LIMITS_DEG: the camera's elevation is compared as rise over run, not through an atan per vertex. */
+const BAND_TANS = TREE_VIEW_BAND_LIMITS_DEG.map(d => Math.tan(d * Math.PI / 180).toFixed(4));
+
 /**
- * The atlas cell to sample: sets `cellOrigin`, the cell's corner. Bands
- * 0-30 / 30-55 / 55-80 / 80-90 degrees of the camera's elevation above the
- * tree pick the 4 baked angles (0/30/60/90), laid out row-major in a 2x2
- * view grid: (0,0)=0deg, (1,0)=30deg, (0,1)=60deg, (1,1)=90deg; species
- * blocks sit in a 2x2 grid of their own (species % 2, species / 2) - see
- * treeAtlas.ts. Tangents against tan(30/55/80 degrees), not an atan per vertex.
+ * The atlas cell to sample: sets `cellOrigin`, the cell's corner, and
+ * `mirror`. Bands of the camera's elevation above the tree, split at
+ * TREE_VIEW_BAND_LIMITS_DEG, pick the baked view (0/30/60/75/90 degrees);
+ * a kind's views follow one another row-major through the atlas's cells,
+ * as treeSprites.ts's atlasCell lays them out. `mirror` flips about half
+ * the trees left to right, by their hash, so neighbours of one species are
+ * not clones of each other.
  */
 const TREE_ATLAS_CELL = `
     vec2 toCam = cameraPosition.xz - worldBase.xz;
     float horizDist = max(length(toCam), 0.001);
     float elevTan = max(cameraPosition.y - worldBase.y, 0.0) / horizDist;
-    float col = 0.0;
-    float row = 0.0;
-    if (elevTan < 0.5774) {
-      col = 0.0; row = 0.0;
-    } else if (elevTan < 1.4281) {
-      col = 1.0; row = 0.0;
-    } else if (elevTan < 5.6713) {
-      col = 0.0; row = 1.0;
-    } else {
-      col = 1.0; row = 1.0;
-    }
-    float spCol = mod(instanceSpecies, 2.0);
-    float spRow = floor(instanceSpecies * 0.5);
-    vec2 cellOrigin = vec2(spCol * 0.5 + col * 0.25, spRow / 3.0 + row / 6.0);
+    float view = elevTan < ${BAND_TANS[0]} ? 0.0
+        : elevTan < ${BAND_TANS[1]} ? 1.0
+        : elevTan < ${BAND_TANS[2]} ? 2.0
+        : elevTan < ${BAND_TANS[3]} ? 3.0 : 4.0;
+    float cellIndex = instanceSpecies * ${f(TREE_VIEW_COUNT)} + view;
+    float cellRow = floor((cellIndex + 0.5) / uAtlasGrid.x);
+    vec2 cellOrigin = vec2(cellIndex - cellRow * uAtlasGrid.x, cellRow) / uAtlasGrid;
+    float mirror = step(0.5, fract(instanceHash * 7919.0 + 0.37));
 `;
 
 /** One atlas cell's size in uv. */
-export const TREE_ATLAS_CELL_UV = 'vec2(0.25, 1.0 / 6.0)';
+export const TREE_ATLAS_CELL_UV = '(1.0 / uAtlasGrid)';
 
 /**
- * Billboarded tree with a discrete 4-angle atlas instead of a single
- * always-facing quad: the quadrant sampled is picked here, per frame, from
+ * Billboarded tree with a discrete 5-angle atlas instead of a single
+ * always-facing quad: the atlas cell sampled is picked here, per frame, from
  * the camera's elevation angle above the tree - how far down it is looking,
  * not its horizontal orbit angle, since a plane overwhelmingly changes
  * altitude and dive angle over a tree rather than circling it at a fixed
  * height. 0 degrees (eye-level) samples the side silhouette, 90 degrees
- * (looking straight down) samples a flat top-down disc. See treeAtlas.ts for
+ * (looking straight down) samples the tree's plan view. See treeAtlas.ts for
  * the atlas layout this must agree with, and treeSprites.ts for the source
  * art and why elevation, not azimuth, is what picks the view.
  *
@@ -244,7 +245,7 @@ ${TREE_THIN}
 
 ${TREE_SHADE}
 ${TREE_ATLAS_CELL}
-    vUv = cellOrigin + uv * ${TREE_ATLAS_CELL_UV};
+    vUv = cellOrigin + vec2(mix(uv.x, 1.0 - uv.x, mirror), uv.y) * ${TREE_ATLAS_CELL_UV};
 
     vec4 pos = projectionMatrix * viewCenter;
     if (shadingType != 3) {
@@ -271,12 +272,14 @@ ${TREE_PARS}
   attribute mat4 instanceMatrix;
   varying vec2 vCellOrigin;
   varying float vPointPx;
+  varying float vMirror;
 
   void main() {
 ${TREE_THIN}
 ${TREE_SHADE}
 ${TREE_ATLAS_CELL}
     vCellOrigin = cellOrigin;
+    vMirror = mirror;
     float heightM = ${f(TREE_QUAD_HEIGHT_M)} * s;
     vec4 viewCenter = viewMatrix * (worldBase + vec4(0.0, 0.5 * heightM, 0.0, 0.0));
     vec4 pos = projectionMatrix * viewCenter;

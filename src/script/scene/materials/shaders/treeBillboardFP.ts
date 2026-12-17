@@ -17,6 +17,10 @@ const TREE_FRAG_PARS = `
   varying vec3 vPosition;
   varying vec3 vLeaf;
   varying vec3 vTrunk;
+  /** The atlas's (cols, rows) of cells, for the point sprite's cell size. */
+  uniform vec2 uAtlasGrid;
+  /** Foliage brightness: the sprites' foliage averages 1 / this (see treeSprites.ts's TREE_LEAF_GAIN); 1 for stones. */
+  uniform float uLeafGain;
 ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 
@@ -24,21 +28,26 @@ ${HAZE_MATERIAL_PARS_FRAGMENT}
   vec3 treeColour(vec4 texel) {
     float mx = max(texel.r, max(texel.g, texel.b));
     float mn = min(texel.r, min(texel.g, texel.b));
-    // Low saturation = the neutral canopy fill; the trunk is a saturated
-    // brown and fails this, so it keeps its own baked colour untinted.
-    float canopyMask = step(mx - mn, 0.12);
-    vec3 leaf = vLeaf * texel.r;
-    // Trunks are darkened here rather than in the sprite colours: darker
-    // sprite browns would also lose saturation and start passing the canopy
-    // test above (fir's #45482a is already right at the 0.12 edge).
-    return mix(texel.rgb * vTrunk * 0.7, leaf, canopyMask);
+    // Grey = foliage, its grey level its shading; bark is a brown, which
+    // fails this and keeps its own baked colour untinted. Saturation is
+    // taken relative to brightness, so bark in shadow (dark, but no less
+    // brown) is still bark.
+    float canopyMask = step((mx - mn) / max(mx, 0.004), 0.15);
+    vec3 leaf = vLeaf * texel.r * uLeafGain;
+    // The bark is an sRGB colour, like any picked by eye, but the scene is lit
+    // in linear light (and encoded on write - see renderer.ts's
+    // sceneColourFormat), so it is decoded first: read as linear, a dark
+    // brown came out a pale beige. The foliage needs no decode: its grey is a
+    // shading factor on the (linear) palette green, not a colour.
+    vec3 bark = pow(texel.rgb, vec3(2.2));
+    return mix(bark * vTrunk * 0.7, leaf, canopyMask);
   }
 `;
 
 /**
  * Textured counterpart to DepthFragProgram: same fog treatment, sampling the
  * tree atlas instead of a flat palette colour - except the atlas itself only
- * carries a neutral (near-white/grey) canopy silhouette, not a baked colour.
+ * carries a neutral grey canopy, its shading, not a baked colour.
  * `color` (the standard palette uniform every material gets, here built from
  * PaletteCategory.TERRAIN_FOREST - see treeScatter.ts) is what actually
  * tints the canopy, so trees read as the same forest green the ground paints
@@ -71,6 +80,7 @@ export const TreeBillboardPointFragProgram: string = `
 ${TREE_FRAG_PARS}
   varying vec2 vCellOrigin;
   varying float vPointPx;
+  varying float vMirror;
 
   void main() {
     vec3 colour;
@@ -82,6 +92,7 @@ ${TREE_FRAG_PARS}
       if (u < 0.0 || u > 1.0) {
         discard;
       }
+      u = mix(u, 1.0 - u, vMirror);
       vec4 texel = texture2D(uMap, vCellOrigin + vec2(u, gl_PointCoord.y) * ${TREE_ATLAS_CELL_UV});
       if (texel.a < 0.5) {
         discard;

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { describe, it } from 'node:test';
 import { SceneMaterialManager } from '../scene/materials/materials';
-import { Species } from '../scene/vegetation/treeSprites';
+import { Species, TEMPERATE_FOREST, TROPICAL_FOREST } from '../scene/vegetation/treeSprites';
 import { PtmTile } from './ptm';
-import { setTreeRangeM, sortedByScore, treeSpacingM } from './treeBillboards';
+import { loneTreeSpecies, setTreeRangeM, sortedByScore, treeSpacingM, tropicalityAt } from './treeBillboards';
+import { TileKey, tileAtLonLat } from './tiling';
 import { ScatterCell, planScatter, radicalInverse, scatterCellsPerSide } from './treeScatter';
 
 const materials = { build: () => new THREE.ShaderMaterial({ uniforms: {} }) } as unknown as SceneMaterialManager;
@@ -13,7 +14,7 @@ const textures = { tree: new THREE.Texture(), stone: new THREE.Texture() };
 const PIXEL_ANGLE = 2 * Math.tan(Math.PI / 6) / 1440;
 
 /** Land triangles of the given classes and colours, each 18,000 m^2 and side by side along x unless placed. */
-function tile(...tris: Array<{ cls: number; rgb?: [number, number, number]; x?: number }>): PtmTile {
+function tile(...tris: Array<{ cls: number; rgb?: [number, number, number]; x?: number; id?: TileKey }>): PtmTile {
     const positions: number[] = [];
     const attrs: number[] = [];
     tris.forEach(({ cls, rgb = [90, 120, 60], x }, k) => {
@@ -24,6 +25,7 @@ function tile(...tris: Array<{ cls: number; rgb?: [number, number, number]; x?: 
         }
     });
     return {
+        id: tris.find(t => t.id)?.id,
         quantScale: 1,
         landPositions: new Float32Array(positions),
         landAttrs: new Uint8Array(attrs),
@@ -34,9 +36,9 @@ function built(cells: ScatterCell[], coverage = 1): THREE.InstancedMesh[] {
     return cells.flatMap(c => c.materialize(coverage).added);
 }
 
-function speciesCounts(cls: number): Map<Species, number> {
+function speciesCounts(cls: number, id?: TileKey): Map<Species, number> {
     const counts = new Map<Species, number>();
-    for (const mesh of built(planScatter(tile({ cls }), 1, materials, textures).cells)) {
+    for (const mesh of built(planScatter(tile({ cls, id }), 1, materials, textures).cells)) {
         const species = mesh.geometry.getAttribute('instanceSpecies').array;
         for (let i = 0; i < mesh.count; i++) {
             counts.set(species[i], (counts.get(species[i]) ?? 0) + 1);
@@ -45,12 +47,45 @@ function speciesCounts(cls: number): Map<Species, number> {
     return counts;
 }
 
+/** A leaf-level tile at the given latitude. */
+const tileAt = (lat: number): TileKey => tileAtLonLat(13, 10, lat);
+
 describe('scatter biomes', () => {
-    it('grows a forest on mangrove, like any wood', () => {
-        const counts = speciesCounts(10);
+    it('grows a forest of mangroves on mangrove, like any wood', () => {
+        const counts = speciesCounts(10, tileAt(5));
         const total = [...counts.values()].reduce((a, b) => a + b, 0);
         assert.ok(total >= 85 && total <= 95, `${total} trees`);
-        assert.ok(!counts.has(Species.SHRUB) && !counts.has(Species.BUSH));
+        assert.deepEqual([...counts.keys()], [Species.MANGROVE]);
+    });
+
+    it('grows tropical forest near the equator and temperate forest beyond the tropics', () => {
+        const tropical = speciesCounts(1, tileAt(3));
+        assert.ok([...tropical.keys()].every(s => TROPICAL_FOREST.includes(s)), `${[...tropical.keys()]}`);
+        assert.equal(new Set(tropical.keys()).size, new Set(TROPICAL_FOREST).size);
+        const temperate = speciesCounts(1, tileAt(48));
+        assert.ok([...temperate.keys()].every(s => TEMPERATE_FOREST.includes(s)), `${[...temperate.keys()]}`);
+        assert.equal(temperate.size, TEMPERATE_FOREST.length);
+    });
+
+    it('mixes the two across the tropics\' edge', () => {
+        assert.equal(tropicalityAt(0), 1);
+        assert.equal(tropicalityAt(-20), 1);
+        assert.equal(tropicalityAt(23.5), 0.5);
+        assert.equal(tropicalityAt(27), 0);
+        assert.equal(tropicalityAt(-60), 0);
+        const mixed = speciesCounts(1, tileAt(23.5));
+        assert.ok([...mixed.keys()].some(s => TROPICAL_FOREST.includes(s)) && [...mixed.keys()].some(s => TEMPERATE_FOREST.includes(s)));
+    });
+
+    it('makes half the lone trees on open tropical ground acacias, none in temperate ground', () => {
+        let acacias = 0;
+        for (let i = 0; i < 1000; i++) {
+            const pick = (i + 0.5) / 1000;
+            acacias += loneTreeSpecies(pick, 0.3, 1) === Species.ACACIA ? 1 : 0;
+            assert.notEqual(loneTreeSpecies(pick, 0.3, 0), Species.ACACIA);
+            assert.ok(TROPICAL_FOREST.includes(loneTreeSpecies(pick, 0.3, 1)) || loneTreeSpecies(pick, 0.3, 1) === Species.ACACIA);
+        }
+        assert.equal(acacias, 500);
     });
 
     it('grows sparse shrubs and the odd bush on heath, never a tree', () => {

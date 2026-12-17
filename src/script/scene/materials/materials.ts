@@ -11,6 +11,7 @@ import { FlatVertProgram, HighpFlatVertProgram } from './shaders/flatVP';
 import { ImpostorVertProgram } from './shaders/impostorVP';
 import { TreeBillboardFragProgram } from './shaders/treeBillboardFP';
 import { TreeBillboardVertProgram } from './shaders/treeBillboardVP';
+import { atlasGridOf } from '../textures/spriteAtlas';
 import { LineVertProgram } from './shaders/lineVP';
 import { ParticleMeshFragProgram } from './shaders/particlesMeshFP';
 import { ParticleMeshVertProgram } from './shaders/particlesMeshVP';
@@ -322,12 +323,14 @@ interface SceneMaterialImpostorProperties {
 }
 
 /**
- * Camera-facing billboard sampling a species' 4-view tree atlas (see
- * treeAtlas.ts) instead of a flat palette colour.
+ * Camera-facing billboard sampling a species' 5-view sprite atlas (see
+ * spriteAtlas.ts) instead of a flat palette colour.
  */
 interface SceneMaterialTreeBillboardProperties {
     type: SceneMaterialPrimitiveType.TREE_BILLBOARD;
     map: THREE.Texture;
+    /** Foliage brightness gain (treeSprites.ts's TREE_LEAF_GAIN for trees); 1 if omitted, as for stones. */
+    leafGain?: number;
 }
 
 export type SceneMaterialUniforms = SceneFlatMaterialUniforms | SceneShadedMaterialUniforms;
@@ -864,6 +867,14 @@ export class SceneMaterialManager implements KernelTask {
                     value: properties.type === SceneMaterialPrimitiveType.TREE_BILLBOARD
                         ? properties.map
                         : this.markingsOf(properties)?.map ?? null,
+                },
+                // A tree billboard's atlas layout, carried on its texture (see spriteAtlas.ts).
+                uAtlasGrid: {
+                    value: new THREE.Vector2(...atlasGridOf(
+                        properties.type === SceneMaterialPrimitiveType.TREE_BILLBOARD ? properties.map : undefined)),
+                },
+                uLeafGain: {
+                    value: properties.type === SceneMaterialPrimitiveType.TREE_BILLBOARD ? properties.leafGain ?? 1 : 1,
                 },
                 uMarkings: { value: this.markingsOf(properties) ? 1 : 0 },
                 uPlates: { value: this.platesOf(properties) },
