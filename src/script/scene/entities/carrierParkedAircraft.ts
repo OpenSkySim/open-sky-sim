@@ -8,6 +8,7 @@
  * the hangar floor built by tools/build_kuz_hangar.py.
  */
 
+import { perCarrier } from '../../state/activeCarrier';
 import * as THREE from 'three';
 import { Palette } from '../../config/palettes/palette';
 import { PLANE_DISTANCE_TO_GROUND } from '../../defs';
@@ -29,7 +30,7 @@ import type { ChaseTarget } from '../../state/cameraUpdaters/aiExteriorCameraUpd
 import type { WalkObstacle } from './pilotWalkController';
 
 /** The hangar floor, carrier-local Y (tools/build_kuz_hangar.py Y_FLOOR). */
-export const KUZ_HANGAR_FLOOR_Y = 4.2;
+export const KUZ_HANGAR_FLOOR_Y = perCarrier({ kuznetsov: 4.2, ulyanovsk: 4.5 });
 /** Past this distance from the ship the parked aircraft are not drawn (only seen through the lift doors). */
 const DRAW_RANGE_M = 3000;
 /** Gear clip position for extended (aiAircraft.ts: t = 1). */
@@ -161,7 +162,11 @@ export function kuzIndoors(x: number, y: number, z: number): boolean {
 /** Feet lower than this are below the flight deck (13.2..14.5 m; the trunk's top steps are in the island). */
 const KUZ_BELOW_DECK_Y = 12.5;
 /** The island's base, inboard to outboard wall, and the vestibule's ceiling. */
-const KUZ_ISLAND_BASE = { x0: 25.95, x1: 33.95, z0: -24.6, z1: 38.7, ceilingY: 16.79 } as const;
+const KUZ_ISLAND_BASE = perCarrier({
+    kuznetsov: { x0: 25.95, x1: 33.95, z0: -24.6, z1: 38.7, ceilingY: 16.79 },
+    // The Ulyanovsk's trunk head and corridor out (tools/build_ulyanovsk.py).
+    ulyanovsk: { x0: 22.6, x1: 28.05, z0: 10.0, z1: 19.9, ceilingY: 16.1 },
+});
 
 /**
  * How much of the light at (x, y, z), carrier-local, is the ship's lamps'
@@ -179,14 +184,22 @@ export function kuzLampShare(x: number, y: number, z: number): number {
 }
 
 /** The hangar's starboard wall, where the lift doors open (build_kuz_hangar.py). */
-const KUZ_HANGAR_STARBOARD_X = 18.3;
+const KUZ_HANGAR_STARBOARD_X = perCarrier({ kuznetsov: 18.3, ulyanovsk: 18.0 });
 /** The hull's side line: outboard of it a lowered lift is under the open sky (build_kuz_hangar.py HULL_SIDE_X). */
-const KUZ_HULL_SIDE_X = 23.8;
+const KUZ_HULL_SIDE_X = perCarrier({ kuznetsov: 23.8, ulyanovsk: 19.0 });
 /** The starboard recesses under the deck-edge lifts, forward and aft of the island, along the ship. */
-const KUZ_LIFT_RECESSES = [{ z0: -51.0, z1: -35.1 }, { z0: 45.8, z1: 61.7 }] as const;
+const KUZ_LIFT_RECESSES: readonly { z0: number; z1: number }[] = perCarrier({
+    kuznetsov: [{ z0: -51.0, z1: -35.1 }, { z0: 45.8, z1: 61.7 }],
+    // Her three lift openings (two starboard; the port one, aft, sits outside the x test's starboard side).
+    ulyanovsk: [{ z0: -32.0, z1: -8.4 }, { z0: 58.6, z1: 82.6 }],
+});
 
 /** In the ready room, behind the chairs by the door aisle, turned to the door out to the hangar. */
-export const KUZ_READY_ROOM_START = { x: 25.4, y: 8.0, z: 16.6, heading: Math.atan2(-1.45, -5.6) };
+export const KUZ_READY_ROOM_START = perCarrier({
+    kuznetsov: { x: 25.4, y: 8.0, z: 16.6, heading: Math.atan2(-1.45, -5.6) },
+    // The Ulyanovsk: behind the chairs, by the door to the trunk up to the deck (starboard, +x).
+    ulyanovsk: { x: 25.4, y: 8.0, z: 19.1, heading: Math.PI / 2 },
+});
 
 /**
  * An aircraft on the carrier the F2 view can follow: its pose now, the camera

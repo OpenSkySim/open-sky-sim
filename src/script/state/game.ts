@@ -1,3 +1,4 @@
+import { CARRIER_HAS_HANGAR_RUN, CARRIER_MODEL_URL, carrierWorkerName, perCarrier } from './activeCarrier';
 import * as THREE from 'three';
 import { AudioSystem } from '../audio/audioSystem';
 import { ConfigService, Foveation } from '../config/configService';
@@ -489,12 +490,10 @@ const KUZ_HULL_RAISE_M = 4;
  * Carrier hull AABB from `assets/kuz.glb` (approx).
  * Used for approach spawn alignment along the deck axis.
  */
-const KUZ_HULL = {
-    minX: -34.33,
-    maxX: 43.83,
-    minZ: -177.88,
-    maxZ: 124.28,
-};
+const KUZ_HULL = perCarrier({
+    kuznetsov: { minX: -34.33, maxX: 43.83, minZ: -177.88, maxZ: 124.28 },
+    ulyanovsk: { minX: -47.4, maxX: 42.4, minZ: -162.6, maxZ: 162.0 },
+});
 /** Lateral centreline of the carrier deck relative to {@link KUZ_POSITION}. */
 const KUZ_DECK_MID_X = (KUZ_HULL.minX + KUZ_HULL.maxX) * 0.5;
 /** Approximate flat-deck height for approach altitude planning (m). */
@@ -3988,7 +3987,7 @@ export class Game {
     /** The worker that turns airframes into the webbing's colliders (webAirframeWorker.ts). */
     private barricadeAirframeBaker(): Worker {
         if (this.barricadeAirframeWorker) return this.barricadeAirframeWorker;
-        const worker = new Worker(new URL('../physics/barricade/webAirframeWorker.ts', import.meta.url));
+        const worker = new Worker(new URL('../physics/barricade/webAirframeWorker.ts', import.meta.url), { name: carrierWorkerName() });
         worker.onmessage = (e: MessageEvent<{ key: string; kind: 'drawn' | 'hull'; airframe: AirframeCollider }>) => {
             const { key, kind, airframe } = e.data;
             if (kind === 'hull') {
@@ -6871,7 +6870,9 @@ export class Game {
         // the ready room's, the hangar spawn once the pilot has walked down and boarded.
         const fromHangar = requested === 'carrierHangar' || requested === 'carrierReadyRoom';
         const hangar = fromHangar && at === undefined && this.hangarSpawn !== undefined;
-        const readyRoom = hangar && requested === 'carrierReadyRoom' && this.carrierWalk !== undefined;
+        // With no hangar run (the Ulyanovsk) the ready room start walks you up to the deck instead.
+        const readyRoom = requested === 'carrierReadyRoom' && at === undefined && this.carrierWalk !== undefined
+            && (hangar || !CARRIER_HAS_HANGAR_RUN);
         this.endHangarSpawn();
         this.walkerDemo?.reset();
         this.endOnFoot();
@@ -8232,6 +8233,10 @@ export class Game {
         + 'W A S D: walk, C at its cockpit: board'): void {
         const walk = this.carrierWalk;
         if (!walk) return;
+        if (!CARRIER_HAS_HANGAR_RUN) {
+            this.startInReadyRoomOnDeck(walk);
+            return;
+        }
         this.player.hiddenForSequence = true;
         this.player.setSimulationPaused(true);
         // The player's own box: nowhere the pilot can walk.
@@ -8241,6 +8246,26 @@ export class Game {
         const s = KUZ_READY_ROOM_START;
         controller.place(s.x, s.z, s.heading, s.y);
         this.beginOnFoot({ controller, frame: this.carrierWalkFrame, obstacle, obstacles, toHangarRun: true, hint });
+    }
+
+    /**
+     * The ready room start with no hangar run (the Ulyanovsk): the aircraft
+     * stands at take-off position 1, there to be seen, and the pilot walks up
+     * to it from the ready room: the trunk up into the island, out of its door
+     * onto the flight deck, and boards it with C as after any walk.
+     */
+    private startInReadyRoomOnDeck(walk: CarrierWalkSurface): void {
+        const frame = this.carrierWalkFrame;
+        const obstacle = this.aircraftFootprint({ x: 0, z: 0, heading: 0, halfWidth: 1, halfLength: 1 }, frame);
+        const obstacles = [obstacle];
+        const controller = new PilotWalkController(this.carrierWalkWorld(walk, obstacles));
+        const s = KUZ_READY_ROOM_START;
+        controller.place(s.x, s.z, s.heading, s.y);
+        this.beginOnFoot({
+            controller, frame, obstacle, obstacles,
+            hint: 'Your aircraft is on deck at the ski-jump: through the starboard door, up the stair, '
+                + 'out of the island. W A S D: walk, C at its cockpit: board',
+        });
     }
 
     /**
@@ -8312,7 +8337,7 @@ export class Game {
     private syncCrew(): void {
         if (!this.carrierWalk) return;
         if (this.crew.length === 0) {
-            this.crew = KUZ_CREW_SPOTS.map((spot, i) => {
+            this.crew = (CARRIER_HAS_HANGAR_RUN ? KUZ_CREW_SPOTS : []).map((spot, i) => {
                 // Some with their helmets off.
                 // Each of their own size, build and suit, the same every time.
                 const walker = new PilotWalkerEntity(this.models, i % 2 === 0, pilotLook(i + 1));
@@ -9290,8 +9315,9 @@ export class Game {
 
         // Kuznetsov carrier from data/kuz.blend (exported via tools/export_kuz.py).
         // Collision soup is baked from the same GLB used for rendering.
-        await this.models.waitForModel('assets/kuz.glb');
-        const kuzModel = models.getModel('assets/kuz.glb');
+        // Or the Ulyanovsk (tools/build_ulyanovsk.py), as the settings choose.
+        await this.models.waitForModel(CARRIER_MODEL_URL);
+        const kuzModel = models.getModel(CARRIER_MODEL_URL);
 
         // At home the ship has its old berth ten kilometres off the coast. In
         // any other area it takes open water if there is some within reach and
@@ -9398,10 +9424,11 @@ export class Game {
                 if (part) walk.addMovingPart(part.triangles, offset);
             }
             this.carrierWalk = walk;
-            this.hangarSpawn = new CarrierHangarSpawnEntity(
+            // The hangar spawn's taxi, turntable and lift run are laid out on the Kuznetsov.
+            if (CARRIER_HAS_HANGAR_RUN) this.hangarSpawn = new CarrierHangarSpawnEntity(
                 this.models, () => this.carrierPose(), new CarrierDeckSurface(kuzCollision.triangles),
                 rise => machinery.holdLift('lift_fwd', rise), (i, hidden) => parked.setSlotHidden(i, hidden));
-            scene.add(this.hangarSpawn);
+            if (this.hangarSpawn) scene.add(this.hangarSpawn);
         }
 
         const arrestorCables = new ArrestorCablesEntity(

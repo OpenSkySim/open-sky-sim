@@ -11,6 +11,7 @@
  * each start, white crosses, the twelve silo hatches, and a light band across
  * the lip itself.
  */
+import { perCarrier } from '../../state/activeCarrier';
 import { glyphBars } from '../airfield/glyphs';
 import {
     ANGLED_DECK_END_STATION_M,
@@ -73,12 +74,16 @@ const YELLOW_SPOT_STATION_M = 23;
  * tools/build_kuz_hangar.py): fore and aft z, and the inboard edge at the hull
  * line. Outboard the hole runs to the deck edge (x ~35).
  */
-const LIFT_HOLES_Z: readonly (readonly [number, number])[] = [[-50.99, -35.09], [45.80, 61.71]];
-const LIFT_HOLE_INBOARD_X = 23.8;
+const LIFT_HOLES_Z: readonly (readonly [number, number])[] = perCarrier({
+    kuznetsov: [[-50.99, -35.09], [45.80, 61.71]],
+    // The Ulyanovsk's two starboard lifts (tools/build_ulyanovsk.py LIFTS).
+    ulyanovsk: [[-32.0, -8.4], [58.6, 82.6]],
+});
+const LIFT_HOLE_INBOARD_X = perCarrier({ kuznetsov: 23.8, ulyanovsk: 19.0 });
 /** The yellow frame round each hole: width, gap to the hole, and how far out it is drawn. */
 const LIFT_FRAME_W = 0.6;
 const LIFT_FRAME_GAP_M = 0.1;
-const LIFT_FRAME_OUT_X = 37;
+const LIFT_FRAME_OUT_X = perCarrier({ kuznetsov: 37, ulyanovsk: 37.5 });
 
 class Painter {
     readonly out: DeckPaintTriangles = new Map();
@@ -209,6 +214,9 @@ function angled(station: number, offset = 0): P2 {
     return angledDeckPoint(station, offset);
 }
 
+/** The ski-jump run's paint is placed from the Kuznetsov's bow; another hull's bow moves it. */
+const RUN_SHIFT_Z = KUZ_BOW_Z + 177.88;
+
 /** The whole deck's paint, by paint. */
 export function carrierDeckMarkings(): DeckPaintTriangles {
     const p = new Painter();
@@ -256,7 +264,7 @@ export function carrierDeckMarkings(): DeckPaintTriangles {
         }
     }
     // Light-grey double bars between positions 1 and 2.
-    for (const z of [-57.7, -63.8]) {
+    for (const z of [-57.7 + RUN_SHIFT_Z, -63.8 + RUN_SHIFT_Z]) {
         for (const dx of [0.9, 3.2]) {
             p.rect('white', { x: KUZ_CENTRELINE_X + dx, z }, 5, 1.2);
         }
@@ -265,12 +273,12 @@ export function carrierDeckMarkings(): DeckPaintTriangles {
     for (const c of [
         [1.5, -74.4], [-8.5, -95.5], [1.5, -95.5], [10, -95.5], [-6, -118.9], [7.4, -118.9],
     ] as const) {
-        p.cross('white', { x: KUZ_CENTRELINE_X + c[0], z: c[1] }, 12, 6, THIN_W);
+        p.cross('white', { x: KUZ_CENTRELINE_X + c[0], z: c[1] + RUN_SHIFT_Z }, 12, 6, THIN_W);
     }
     // The twelve silo hatches, two rows of six, between the lanes.
     for (let row = 0; row < 2; row++) {
         for (let k = 0; k < 6; k++) {
-            const c = { x: KUZ_CENTRELINE_X - 0.2 + row * 3.6 - 0.1, z: -105.3 - k * 3.8 };
+            const c = { x: KUZ_CENTRELINE_X - 0.2 + row * 3.6 - 0.1, z: -105.3 + RUN_SHIFT_Z - k * 3.8 };
             p.outline('dark', c, 3.4, 3.2, THIN_W);
         }
     }

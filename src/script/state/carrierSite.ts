@@ -1,3 +1,5 @@
+import { perCarrier } from './activeCarrier';
+
 /**
  * Where to put the carrier in an area that is not Gran Canaria.
  *
@@ -10,7 +12,10 @@
  */
 
 /** The hull's extent in carrier-local metres (assets/kuz.glb). */
-const HULL = { minX: -34.33, maxX: 43.83, minZ: -177.88, maxZ: 124.28 };
+const HULL = perCarrier({
+    kuznetsov: { minX: -34.33, maxX: 43.83, minZ: -177.88, maxZ: 124.28 },
+    ulyanovsk: { minX: -47.4, maxX: 42.4, minZ: -162.6, maxZ: 162.0 },
+});
 /** The deck's lateral centreline, which is where an aircraft is lined up. */
 const DECK_MID_X = (HULL.minX + HULL.maxX) * 0.5;
 

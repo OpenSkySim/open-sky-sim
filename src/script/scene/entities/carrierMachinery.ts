@@ -15,6 +15,7 @@
  *
  * Everything is carrier-local (kuz.glb frame: y up, bow -z).
  */
+import { perCarrier } from '../../state/activeCarrier';
 import * as THREE from 'three';
 import { Palette } from '../../config/palettes/palette';
 import { CanvasPainter } from '../../render/screen/canvasPainter';
@@ -24,9 +25,14 @@ import { KUZ_HANGAR_FLOOR_Y } from './carrierParkedAircraft';
 import { WalkPartOffset } from './carrierWalkSurface';
 
 /** The deck beside the lift holes, carrier-local y: where a raised lift's top stops. */
-export const KUZ_DECK_AT_LIFT_Y = 14.07;
+export const KUZ_DECK_AT_LIFT_Y = perCarrier({ kuznetsov: 14.07, ulyanovsk: 13.5 });
 /** How far a lift rises from the hangar floor to the deck (m). */
 export const KUZ_LIFT_RISE_M = KUZ_DECK_AT_LIFT_Y - KUZ_HANGAR_FLOOR_Y;
+/**
+ * Which way a lift moves from as built: the Kuznetsov's are built lowered and
+ * rise (+1); the Ulyanovsk's stands at the flight deck, as modelled, and sinks (-1).
+ */
+const LIFT_TRAVEL_SIGN = perCarrier({ kuznetsov: 1, ulyanovsk: -1 });
 /**
  * How far a bay door rolls from open to shut (m): the 15 m opening, the 1 m
  * it stands clear of it (build_kuz_hangar.py FIRE_BAYS_Z) and half a metre
@@ -34,14 +40,35 @@ export const KUZ_LIFT_RISE_M = KUZ_DECK_AT_LIFT_Y - KUZ_HANGAR_FLOOR_Y;
  * forward, the aft one aft.
  */
 export const KUZ_DOOR_ROLL_M = 16.5;
+
+type LiftName = 'fwd' | 'aft' | 'port';
+
+/**
+ * The active carrier's lifts that move, and its bay doors: which way each
+ * rolls to shut (+1 aft, -1 forward) and how far. The Kuznetsov's two lifts
+ * both work; the Ulyanovsk has three bay doors (tools/build_ulyanovsk.py
+ * LIFTS) but only her aft starboard lift moves.
+ */
+const MACHINES: { lifts: readonly LiftName[]; doors: readonly { lift: LiftName; sign: number; rollM: number }[] } = perCarrier({
+    kuznetsov: {
+        lifts: ['fwd', 'aft'],
+        doors: [{ lift: 'fwd', sign: -1, rollM: KUZ_DOOR_ROLL_M }, { lift: 'aft', sign: 1, rollM: KUZ_DOOR_ROLL_M }],
+    },
+    ulyanovsk: {
+        lifts: ['aft'],
+        doors: [
+            { lift: 'aft', sign: 1, rollM: 17.05 },
+            { lift: 'fwd', sign: -1, rollM: 17.35 },
+            { lift: 'port', sign: -1, rollM: 23.3 },
+        ],
+    },
+});
 /** A lift's travel, bottom to top (s); the hangar spawn's is the same. */
 export const KUZ_LIFT_TRAVEL_S = 12;
 /** A door's travel, open to shut (s). */
 const DOOR_TRAVEL_S = 10;
-/** Which way each door rolls to shut (+1 aft, -1 forward): toward its opening. */
-const DOOR_ROLL_SIGN = { fwd: -1, aft: 1 } as const;
 
-export type CarrierMachineId = 'lift_fwd' | 'lift_aft' | 'door_fwd' | 'door_aft';
+export type CarrierMachineId = `lift_${LiftName}` | `door_${LiftName}`;
 
 /** One moving piece: the nodes whose names start with `prefix`, carried along `travel` (m) at full stroke. */
 interface MachinePart {
@@ -69,7 +96,7 @@ export function isCarrierMovingNode(name: string): boolean {
 
 /** Which machine a node belongs to, or answers a click on (its control box buttons). */
 export function carrierMachineOfNode(name: string): CarrierMachineId | undefined {
-    const m = /^(lift|hdoor|hctl)_(fwd|aft)(?:_(lift|door|bay))?/.exec(name);
+    const m = /^(lift|hdoor|hctl)_(fwd|aft|port)(?:_(lift|door|bay))?/.exec(name);
     if (!m) return undefined;
     const [, kind, lift, which] = m;
     if (kind === 'lift') return `lift_${lift}` as CarrierMachineId;
@@ -105,18 +132,21 @@ export class CarrierMachinery implements Entity {
             prefix, travel, offset: { x: 0, y: 0, z: 0 },
             meshes: nodes.filter(n => n.name.startsWith(prefix)),
         });
-        for (const lift of ['fwd', 'aft'] as const) {
+        for (const lift of MACHINES.lifts) {
             this.machines.set(`lift_${lift}`, {
                 id: `lift_${lift}`, travelS: KUZ_LIFT_TRAVEL_S, stroke: 0, target: 0, held: undefined,
-                parts: [part(`lift_${lift}`, new THREE.Vector3(0, KUZ_LIFT_RISE_M, 0))],
+                parts: [part(`lift_${lift}`, new THREE.Vector3(0, LIFT_TRAVEL_SIGN * KUZ_LIFT_RISE_M, 0))],
             });
+        }
+        for (const { lift, sign, rollM } of MACHINES.doors) {
             this.machines.set(`door_${lift}`, {
                 id: `door_${lift}`, travelS: DOOR_TRAVEL_S, stroke: 0, target: 0, held: undefined,
-                parts: [part(`hdoor_${lift}_bay`, new THREE.Vector3(0, 0, DOOR_ROLL_SIGN[lift] * KUZ_DOOR_ROLL_M))],
+                parts: [part(`hdoor_${lift}_bay`, new THREE.Vector3(0, 0, sign * rollM))],
             });
         }
         for (const n of nodes) {
-            if (carrierMachineOfNode(n.name)) this.pickable.push(n);
+            const id = carrierMachineOfNode(n.name);
+            if (id && this.machines.has(id)) this.pickable.push(n);
         }
     }
 

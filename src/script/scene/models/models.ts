@@ -487,10 +487,10 @@ export class ModelManager {
         return /_shadow\.(gltf|glb)(\?|#|$)/i.test(path);
     }
 
-    /** True for the Kuznetsov carrier hull (`kuz.glb`). */
+    /** True for a carrier hull (`kuz.glb`, `ulyanovsk.glb`). */
     private static isKuzModelUrl(url: string): boolean {
         const path = isPackUrl(url) ? parsePackUrl(url).path : url;
-        return /(^|\/)kuz\.(gltf|glb)(\?|#|$)/i.test(path);
+        return /(^|\/)(kuz|ulyanovsk)\.(gltf|glb)(\?|#|$)/i.test(path);
     }
 
     /** True for flyable-aircraft collider assets (`*_collision.gltf` / `.glb`). */

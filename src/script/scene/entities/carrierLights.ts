@@ -15,6 +15,7 @@
  * bottom cell red when dangerously low. The path is the one the HUD's
  * meatball flies (approachAids.ts), measured from the eye.
  */
+import { perCarrier } from '../../state/activeCarrier';
 import * as THREE from 'three';
 import { PaletteCategory } from '../../config/palettes/palette';
 import { BRIGHT, DIM, LightPoints, LightSize, STEADY, facingOnly } from '../airfield/airfieldLights';
@@ -25,6 +26,7 @@ import {
     ANGLED_DECK_RIGHT,
     CARRIER_GLIDESLOPE_DEG,
     KUZ_CENTRELINE_X,
+    KUZ_STERN_Z,
     LANDING_AREA_HALF_WIDTH_M,
     SKI_JUMP_LIP_Z,
     TAKEOFF_POSITIONS,
@@ -69,9 +71,18 @@ const LUNA_AZIMUTH_HALF_DEG = 25;
 const LUNA_SIZE: LightSize = { sizeM: 0.7 * LUNA_SCALE, sizePx: 3, maxPx: Math.round(14 * LUNA_SCALE), fadeM: [0, 6000] };
 
 /** Navigation light positions on the island (carrier-local, from kuz.glb). */
-const MASTHEAD = new THREE.Vector3(30.08, 53.4, -0.04);
-const STARBOARD_SIDELIGHT = new THREE.Vector3(38.5, 30, -10);
-const PORT_SIDELIGHT = new THREE.Vector3(15.2, 30, -10);
+const MASTHEAD = perCarrier({
+    kuznetsov: new THREE.Vector3(30.08, 53.4, -0.04),
+    ulyanovsk: new THREE.Vector3(29.1, 50.2, 20.4),
+});
+const STARBOARD_SIDELIGHT = perCarrier({
+    kuznetsov: new THREE.Vector3(38.5, 30, -10),
+    ulyanovsk: new THREE.Vector3(39.5, 30, 6),
+});
+const PORT_SIDELIGHT = perCarrier({
+    kuznetsov: new THREE.Vector3(15.2, 30, -10),
+    ulyanovsk: new THREE.Vector3(18.5, 30, 6),
+});
 const STERN_LIGHT_Z_PAST = 0.3;
 
 /**
@@ -194,7 +205,7 @@ export function buildCarrierLights(
     add(night, make(PaletteCategory.LIGHT_WHITE, BRIGHT, [MASTHEAD.clone()], arc(MASTHEAD, 0, 112.5)));
     add(night, make(PaletteCategory.LIGHT_GREEN, BRIGHT, [STARBOARD_SIDELIGHT.clone()], arc(STARBOARD_SIDELIGHT, 0, 112.5, 1)));
     add(night, make(PaletteCategory.LIGHT_RED, BRIGHT, [PORT_SIDELIGHT.clone()], arc(PORT_SIDELIGHT, 0, 112.5, -1)));
-    const sternLight = onDeck(KUZ_CENTRELINE_X, 118, 1);
+    const sternLight = onDeck(KUZ_CENTRELINE_X, KUZ_STERN_Z - 6.28, 1);
     if (sternLight) {
         sternLight.z += STERN_LIGHT_Z_PAST;
         add(night, make(PaletteCategory.LIGHT_WHITE, BRIGHT, [sternLight], arc(sternLight, 180, 67.5)));

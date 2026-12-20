@@ -1,3 +1,4 @@
+import { ACTIVE_CARRIER, CARRIER_IDS, CARRIER_LABELS, CarrierId } from '../../state/activeCarrier';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
@@ -526,6 +527,15 @@ function sliderValue(event: Event): number {
                                 }
                             </mat-selection-list>
                         </section>
+                        <mat-form-field class="w-full" subscriptSizing="dynamic">
+                            <mat-label>Carrier</mat-label>
+                            <mat-select [value]="carrier" (selectionChange)="setCarrier($event.value)">
+                                @for (option of carrierOptions; track option.value) {
+                                    <mat-option [value]="option.value">{{ option.label }}</mat-option>
+                                }
+                            </mat-select>
+                            <mat-hint>Changing the carrier reloads the sim.</mat-hint>
+                        </mat-form-field>
                         @if (spawn().liveries.length > 1) {
                             <mat-form-field class="w-full" subscriptSizing="dynamic">
                                 <mat-label>Livery</mat-label>
@@ -933,6 +943,20 @@ function sliderValue(event: Event): number {
 
                 @case ('World') {
                     <div class="flex flex-col gap-6">
+                        <section>
+                            <h3 class="m-0 mb-1 text-base font-medium">Carrier</h3>
+                            <p class="m-0 mb-2 text-sm opacity-70">
+                                The ship at sea. The Ulyanovsk has her own hangar, three bay doors and a
+                                working aft lift; the hangar and ready-room starts stay on the Kuznetsov
+                                (on the Ulyanovsk they start on deck). Changing this reloads the sim.
+                            </p>
+                            <mat-radio-group class="grid grid-cols-1 sm:grid-cols-2"
+                                [value]="carrier" (change)="setCarrier($event.value)">
+                                @for (option of carrierOptions; track option.value) {
+                                    <mat-radio-button [value]="option.value">{{ option.label }}</mat-radio-button>
+                                }
+                            </mat-radio-group>
+                        </section>
                         @if (areaOptions().length > 1) {
                             <section>
                                 <h3 class="m-0 mb-1 text-base font-medium">Area</h3>
@@ -1420,6 +1444,9 @@ export class SettingsDialog {
     readonly opponentsScramble = signal(this.config.opponentsScramble.getActive());
     readonly buildings = signal(this.config.buildings.getActive());
     readonly roadsOptions = ROADS_OPTIONS;
+    readonly carrierOptions = CARRIER_IDS.map(value => ({ value, label: CARRIER_LABELS[value] }));
+    /** The carrier sailing now: picked on boot, so a change reloads. */
+    readonly carrier = ACTIVE_CARRIER;
     readonly roads = signal(this.config.roads.getActive());
     readonly renderScales: Option<number>[] = RENDER_SCALES.map(scale => ({
         value: scale,
@@ -1825,6 +1852,13 @@ export class SettingsDialog {
         clearCameraRouteFromLocation();
         // The same for a mission flown here: it would switch back to its own area.
         clearMissionFromLocation();
+        window.location.reload();
+    }
+
+    /** The carrier is chosen once, on boot (state/activeCarrier.ts): save and reload. */
+    setCarrier(id: CarrierId) {
+        if (id === ACTIVE_CARRIER) return;
+        updateSettings({ carrier: id });
         window.location.reload();
     }
 

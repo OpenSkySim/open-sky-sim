@@ -10,6 +10,7 @@
  * not write depth and sits PAINT_LIFT_M above the deck, the way runway paint
  * sits on pavement. Thin lines go at a distance where they would only sparkle.
  */
+import { IS_ULYANOVSK } from '../../state/activeCarrier';
 import * as THREE from 'three';
 import { Palette, PaletteCategory, PaletteTime } from '../../config/palettes/palette';
 import { CanvasPainter } from '../../render/screen/canvasPainter';
@@ -58,7 +59,10 @@ export class CarrierDeckEntity implements Entity {
         hullTriangles: ArrayLike<number>,
     ) {
         const deck = new CarrierDeckSurface(hullTriangles);
-        for (const [paint, xz] of carrierDeckMarkings()) {
+        // The Ulyanovsk shows her model as it is: no paint, deck lights or
+        // Luna drawn over it by the sim. Only the ready room clock's hands.
+        const drawn = !IS_ULYANOVSK;
+        for (const [paint, xz] of drawn ? carrierDeckMarkings() : []) {
             const soup = deck.drape(xz, PAINT_LIFT_M);
             if (soup.length === 0) continue;
             const style = PAINT_STYLE[paint];
@@ -82,11 +86,13 @@ export class CarrierDeckEntity implements Entity {
             this.root.add(mesh);
         }
 
-        const { night, luna } = buildCarrierLights(deck, materials);
-        for (const o of night) this.night.add(o);
+        if (drawn) {
+            const { night, luna } = buildCarrierLights(deck, materials);
+            for (const o of night) this.night.add(o);
+            for (const o of luna) this.root.add(o);
+            this.root.add(this.lunaHousing(materials, luna));
+        }
         this.root.add(this.night);
-        for (const o of luna) this.root.add(o);
-        this.root.add(this.lunaHousing(materials, luna));
         this.clock = new ReadyRoomClockHands(materials);
         this.root.add(this.clock.object);
         this.anchor.set(0, 14, 0);

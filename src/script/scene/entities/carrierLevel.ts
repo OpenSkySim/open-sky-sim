@@ -1,3 +1,4 @@
+import { perCarrier } from '../../state/activeCarrier';
 import * as THREE from 'three';
 import { EnuBasis, enuFrameRotation, makeEnuBasis, worldToGeodetic } from '../../terrain/geodesy';
 
@@ -11,7 +12,11 @@ import { EnuBasis, enuFrameRotation, makeEnuBasis, worldToGeodetic } from '../..
  * is measured in them); the carrier's pose turns them level instead, by
  * {@link KUZ_LEVEL_QUAT}.
  */
-export const KUZ_DECK_SLOPE = { perX: 0.009409, perZ: -0.002734 } as const;
+export const KUZ_DECK_SLOPE: { readonly perX: number; readonly perZ: number } = perCarrier({
+    kuznetsov: { perX: 0.009409, perZ: -0.002734 },
+    // tools/build_ulyanovsk.py builds her level.
+    ulyanovsk: { perX: 0, perZ: 0 },
+});
 
 /** Turns the model's deck plane level: the carrier's rotation at rest (it always heads -Z). */
 export const KUZ_LEVEL_QUAT: Readonly<THREE.Quaternion> = new THREE.Quaternion().setFromUnitVectors(

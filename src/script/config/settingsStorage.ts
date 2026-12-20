@@ -1,3 +1,4 @@
+import { CarrierId, isCarrierId } from '../state/activeCarrier';
 import { AiPersonality, clampAiPersonality } from "../ai/tunable/aiPersonality";
 import { KeyboardControlLayoutId } from "../input/devices/keyboardControlDevice";
 import { KeyboardPitchStickMode } from "../input/keyboardLayouts";
@@ -57,6 +58,8 @@ export interface AppSettings {
     aircraftId: string;
     /** Last spawn mode used to start a flight. */
     spawnMode: SpawnMode;
+    /** Which carrier sails (state/activeCarrier.ts reads it once, on boot). */
+    carrier: CarrierId;
     /** The pilot on foot wears the helmet and mask (false: bare-headed); chosen from the right-click menu on foot. */
     pilotHelmet: boolean;
     /** Local solar time of day in hours (0..24); drives sun, palette and planform silhouettes. */
@@ -147,6 +150,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     },
     aircraftId: 'f22',
     spawnMode: 'carrierReadyRoom',
+    carrier: 'kuznetsov',
     pilotHelmet: true,
     daytime: 14,
     terrainArea: '',
@@ -215,6 +219,7 @@ export function loadSettings(): AppSettings {
             colourAdjust: clampColourAdjust(parsed.colourAdjust ?? DEFAULT_SETTINGS.colourAdjust),
             aircraftId: isValidAircraftId(parsed.aircraftId) ? parsed.aircraftId : DEFAULT_SETTINGS.aircraftId,
             spawnMode: isValidSpawnMode(parsed.spawnMode) ? parsed.spawnMode : DEFAULT_SETTINGS.spawnMode,
+            carrier: isCarrierId(parsed.carrier) ? parsed.carrier : DEFAULT_SETTINGS.carrier,
             pilotHelmet: typeof parsed.pilotHelmet === 'boolean' ? parsed.pilotHelmet : DEFAULT_SETTINGS.pilotHelmet,
             daytime: isValidDaytime(parsed.daytime) ? parsed.daytime : DEFAULT_SETTINGS.daytime,
             terrainArea: typeof parsed.terrainArea === 'string'

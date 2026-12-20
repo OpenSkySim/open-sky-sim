@@ -1,3 +1,4 @@
+import { carrierWorkerName } from '../../state/activeCarrier';
 import { AirframeCollider, airframeBuffers } from '../barricade/webBarricade';
 import * as THREE from 'three';
 import { Fm2AircraftConfig } from '../fm2/fm2AircraftConfig';
@@ -117,7 +118,7 @@ export class CombatSimClient {
     private playoutStarted = false;
 
     constructor() {
-        this.worker = new Worker(new URL('../worker/combatSimWorker.ts', import.meta.url));
+        this.worker = new Worker(new URL('../worker/combatSimWorker.ts', import.meta.url), { name: carrierWorkerName() });
         this.post({ type: 'init' });
         if (typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated) {
             this.shared = createSimSharedState();

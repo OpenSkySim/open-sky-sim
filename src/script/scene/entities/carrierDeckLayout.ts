@@ -15,18 +15,19 @@
  * a pilot landing on it).
  */
 import * as THREE from 'three';
+import { perCarrier } from '../../state/activeCarrier';
 
 /** Ship centreline, carrier-local X (the keel's middle; not the hull AABB's). */
-export const KUZ_CENTRELINE_X = 6.1;
+export const KUZ_CENTRELINE_X = perCarrier({ kuznetsov: 6.1, ulyanovsk: 0 });
 /** Stern (aft-most hull point), carrier-local Z. */
-export const KUZ_STERN_Z = 124.28;
+export const KUZ_STERN_Z = perCarrier({ kuznetsov: 124.28, ulyanovsk: 162.0 });
 /** Bow (ski-jump lip), carrier-local Z. */
-export const KUZ_BOW_Z = -177.88;
+export const KUZ_BOW_Z = perCarrier({ kuznetsov: -177.88, ulyanovsk: -162.6 });
 /** Nominal deck height over the landing area, carrier-local Y. */
-export const KUZ_DECK_Y = 13.55;
+export const KUZ_DECK_Y = perCarrier({ kuznetsov: 13.55, ulyanovsk: 13.5 });
 
 /** Angled deck: degrees to port of the ship's centreline. */
-export const ANGLED_DECK_DEG = 7;
+export const ANGLED_DECK_DEG = perCarrier({ kuznetsov: 7, ulyanovsk: 9.67 });
 const A = (ANGLED_DECK_DEG * Math.PI) / 180;
 const SIN = Math.sin(A);
 const COS = Math.cos(A);
@@ -39,14 +40,28 @@ export const ANGLED_DECK_RIGHT: Readonly<THREE.Vector3> = new THREE.Vector3(COS,
 export const ANGLED_DECK_YAW_RAD = A;
 
 /** Half-width of the landing area between the red foul lines (m). */
-export const LANDING_AREA_HALF_WIDTH_M = 13.5;
+export const LANDING_AREA_HALF_WIDTH_M = perCarrier({ kuznetsov: 13.5, ulyanovsk: 15 });
 /** Where the axis leaves the port deck edge (station, m). */
-export const ANGLED_DECK_END_STATION_M = 198;
+export const ANGLED_DECK_END_STATION_M = perCarrier({ kuznetsov: 198, ulyanovsk: 210 });
 
 /** Four arrestor wires, stern to bow (station, m): about 12 m apart. */
-export const ARRESTOR_WIRE_STATIONS_M = [45.5, 57.6, 70.2, 81.5] as const;
+export const ARRESTOR_WIRE_STATIONS_M: readonly [number, number, number, number] = perCarrier({
+    kuznetsov: [45.5, 57.6, 70.2, 81.5],
+    // Ulyanovsk: off the source model's four wire meshes (コンポーネント#2).
+    ulyanovsk: [47.7, 60.2, 72.7, 85.2],
+});
 /** Pilot's aim point for the hook: between wires 2 and 3 (station, m). */
-export const HOOK_TOUCHDOWN_STATION_M = 64;
+export const HOOK_TOUCHDOWN_STATION_M = perCarrier({ kuznetsov: 64, ulyanovsk: 66.5 });
+
+/**
+ * Where the angled deck's axis starts (station 0), carrier-local XZ. On the
+ * Kuznetsov that is the stern on the centreline; the Ulyanovsk's axis, fitted
+ * through the middles of her wires, crosses the stern 6.65 m to starboard.
+ */
+export const ANGLED_DECK_ORIGIN: Readonly<{ x: number; z: number }> = perCarrier({
+    kuznetsov: { x: KUZ_CENTRELINE_X, z: KUZ_STERN_Z },
+    ulyanovsk: { x: 6.65, z: 160.8 },
+});
 
 /** Carrier-local XZ of a point on the angled deck. */
 export function angledDeckPoint(
@@ -54,15 +69,15 @@ export function angledDeckPoint(
     offsetM = 0,
     out: { x: number; z: number } = { x: 0, z: 0 },
 ): { x: number; z: number } {
-    out.x = KUZ_CENTRELINE_X + ANGLED_DECK_AXIS.x * stationM + ANGLED_DECK_RIGHT.x * offsetM;
-    out.z = KUZ_STERN_Z + ANGLED_DECK_AXIS.z * stationM + ANGLED_DECK_RIGHT.z * offsetM;
+    out.x = ANGLED_DECK_ORIGIN.x + ANGLED_DECK_AXIS.x * stationM + ANGLED_DECK_RIGHT.x * offsetM;
+    out.z = ANGLED_DECK_ORIGIN.z + ANGLED_DECK_AXIS.z * stationM + ANGLED_DECK_RIGHT.z * offsetM;
     return out;
 }
 
 /** Station and offset of a carrier-local XZ point (inverse of {@link angledDeckPoint}). */
 export function angledDeckCoords(x: number, z: number): { station: number; offset: number } {
-    const dx = x - KUZ_CENTRELINE_X;
-    const dz = z - KUZ_STERN_Z;
+    const dx = x - ANGLED_DECK_ORIGIN.x;
+    const dz = z - ANGLED_DECK_ORIGIN.z;
     return {
         station: dx * ANGLED_DECK_AXIS.x + dz * ANGLED_DECK_AXIS.z,
         offset: dx * ANGLED_DECK_RIGHT.x + dz * ANGLED_DECK_RIGHT.z,
@@ -76,9 +91,9 @@ export function angledDeckCoords(x: number, z: number): { station: number; offse
  * 3, on the port waist, has the long run: its lane joins position 1's.
  */
 /** Carrier-local Z where the light lip band starts (the ramp's last 5 m). */
-export const SKI_JUMP_LIP_Z = -172;
+export const SKI_JUMP_LIP_Z = KUZ_BOW_Z + 5.88;
 /** Carrier-local Z where the lanes end, just short of the lip band. */
-export const SKI_JUMP_LANE_END_Z = -168;
+export const SKI_JUMP_LANE_END_Z = KUZ_BOW_Z + 9.88;
 
 export interface TakeoffPosition {
     readonly name: string;
@@ -88,11 +103,11 @@ export interface TakeoffPosition {
     readonly lane: readonly { x: number; z: number }[];
 }
 
-const P1 = { x: KUZ_CENTRELINE_X - 11.5, z: -64 };
-const P2 = { x: KUZ_CENTRELINE_X + 13.5, z: -64 };
+const P1 = { x: KUZ_CENTRELINE_X - 11.5, z: KUZ_BOW_Z + 113.88 };
+const P2 = { x: KUZ_CENTRELINE_X + 13.5, z: KUZ_BOW_Z + 113.88 };
 const P1_END = { x: KUZ_CENTRELINE_X - 1, z: SKI_JUMP_LANE_END_Z };
 const P2_END = { x: KUZ_CENTRELINE_X + 1, z: SKI_JUMP_LANE_END_Z };
-const P3 = { x: KUZ_CENTRELINE_X - 20, z: 27 };
+const P3 = { x: KUZ_CENTRELINE_X - 20, z: KUZ_BOW_Z + 204.88 };
 
 export const TAKEOFF_POSITIONS: readonly TakeoffPosition[] = [
     { name: '1', start: P1, lane: [P1, P1_END] },
