@@ -38,8 +38,8 @@ const LIGHT_STEPS = 3;
 /** Samples towards the sun from a terrain hit, for the deck's shadow. */
 const SHADOW_STEPS = 4;
 /** Cloud alpha below this is not drawn at all; above STIPPLE_TO it is solid. */
-const STIPPLE_FROM = 0.2;
-const STIPPLE_TO = 0.75;
+const STIPPLE_FROM = 0.4;
+const STIPPLE_TO = 0.55;
 /** Sunlight left on the ground under the thickest cloud: the sky still lights it. */
 const SHADOW_FLOOR = 0.55;
 /** No march past this distance (m); the far deck is faded into the haze colour. */
