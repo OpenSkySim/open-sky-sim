@@ -40,7 +40,7 @@ const MAST_FAR_PIXEL_M = 1.2;
  * gone at the second. A wire is a pixel wide at any range, so without it the
  * far lines read as a dark web drawn over the land.
  */
-export const POWER_WIRE_FADE_M: readonly [number, number] = [100, 1000];
+export const POWER_WIRE_FADE_M: readonly [number, number] = [100, 2500];
 /** The same for the wires, a pixel-wide line: they go first (after they have faded out, at usual fields of view). */
 const WIRE_HIDE_PIXEL_M = 3;
 
