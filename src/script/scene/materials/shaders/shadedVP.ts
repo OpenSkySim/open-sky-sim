@@ -35,17 +35,17 @@ export const ShadedVertProgram: string = `
    * term lit the underside of a wing exactly as brightly as its top, which is
    * what kept backlit shapes looking lit-but-dim instead of going to silhouette.
    */
-  const float AMBIENT_SKY_FLOOR = 0.65;
+  const float AMBIENT_SKY_FLOOR = 0.5;
 
   /** Same terminator sharpening as terrain, so meshes read from slope shading alone. */
   const float SHADOW_CONTRAST_POWER = 1.0;
   /** Skylight kept on a face fully turned from the sun, and the beam boost toward it. */
-  const float SHADE_AWAY_AMBIENT = 0.95;
-  const float SUN_FACING_GAIN = 1.0;
+  const float SHADE_AWAY_AMBIENT = 0.8;
+  const float SUN_FACING_GAIN = 1.12;
   /** The same three at uShadeContrast = 1. */
-  const float AMBIENT_SKY_FLOOR_CONTRAST = 0.4;
-  const float SHADE_AWAY_AMBIENT_CONTRAST = 0.6;
-  const float SUN_FACING_GAIN_CONTRAST = 1.25;
+  const float AMBIENT_SKY_FLOOR_CONTRAST = 0.3;
+  const float SHADE_AWAY_AMBIENT_CONTRAST = 0.5;
+  const float SUN_FACING_GAIN_CONTRAST = 1.35;
 
   /** Fresnel rim: how sharply it tightens to the edge, and how far it lifts. */
   const float RIM_POWER = 3.0;
