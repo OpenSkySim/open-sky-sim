@@ -928,14 +928,14 @@ export class Game {
     private atmosphereShell: SimpleEntity | undefined;
     /**
      * Volumetric overcast deck, a full-screen ray-marched pass. Its cover comes
-     * from the Overcast setting (percent, 0 off), or from `?overcast` in the URL
-     * (`?overcast=0.85`), which wins; while on, the puffy cumulus deck is hidden.
+     * from the Overcast setting (percent, 0 off). `?overcast` in the URL
+     * (`?overcast=0.85`) only sets its starting value, unsaved, so the slider
+     * still moves it; while on, the puffy cumulus deck is hidden.
      */
     private overcast: SimpleEntity | undefined;
-    private readonly overcastCoverage = overcastFromUrl();
     /** Cover, 0 to 1; 0 is off. */
     private get overcastCover(): number {
-        return this.overcastCoverage ?? this.configService.overcast.getActive() / 100;
+        return this.configService.overcast.getActive() / 100;
     }
     private get overcastOn(): boolean {
         return this.overcastCover > 0;
@@ -1334,6 +1334,12 @@ export class Game {
     constructor(private configService: ConfigService, private models: ModelManager, private materials: SceneMaterialManager, private renderer: Renderer,
         private audio: AudioSystem, private combatSim: CombatSimClient) {
 
+        // ?overcast seeds the cover for this visit only; the setting is not
+        // saved from it, and the slider takes over from there.
+        const urlOvercast = overcastFromUrl();
+        if (urlOvercast !== undefined) {
+            configService.overcast.setActive(urlOvercast * 100);
+        }
         this.playerCamera = new SceneCamera(new THREE.PerspectiveCamera(COCKPIT_FOV, H_RES / V_RES, PLANE_DISTANCE_TO_GROUND, COCKPIT_FAR));
         this.targetCamera = new SceneCamera(new THREE.PerspectiveCamera(COCKPIT_FOV, 1, PLANE_DISTANCE_TO_GROUND, COCKPIT_FAR));
 
