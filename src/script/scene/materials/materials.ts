@@ -306,6 +306,11 @@ interface SceneMaterialPointProperties {
 
 interface SceneMaterialLineProperties {
     type: SceneMaterialPrimitiveType.LINE;
+    /**
+     * Metres from the camera over which the line fades out: whole up to the
+     * first, gone at the second. Blended, so leave depthWrite off. Default none.
+     */
+    fadeM?: readonly [number, number];
 }
 
 interface SceneMaterialParticleMeshProperties {
@@ -559,7 +564,7 @@ export class SceneMaterialManager implements KernelTask {
             // The room itself: its faces are too big to be lit at their corners.
             (material.uniforms.uLamp.value as THREE.Vector2).setY(LampMode.PANELS_PER_PIXEL);
         }
-        if (p.type === SceneMaterialPrimitiveType.POINT && p.fadeM) {
+        if ((p.type === SceneMaterialPrimitiveType.POINT || p.type === SceneMaterialPrimitiveType.LINE) && p.fadeM) {
             material.defines = { ...material.defines, POINT_FADE: '' };
             material.transparent = true;
         }
@@ -844,6 +849,7 @@ export class SceneMaterialManager implements KernelTask {
                 },
                 uPointFadeM: {
                     value: new THREE.Vector2(...(properties.type === SceneMaterialPrimitiveType.POINT
+                        || properties.type === SceneMaterialPrimitiveType.LINE
                         ? (properties.fadeM ?? [0, 0]) : [0, 0])),
                 },
                 uMinHalfPixels: {

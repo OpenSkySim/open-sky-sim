@@ -79,6 +79,8 @@ interface ScatterSource {
     materials: SceneMaterialManager;
     textures: ScatterTextures;
     onExcluded?: (x: number, z: number, y: number) => boolean;
+    /** Where only low growth stands (under a power line, powerClearance.ts): trees there become shrubs. */
+    onLowOnly?: (x: number, z: number) => boolean;
     /** Metres between the vegetation, for the screen-space thinning (treeSpacingM). */
     vegSpacingM: number;
     /** The tile's share of tropical forest (tileTropicality). */
@@ -224,6 +226,10 @@ export class ScatterCell {
                 } else {
                     shape = Math.min(Math.floor(pick * ROCK_SHAPE_COUNT), ROCK_SHAPE_COUNT - 1);
                 }
+            }
+            // Under a power line nothing grows past POWER_CLEARANCE_MAX_M: a shrub is about 3 m.
+            if (species >= 0 && species !== Species.SHRUB && this.source.onLowOnly?.(x, z)) {
+                species = Species.SHRUB;
             }
             // Facet normal, pointing up (tile axes: +X east, +Y up, +Z south).
             let nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
@@ -555,6 +561,7 @@ export function planScatter(
     textures: ScatterTextures,
     onExcluded?: (x: number, z: number, y: number) => boolean,
     cellsPerSide = LEAF_CELLS,
+    onLowOnly?: (x: number, z: number) => boolean,
 ): ScatterPlan {
     const CELLS = cellsPerSide;
     const triCount = tile.landAttrs.length / 12;
@@ -634,7 +641,7 @@ export function planScatter(
         // The safety cap thins a dense forest out: the screen-space thinning
         // has to know the spacing it left, or it thins the far trees out
         // again for spacing they no longer have.
-        tile, materials, textures, onExcluded, vegSpacingM: treeSpacingM(densityScale) / Math.sqrt(forestScale),
+        tile, materials, textures, onExcluded, onLowOnly, vegSpacingM: treeSpacingM(densityScale) / Math.sqrt(forestScale),
         tropicality: tileTropicality(tile.id),
     };
     const vegHeightM = grownSizeM(TREE_HEIGHT_M, TREE_MAX_SCALE);

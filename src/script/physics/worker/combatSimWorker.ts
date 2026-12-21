@@ -56,6 +56,9 @@ function handleMessage(data: SimToWorkerMessage): void {
         case 'heightTiles':
             sim.applyHeightTiles(data.update);
             break;
+        case 'powerLines':
+            sim.applyPowerLines(data.update);
+            break;
         case 'setArrestorCables':
             sim.setArrestorCables(data.cables);
             break;

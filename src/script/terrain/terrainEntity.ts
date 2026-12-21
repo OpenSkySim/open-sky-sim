@@ -50,7 +50,7 @@ import {
 import {
     TerrainManifest, baseUrlOf, heightIndexUrl, heightTileUrl, meshIndexUrl, meshTileUrl,
     textureIndexUrl,
-    bedIndexUrl, bridgeIndexUrl, buildingIndexUrl,
+    bedIndexUrl, bridgeIndexUrl, buildingIndexUrl, powerIndexUrl,
     roadIndexUrl,
     farLandIndexUrl,
 } from './manifest';
@@ -58,8 +58,11 @@ import { CoverBinding, CoverTextures, setCoverFromM } from './coverTextures';
 import { ViewRanges, viewBandsM, viewLayerM } from '../config/viewRanges';
 import { Setting } from '../config/setting';
 import { BridgeMeshes } from './bridgeMeshes';
+import { POWER_WIRE_FADE_M, PowerMeshes } from './powerMeshes';
+import type { PowerLineUpdate } from '../physics/sim/powerLineColliders';
 import { BUILDING_BUILD_MS, BuildingMeshes } from './buildingMeshes';
 import { buildBuildingExclusion } from './buildingExclusion';
+import { buildPowerClearance } from './powerClearance';
 import { BUILDING_TONES } from './buildingTones';
 import { roadLevelFor } from './roadLod';
 import { FarLandTiles } from './farLandTiles';
@@ -360,6 +363,7 @@ export class TerrainEntity implements Entity {
     private surfaceExclusion: ((x: number, z: number) => boolean) | undefined;
     private readonly bridges: BridgeMeshes;
     readonly buildings: BuildingMeshes;
+    private readonly power: PowerMeshes;
     private buildingMaterial: THREE.Material | undefined;
     /** The bake's road and railway beds and retaining walls (pbd.ts). */
     private readonly beds: BedStore;
@@ -412,6 +416,11 @@ export class TerrainEntity implements Entity {
     setFarTileTextures(on: boolean): void {
         this.landMaterial.uniforms.uCoverEnabled.value = on ? 1 : 0;
         this.cover.setEnabled(on);
+    }
+
+    /** Send the drawn leaves' masts and wires to the sim as colliders (PowerMeshes.setColliderSink). */
+    setPowerCollisionSink(sink: ((update: PowerLineUpdate) => void) | undefined): void {
+        this.power.setColliderSink(sink);
     }
 
     /** Switch which roads are drawn: a visibility flip on what is attached, no re-stream. */
@@ -563,6 +572,9 @@ export class TerrainEntity implements Entity {
         // Nor through a roof.
         const pbh = await this.buildings.load(tile.id, 0);
         const onBuilding = pbh ? buildBuildingExclusion(pbh) : undefined;
+        // Under the power lines only shrubs (powerClearance.ts).
+        const ppl = await this.power.load(tile.id, 0);
+        const onLowOnly = ppl ? buildPowerClearance(ppl) : undefined;
         // Trees keep off the tile's road and railway beds, and their batters.
         const onBed = !meshes.disposed ? (await this.railBedJob(tile.id, meshes))?.onBed : undefined;
         const onManMade = this.sceneExclusionFor(tile);
@@ -581,7 +593,7 @@ export class TerrainEntity implements Entity {
         }
         const plan = densityScale > 0
             ? planScatter(tile, densityScale, materials, { tree, stone }, isExcluded,
-                scatterCellsPerSide(this.maxZoom - tile.id.z))
+                scatterCellsPerSide(this.maxZoom - tile.id.z), onLowOnly)
             : { cells: [] };
         if (meshes.treesGroup) {
             meshes.group.remove(meshes.treesGroup);
@@ -1035,6 +1047,7 @@ export class TerrainEntity implements Entity {
                 this.roads.release(m);
                 this.bridges.release(m);
                 this.buildings.release(m);
+                this.power.release(m);
                 this.farLand.release(m);
                 disposeTileMeshes(m);
             },
@@ -1121,9 +1134,35 @@ export class TerrainEntity implements Entity {
             material: buildingMaterial,
             onBeforeRender: tileBeforeRender,
         });
+        // Power lines: masts in one lit draw per leaf, steel, wood, concrete and
+        // insulators a tone per vertex (MastTone order); wires as lines.
+        const mastMaterial = bridgeMaterial(PaletteCategory.SCENERY_POWER_STEEL, [
+            PaletteCategory.SCENERY_POWER_STEEL, PaletteCategory.SCENERY_TREE_TRUNK,
+            PaletteCategory.SCENERY_POWER_INSULATOR, PaletteCategory.SCENERY_BUILDING_CONCRETE,
+        ]);
+        const wireMaterial = opts.materials.build({
+            type: SceneMaterialPrimitiveType.LINE,
+            category: PaletteCategory.SCENERY_TREE_SHADOW,
+            // Fading out with distance (POWER_WIRE_FADE_M): blended, so no depth write.
+            depthWrite: false,
+            rawColor: '#2a2a2a',
+            fadeM: POWER_WIRE_FADE_M,
+        });
+        trackTerrainMaterial(wireMaterial);
+        this.power = new PowerMeshes({
+            manifest: opts.manifest,
+            baseUrl: base,
+            mastMaterial,
+            wireMaterial,
+            onBeforeRender: tileBeforeRender,
+        });
         if (opts.buildings) {
             this.buildings.setEnabled(opts.buildings.getActive());
-            opts.buildings.addChangeListener(on => this.buildings.setEnabled(on));
+            this.power.setEnabled(opts.buildings.getActive());
+            opts.buildings.addChangeListener(on => {
+                this.buildings.setEnabled(on);
+                this.power.setEnabled(on);
+            });
         }
         if (opts.viewRanges) {
             this.applyViewRanges(opts.viewRanges.getActive());
@@ -1189,7 +1228,8 @@ export class TerrainEntity implements Entity {
         const bedsIndexUrl = bedIndexUrl(this.manifest, base);
         const farIndexUrl = farLandIndexUrl(this.manifest, base);
         const buildingsIndexUrl = buildingIndexUrl(this.manifest, base);
-        const [meshIdx, heightIdx, texIdx, roadIdx, bridgeIdx, bedIdx, farIdx, buildingIdx] = await Promise.all([
+        const powersIndexUrl = powerIndexUrl(this.manifest, base);
+        const [meshIdx, heightIdx, texIdx, roadIdx, bridgeIdx, bedIdx, farIdx, buildingIdx, powerIdx] = await Promise.all([
             fetchIndex(meshIndexUrl(this.manifest, base)),
             fetchIndex(heightIndexUrl(this.manifest, base)),
             texIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(texIndexUrl),
@@ -1198,6 +1238,7 @@ export class TerrainEntity implements Entity {
             bedsIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(bedsIndexUrl),
             farIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(farIndexUrl),
             buildingsIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(buildingsIndexUrl),
+            powersIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(powersIndexUrl),
         ]);
         this.meshIndex = meshIdx;
         this.heightIndex = heightIdx;
@@ -1207,6 +1248,7 @@ export class TerrainEntity implements Entity {
         this.beds.setIndex(bedIdx);
         this.farLand.setIndex(farIdx);
         this.buildings.setIndex(buildingIdx);
+        this.power.setIndex(powerIdx);
         await this.heights.loadCoarse(heightIdx);
     }
 
@@ -1865,6 +1907,7 @@ export class TerrainEntity implements Entity {
             this.roads.showTrackDetail(meshes, nearM <= reach);
             this.roads.showLevel(meshes, roadLevelFor(nearM * pixelAngle));
             this.bridges.showLevel(meshes, camera.position, pixelAngle);
+            this.power.showLevel(meshes, camera.position, pixelAngle);
             this.showRivers(meshes, nearM, pixelAngle);
             const fillVisible = seamFillVisibleAt(meshes, nearM * pixelAngle);
             for (const trees of meshes.trees ?? []) {
@@ -2252,6 +2295,7 @@ export class TerrainEntity implements Entity {
         this.cover.nextGeneration();
         this.roads.nextGeneration();
         this.bridges.nextGeneration();
+        this.power.nextGeneration();
         this.buildings.nextGeneration();
         this.beds.nextGeneration();
         this.heightStore.nextGeneration();
@@ -2666,6 +2710,8 @@ export class TerrainEntity implements Entity {
                 this.bridges.attach(node.id, meshes, priority);
                 this.roads.setUnder(meshes, node.under);
                 this.bridges.setUnder(meshes, node.under);
+                this.power.attach(node.id, meshes, priority);
+                this.power.setUnder(meshes, node.under);
                 // A capped area's leaf is drawn out to where only parents
                 // would be elsewhere; it takes its houses on where a z12
                 // leaf would stand, or every leaf of the island queues them.
@@ -2687,7 +2733,8 @@ export class TerrainEntity implements Entity {
     private tileTriangles(meshes: TileMeshes): number {
         let n = this.tileTriangleMemo.get(meshes);
         if (n === undefined) {
-            n = countTriangles(meshes, true) + this.roads.trianglesOf(meshes, true) + this.bridges.trianglesOf(meshes);
+            n = countTriangles(meshes, true) + this.roads.trianglesOf(meshes, true) + this.bridges.trianglesOf(meshes)
+                + this.power.trianglesOf(meshes);
             this.tileTriangleMemo.set(meshes, n);
         }
         return n;
@@ -2695,7 +2742,8 @@ export class TerrainEntity implements Entity {
 
     /** What a tile actually draws this frame, far land included; for the stats only. */
     private shownTriangles(meshes: TileMeshes): number {
-        return countTriangles(meshes, false) + this.roads.trianglesOf(meshes) + this.bridges.trianglesOf(meshes);
+        return countTriangles(meshes, false) + this.roads.trianglesOf(meshes) + this.bridges.trianglesOf(meshes)
+            + this.power.trianglesOf(meshes);
     }
 
     /**

@@ -5,6 +5,7 @@ import { Fm2AircraftConfig } from '../fm2/fm2AircraftConfig';
 import { Faction } from '../../weapons/combatant';
 import { ForceVectorSample } from '../model/flightModel';
 import { KeyboardControlLayoutId, KeyboardPitchStickMode } from '../../input/keyboardLayouts';
+import type { PowerLineUpdate } from './powerLineColliders';
 import { SerializedArrestorCables, SerializedBarricade, SerializedStaticColliders, SerializedWorld } from './serializedWorld';
 import { HeightTileUpdate, SerializedHeightField } from '../../terrain/heightMirror';
 import { AC_STRIDE, PROJ_STRIDE, SnapshotBuffers } from './simSnapshotCodec';
@@ -261,6 +262,17 @@ export class CombatSimClient {
         this.worker.postMessage(
             { type: 'heightTiles', update },
             update.add.map(t => t.heights.buffer as ArrayBuffer),
+        );
+    }
+
+    /** Add/drop power-line colliders by terrain tile; their buffers are transferred, not copied. */
+    postPowerLines(update: PowerLineUpdate): void {
+        if (this.fatal !== undefined) {
+            return;
+        }
+        this.worker.postMessage(
+            { type: 'powerLines', update },
+            update.add.flatMap(t => [t.masts.buffer as ArrayBuffer, t.wires.buffer as ArrayBuffer]),
         );
     }
 

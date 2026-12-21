@@ -33,6 +33,7 @@ import { SmoothWeld, weldSmoothLand } from './smoothWeld';
 import { leanEdgeNormals, regionSizes } from './landPrep';
 import type { BridgeMeshSet } from './bridgeMeshes';
 import type { BuildingMeshSet } from './buildingMeshes';
+import type { PowerMeshSet } from './powerMeshes';
 import type { RoadMeshes } from './roadStrokes';
 import type { FarLandMeshes } from './farLandTiles';
 import { ScatterCell, disposeScatterMesh } from './treeScatter';
@@ -111,6 +112,8 @@ export interface TileMeshes {
      * when it has none or was released.
      */
     buildings?: BuildingMeshSet | 'pending' | 'none';
+    /** The leaf's pylons, poles and wires (see PowerMeshes); same states as `bridges`. */
+    power?: PowerMeshSet | 'pending' | 'none';
     /**
      * Tree billboards, once attached (see treeBillboards.ts and
      * terrainEntity.ts's upload callback). One InstancedMesh per species

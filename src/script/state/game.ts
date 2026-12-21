@@ -4058,6 +4058,7 @@ export class Game {
             heights, update => this.combatSim.postHeightTiles(update),
         );
         this.heightSender.sendCoarse();
+        this.planetTerrain.setPowerCollisionSink(update => this.combatSim.postPowerLines(update));
         this.heightMirrorTimer = SIM_TERRAIN_MIRROR_INTERVAL_S;
         this.updateHeightFieldMirror(0);
     }

@@ -89,6 +89,8 @@ const colors: PaletteColors = {
     [PaletteCategory.SCENERY_BUILDING_PLASTER_TEAL]: '#42bbbb',
     [PaletteCategory.SCENERY_BUILDING_CONCRETE]: '#a8a8a8',
     [PaletteCategory.SCENERY_BUILDING_METAL]: '#cccccc',
+    [PaletteCategory.SCENERY_POWER_STEEL]: '#8f9396',
+    [PaletteCategory.SCENERY_POWER_INSULATOR]: '#151515',
     [PaletteCategory.SCENERY_BUILDING_METAL_WHITE]: '#e8e8e8',
     [PaletteCategory.SCENERY_BUILDING_METAL_RED]: '#e04040',
     [PaletteCategory.SCENERY_WALL_PLASTER]: '#e2dccd',

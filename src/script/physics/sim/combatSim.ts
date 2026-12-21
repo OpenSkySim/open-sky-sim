@@ -54,6 +54,7 @@ import {
     AircraftCollisionMesh,
     collectCollisionMeshTerrainContacts,
     findAircraftPairContact,
+    findCollisionMeshObstacleContact,
     findCollisionMeshTerrainContact,
     segmentHitsCollisionMesh,
     segmentHitsSphere,
@@ -67,6 +68,7 @@ import {
 } from './simTypes';
 import { fm2UsesAfterburner, SimPlayerInput, SimPlayerInputSink } from './simPlayerInput';
 import { FrameShift } from '../../terrain/geodesy';
+import { PowerLineColliders, PowerLineUpdate } from './powerLineColliders';
 import { AirframeCollider, BarricadeWeb, buildAirframeCollider, substepsFor } from '../barricade/webBarricade';
 import { WebDeck } from '../barricade/webDeck';
 import type { BarricadeWebSnapshot } from './simTypes';
@@ -845,6 +847,15 @@ export class CombatSim implements ProjectileSink {
 
     /** The DEM, mirrored tile by tile from the render thread. */
     private readonly heightField = new MirroredHeightField();
+    /** Pylons, poles and wires of the leaves the terrain has drawn (PowerMeshes). */
+    private readonly powerLines = new PowerLineColliders();
+    private readonly powerA = new THREE.Vector3();
+    private readonly powerB = new THREE.Vector3();
+    private readonly powerSeg = new THREE.Vector3();
+    private readonly powerHit = new THREE.Vector3();
+    private readonly powerTmp = new THREE.Vector3();
+    private readonly powerNormal = new THREE.Vector3();
+    private readonly powerObstacle = { position: new THREE.Vector3(), radius: 0, height: 0 };
 
     /**
      * Scene Y -> true altitude, handed to every flight model this sim owns.
@@ -869,6 +880,11 @@ export class CombatSim implements ProjectileSink {
     /** Sampler config for the mirrored DEM (basis, sea level, zooms, pads). */
     setHeightField(config: SerializedHeightField): void {
         this.heightField.configure(config);
+    }
+
+    /** Add/drop power-line colliders by terrain tile. */
+    applyPowerLines(update: PowerLineUpdate): void {
+        this.powerLines.apply(update);
     }
 
     /** Add/drop mirrored DEM tiles. */
@@ -914,6 +930,7 @@ export class CombatSim implements ProjectileSink {
      * but keep their phase, target and lead.
      */
     rebase(shift: FrameShift): void {
+        this.powerLines.rebase(shift);
         for (const a of this.aircraft.values()) {
             a.model.rebase(shift);
             shift.point(a.prevPos);
@@ -1572,6 +1589,7 @@ export class CombatSim implements ProjectileSink {
                     this.applyHardLanding(a, fraction);
                 }
                 this.resolveSolidWorldContact(a, delta);
+                this.resolvePowerLines(a);
             }
             this.resolveArrestor(a, delta);
             this.resolveBarricade(a, delta);
@@ -1635,6 +1653,59 @@ export class CombatSim implements ProjectileSink {
         if (!contact) return;
 
         this.applySolidWorldResponse(a, contact, delta);
+    }
+
+    /**
+     * Flying into a wire or a mast is the end of the flight: the wire is
+     * tested as a segment against the airframe's own collision mesh, the
+     * mast as an upright cylinder against its hull points. An aircraft with
+     * no mesh is its hit sphere.
+     */
+    private resolvePowerLines(a: SimAircraft): void {
+        if (this.powerLines.size === 0 || a.model.isCrashed()) {
+            return;
+        }
+        const pos = a.model.position;
+        const quat = a.model.quaternion;
+        const mesh = a.collision;
+        const reach = mesh
+            ? Math.max(...mesh.aabb.min.map(Math.abs), ...mesh.aabb.max.map(Math.abs))
+            : a.getHitRadius();
+        let hit = false;
+        this.powerLines.near(pos.x, pos.z, reach + 5, (x, y, z, radius, height) => {
+            if (pos.y > y + height + reach || pos.y < y - reach) {
+                return;
+            }
+            if (mesh) {
+                this.powerObstacle.position.set(x, y, z);
+                this.powerObstacle.radius = radius;
+                this.powerObstacle.height = height;
+                const c = findCollisionMeshObstacleContact(pos, quat, mesh, this.powerObstacle, this.powerHit, this.powerNormal);
+                // The hull points can straddle a thin pole: its axis against the skin catches that.
+                hit = c !== null || segmentHitsCollisionMesh(
+                    this.powerA.set(x, y, z), this.powerB.set(x, y + height, z),
+                    pos, quat, mesh, this.powerTmp, this.powerSeg, this.powerHit);
+            } else {
+                hit = Math.hypot(pos.x - x, pos.z - z) < radius + reach && pos.y > y - reach && pos.y < y + height + reach;
+                if (hit) this.powerHit.copy(pos);
+            }
+            return hit;
+        }, (ax, ay, az, bx, by, bz) => {
+            this.powerA.set(ax, ay, az);
+            this.powerB.set(bx, by, bz);
+            if (mesh) {
+                hit = segmentHitsCollisionMesh(this.powerA, this.powerB, pos, quat, mesh, this.powerTmp, this.powerSeg, this.powerHit);
+            } else {
+                this.powerSeg.subVectors(this.powerB, this.powerA);
+                hit = segmentHitsSphere(this.powerA, this.powerSeg, this.powerSeg.lengthSq(), pos, reach, this.powerHit, this.powerTmp);
+            }
+            return hit;
+        });
+        if (hit) {
+            a.model.setCrashed(true);
+            a.applyDamage(a.health);
+            this.emitScrapeFx(a, this.powerHit, /*force*/ true, a.model.velocityVector.length());
+        }
     }
 
     /**

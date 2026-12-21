@@ -102,6 +102,13 @@ interface BridgeStreamManifest {
 type BuildingStreamManifest = BridgeStreamManifest;
 
 /**
+ * Power-line sidecars, written by tools/bake_planet_power.ts. One PPL1 per
+ * leaf tile with a pylon or pole: the masts stood on the drawn land and the
+ * spans strung from them (ppl.ts). Absent on a pyramid baked without.
+ */
+type PowerStreamManifest = BridgeStreamManifest;
+
+/**
  * Bed sidecars, written by tools/bake_planet_grade.ts: one PBD1 per graded
  * tile with a road or railway bed (z8 up) - the beds for collision and the
  * trees, and the retaining walls. Absent on a pyramid that was not graded.
@@ -215,6 +222,7 @@ export interface TerrainManifest {
     beds?: BedStreamManifest;
     farLand?: FarLandStreamManifest;
     buildings?: BuildingStreamManifest;
+    power?: PowerStreamManifest;
     height: HeightStreamManifest;
     flattenPads: FlattenPadManifest[];
     /**
@@ -384,6 +392,17 @@ export function buildingTileUrl(
 
 export function buildingIndexUrl(manifest: TerrainManifest, base: string): string | undefined {
     return manifest.buildings ? `${base}/${manifest.buildings.indexPath}` : undefined;
+}
+
+/** Only meaningful when `manifest.power` is present. */
+export function powerTileUrl(
+    manifest: TerrainManifest, z: number, x: number, y: number, base: string,
+): string {
+    return `${base}/${expand(manifest.power!.path, z, x, y)}`;
+}
+
+export function powerIndexUrl(manifest: TerrainManifest, base: string): string | undefined {
+    return manifest.power ? `${base}/${manifest.power.indexPath}` : undefined;
 }
 
 /** Only meaningful when `manifest.beds` is present. */

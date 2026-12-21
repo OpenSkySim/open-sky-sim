@@ -3,6 +3,7 @@ import { AiPilotOptions, AiRoute } from '../../ai/aiPilot';
 import { ForceVectorSample } from '../model/flightModel';
 import { KeyboardControlLayoutId, KeyboardPitchStickMode } from '../../input/keyboardLayouts';
 import { AircraftCollisionMesh } from '../../scene/entities/aircraftDef';
+import type { PowerLineUpdate } from './powerLineColliders';
 import { SerializedArrestorCables, SerializedBarricade, SerializedStaticColliders, SerializedWorld } from './serializedWorld';
 import { HeightTileUpdate, SerializedHeightField } from '../../terrain/heightMirror';
 
@@ -165,6 +166,7 @@ export type SimToWorkerMessage =
     | { type: 'addStaticColliders'; colliders: SerializedStaticColliders }
     | { type: 'setHeightField'; config: SerializedHeightField }
     | { type: 'heightTiles'; update: HeightTileUpdate }
+    | { type: 'powerLines'; update: PowerLineUpdate }
     | { type: 'setArrestorCables'; cables: SerializedArrestorCables[] }
     | { type: 'setCarrierMeshOrigins'; origins: { originX: number; originY: number; originZ: number }[] }
     | { type: 'setCarrierVelocity'; velocity: Vec3 }
