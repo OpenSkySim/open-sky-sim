@@ -4844,6 +4844,42 @@ export class Game {
                 }
                 return;
             }
+        // Ctrl+arrows swing the camera like the numpad's 4/6/8/2 (keyboards
+        // without a numpad): re-sent as those keys, so every view treats them alike.
+        const CTRL_ARROW_TO_NUMPAD: Record<string, { code: string, key: string }> = {
+            ArrowLeft: { code: 'Numpad4', key: '4' },
+            ArrowRight: { code: 'Numpad6', key: '6' },
+            ArrowUp: { code: 'Numpad8', key: '8' },
+            ArrowDown: { code: 'Numpad2', key: '2' },
+        };
+        const swingArrows = new Map<string, { code: string, key: string }>();
+        const resend = (type: 'keydown' | 'keyup', original: KeyboardEvent, to: { code: string, key: string }) => {
+            original.preventDefault();
+            original.stopImmediatePropagation();
+            document.dispatchEvent(new KeyboardEvent(type, {
+                code: to.code, key: to.key, location: KeyboardEvent.DOM_KEY_LOCATION_NUMPAD,
+                repeat: original.repeat, bubbles: true, cancelable: true,
+            }));
+        };
+        window.addEventListener('keydown', (event: KeyboardEvent) => {
+            const target = event.target;
+            if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+                return;
+            }
+            const to = swingArrows.get(event.code)
+                ?? (event.ctrlKey && !event.altKey && !event.metaKey ? CTRL_ARROW_TO_NUMPAD[event.code] : undefined);
+            if (!to) return;
+            swingArrows.set(event.code, to);
+            resend('keydown', event, to);
+        }, true);
+        window.addEventListener('keyup', (event: KeyboardEvent) => {
+            const to = swingArrows.get(event.code);
+            if (!to) return;
+            swingArrows.delete(event.code);
+            resend('keyup', event, to);
+        }, true);
+        window.addEventListener('blur', () => swingArrows.clear());
+
             if (this.state !== GameState.PLAYER) {
                 return;
             }
