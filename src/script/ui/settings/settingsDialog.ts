@@ -141,6 +141,7 @@ const VIEWS_HELP: HelpEntry[] = [
     { keys: ['F5'], action: 'Combat: from behind you towards the target' },
     { keys: ['F6'], action: 'Behind the AI plane, facing you past it (numpad turns round it); again: from your side' },
     { keys: ['F7'], action: 'Tower: from the nearest airfield or the carrier' },
+    { keys: ['Shift+F7'], action: 'Drive a car: in at the street nearest the middle of the view, out again (W S gas / brake, A D steer, Space handbrake)' },
     { keys: ['F8'], action: 'Target: from the target back at you' },
     { keys: ['F9'], action: 'Carrier, over the stern' },
     { keys: ['F10', 'F12'], action: 'Terrain from above in a new tab (drag/arrows move, wheel/+/- zoom)' },
@@ -1218,6 +1219,19 @@ function sliderValue(event: Event): number {
                                         Based on
                                         <a href="https://www.cadnav.com/3d-models/model-44901.html" target="_blank" rel="noopener" class="text-[#94ddff] no-underline hover:text-white hover:underline">"Admiral Kuznetsov Aircraft Carrier 3D Model"</a>
                                         (CadNav model #44901); © its original author, via CadNav · Non-commercial licence
+                                    </div>
+                                </li>
+                                <li>
+                                    <div>
+                                        <span class="font-medium">Ulyanovsk aircraft carrier (project 1143.7)</span>
+                                        <span class="opacity-70"> · the selectable second carrier, reworked for the game</span>
+                                    </div>
+                                    <div class="text-xs opacity-80">
+                                        Based on
+                                        <a href="https://3dwarehouse.sketchup.com/model/99068b83-25fd-4b02-9c9a-9ba1e5b57d43/Russian-Ulyanovsk-class-nuclear-powered-aircraft-carrier" target="_blank" rel="noopener" class="text-[#94ddff] no-underline hover:text-white hover:underline">"Russian Ulyanovsk class nuclear-powered aircraft carrier"</a>
+                                        (SketchUp 3D Warehouse); ©
+                                        <a href="https://3dwarehouse.sketchup.com/user/59b8c7d7-3943-4d50-99f0-40947276ef95/Sir-Topham-hatt" target="_blank" rel="noopener" class="text-[#94ddff] no-underline hover:text-white hover:underline">Sir Topham hatt</a>,
+                                        via 3D Warehouse · 3D Warehouse General Model License
                                     </div>
                                 </li>
                             </ul>
