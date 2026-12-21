@@ -22,6 +22,14 @@ import {
     shouldRefine, terrainMaxZoomForAltitudeM, terrainViewRangeM,
 } from './lod';
 import { TerrainManifest } from './manifest';
+
+/** A texel projecting larger than this (px) asks for the finer tile; see QuadTree.texelRefine. */
+export const TEXEL_REFINE_PX = 2;
+
+/** Ground metres per texel, north-south, of a geodetic tile at `z` with `texels` across. */
+export function texelGroundM(z: number, texels: number): number {
+    return (180 / 2 ** z) * 111_320 / texels;
+}
 import {
     TileKey, approxTileEdgeMetres, childrenOf, rootTiles, tileKeyString,
 } from './tiling';
@@ -256,6 +264,29 @@ export class Quadtree {
      */
     coarseBeyond: { zoom: number; fromM: number } | undefined;
 
+    /**
+     * The bake's cover textures, for the texel rule: a land node also refines
+     * while its own texture's texels would show larger than TEXEL_REFINE_PX,
+     * so the finer textures reach as far as they make a visible difference
+     * and not only as far as the mesh error asks (flat ground stops refining
+     * a few tens of km out, and a town there draws from 150 m texels). Up to
+     * `maxZoom`, the last level that carries one; past coarseBeyond as before.
+     * Rides the governor's detailScale, not the detail-distance falloff:
+     * that knob is about mesh shape. Not in the map.
+     */
+    texelRefine: { minZoom: number; maxZoom: number; texelsAt: (z: number) => number } | undefined;
+
+    /** See texelRefine. */
+    private texelRefines(
+        id: TileKey, distanceM: number, screenHeightPx: number, fovYDeg: number, detailScale: number, mapLod: boolean,
+    ): boolean {
+        const tex = this.texelRefine;
+        if (mapLod || !tex || id.z < tex.minZoom || id.z >= tex.maxZoom) {
+            return false;
+        }
+        return shouldRefine(texelGroundM(id.z, tex.texelsAt(id.z)), distanceM, screenHeightPx, fovYDeg, detailScale, TEXEL_REFINE_PX);
+    }
+
     get nodeCount(): number {
         return this.nodes.size;
     }
@@ -407,6 +438,8 @@ export class Quadtree {
                 || node.sagM > 0 && shouldRefine(
                     node.sagM, d, screenHeightPx, fovYDeg, 1,
                 )
+
+                || !node.ocean && !bandCapped && this.texelRefines(node.id, d, screenHeightPx, fovYDeg, detailScale, mapLod)
             );
             const capped = node.id.z >= this.leafZoomAt(node.id);
             const canRefine = wouldRefine && !capped;

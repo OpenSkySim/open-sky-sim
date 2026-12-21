@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
-import { Quadtree } from './quadtree';
+import { Quadtree, texelGroundM } from './quadtree';
 import { TerrainManifest } from './manifest';
 import {
     DETAIL_DISTANCE_OFF, DETAIL_SCALE_MAX, FRUSTUM_CULL_MARGIN_RAD, LEAF_REFINE_DISTANCE_SCALE,
@@ -781,5 +781,12 @@ describe('visible zoom cap', () => {
         assert.ok(capped.draw.every(n => n.id.z <= 2));
         assert.ok(capped.draw.some(n => n.id.z === 2));
         assert.ok(capped.wants.every(w => w.id.z <= 2));
+    });
+});
+
+describe('texelGroundM', () => {
+    it('gives a z9 256-texel tile about 150 m texels and a z10 512-texel tile about 38 m', () => {
+        assert.ok(Math.abs(texelGroundM(9, 256) - 152.9) < 1);
+        assert.ok(Math.abs(texelGroundM(10, 512) - 38.2) < 1);
     });
 });

@@ -2331,6 +2331,14 @@ export class TerrainEntity implements Entity {
         }
         camera.updateMatrixWorld();
         this.edgeFillView.frustum.setFromProjectionMatrix(
+        const tex = this.manifest.texture;
+        this.quadtree.texelRefine = tex && this.cover.enabled && this.landMaterial.uniforms.uCoverEnabled.value > 0.5
+            ? {
+                minZoom: tex.minZoom,
+                maxZoom: tex.maxZoom,
+                texelsAt: (z) => (tex.nearSize !== undefined && tex.nearZoom !== undefined && z >= tex.nearZoom ? tex.nearSize : tex.size),
+            }
+            : undefined;
             this.edgeFillView.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
             THREE.WebGLCoordinateSystem, camera.reversedDepth,
         );
