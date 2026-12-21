@@ -103,6 +103,8 @@ export interface AppSettings {
     terrainTriangleBudget: number;
     /** Paint far tiles with the leaf-level cover texture the bake shipped, where it did. */
     farTileTextures: boolean;
+    /** Let the frame-time governor cut terrain detail when frames run slow. Off holds full detail. */
+    adaptiveDetail: boolean;
     /** Draw the OSM buildings the bake shipped. */
     buildings: boolean;
     /** Opponents take off from another airfield instead of appearing in the air. */
@@ -165,6 +167,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     opponentsScramble: false,
     roads: RoadsMode.ALL,
     renderScale: 1,
+    adaptiveDetail: true,
     supersampling: false,
     foveation: { outerScale: 0, size: 0.5 },
     viewRanges: {
@@ -245,6 +248,8 @@ export function loadSettings(): AppSettings {
             roads: isValidRoadsMode(parsed.roads) ? parsed.roads : DEFAULT_SETTINGS.roads,
             renderScale: isValidRenderScale(parsed.renderScale) ? parsed.renderScale : DEFAULT_SETTINGS.renderScale,
             supersampling: typeof parsed.supersampling === 'boolean'
+            adaptiveDetail: typeof parsed.adaptiveDetail === 'boolean'
+                ? parsed.adaptiveDetail : DEFAULT_SETTINGS.adaptiveDetail,
                 ? parsed.supersampling : DEFAULT_SETTINGS.supersampling,
             foveation: sanitizeFoveation(parsed.foveation ?? DEFAULT_SETTINGS.foveation),
             viewRanges: sanitizeViewRanges(parsed.viewRanges ?? DEFAULT_SETTINGS.viewRanges),

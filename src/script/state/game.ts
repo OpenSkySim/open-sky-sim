@@ -7866,6 +7866,7 @@ export class Game {
                 'osmSkiJump', collider.length, collider.height, collider.halfWidth * 2,
             ).build(this.materials));
             ramp.position.set(collider.originX, collider.originY, collider.originZ);
+            adaptiveDetail: this.configService.adaptiveDetail,
             ramp.quaternion.setFromAxisAngle(UP, collider.heading);
             scene.add(ramp);
             if (!source.runUpFound) {

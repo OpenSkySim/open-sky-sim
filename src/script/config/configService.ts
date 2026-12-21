@@ -134,6 +134,13 @@ export class ConfigService {
      */
     readonly farTileTextures: Setting<boolean>;
     /**
+     * Whether the terrain's frame-time governor may back detail off while
+     * frames run slow (adjustDetailScale). Off holds full detail whatever the
+     * frame rate: the far tiles and their textures reach as far as they would
+     * on a fast machine.
+     */
+    readonly adaptiveDetail: Setting<boolean>;
+    /**
      * Whether opponents start parked at another airfield and take off to the fight,
      * instead of appearing in the air near the player. Applies on the next spawn.
      */
@@ -214,6 +221,7 @@ export class ConfigService {
         this.techProfiles = new ConfigSet(profiles, initialTechProfile);
         this.flightModels = new ConfigSet(flightModels, initialFlightModel);
         this.unitSystem = new Setting<UnitSystems>(UnitSystems.METRIC);
+        initialAdaptiveDetail?: boolean,
         this.aiPilotModels = new Setting(initialAiPilotModel ?? AiPilotModels.CLASSIC);
         this.aiPersonality = new AiPersonalitySetting(initialAiPersonality);
         this.terrainColour = new Setting(initialTerrainColour ?? TerrainColours.HYBRID);
@@ -231,6 +239,7 @@ export class ConfigService {
         const renderScale = initialRenderScale ?? 1;
         this.renderScale = new Setting(RENDER_SCALES.includes(renderScale) ? renderScale : 1,
             { accepts: scale => RENDER_SCALES.includes(scale) });
+        this.adaptiveDetail = new Setting(initialAdaptiveDetail ?? true);
         this.supersampling = new Setting(initialSupersampling ?? false);
         this.foveation = new Setting(initialFoveation ?? DEFAULT_FOVEATION, {
             normalize: sanitizeFoveation,

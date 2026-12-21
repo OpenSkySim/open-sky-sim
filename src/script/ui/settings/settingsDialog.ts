@@ -821,6 +821,18 @@ function sliderValue(event: Event): number {
                         </section>
 
                         <section>
+                            <h3 class="m-0 mb-1 text-base font-medium">Adaptive detail</h3>
+                            <p class="m-0 mb-2 text-sm opacity-70">
+                                When frames run slow the terrain backs its detail off - coarser
+                                tiles, and the sharper far textures end closer in - until the frame
+                                rate recovers. Off keeps full detail whatever the frame rate.
+                            </p>
+                            <mat-slide-toggle [checked]="adaptiveDetail()" (change)="setAdaptiveDetail($event)">
+                                Lower terrain detail when the frame rate drops
+                            </mat-slide-toggle>
+                        </section>
+
+                        <section>
                             <h3 class="m-0 mb-1 text-base font-medium">Buildings</h3>
                             <p class="m-0 mb-2 text-sm opacity-70">
                                 Houses and other buildings from OpenStreetMap, with their roofs, where
@@ -1440,6 +1452,7 @@ export class SettingsDialog {
             { label: 'Blue Marble', value: this.bandFormat(c), cls: this.bandClasses[3] },
         ];
     });
+    readonly adaptiveDetail = signal(this.config.adaptiveDetail.getActive());
     readonly viewLayers: { key: ViewLayer; label: string; max: number }[] = [
         { key: 'roads', label: 'Roads', max: VIEW_LAYER_MAX_KM.roads },
         { key: 'buildings', label: 'Buildings', max: VIEW_LAYER_MAX_KM.buildings },
@@ -1657,6 +1670,12 @@ export class SettingsDialog {
     }
 
     setFoveationOuter(outerScale: number) {
+    setAdaptiveDetail(event: MatSlideToggleChange) {
+        this.config.adaptiveDetail.setActive(event.checked);
+        updateSettings({ adaptiveDetail: event.checked });
+        this.adaptiveDetail.set(event.checked);
+    }
+
         this.config.foveation.setActive({ ...this.config.foveation.getActive(), outerScale });
         updateSettings({ foveation: this.config.foveation.getActive() });
         this.foveationOuter.set(outerScale);

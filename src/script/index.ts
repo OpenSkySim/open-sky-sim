@@ -81,6 +81,7 @@ async function setup(): Promise<[Kernel, ConfigService, KeyboardControlDevice, J
         settings.foveation,
         settings.viewRanges,
     );
+        settings.adaptiveDetail,
     config.flightModels.getActive().activate();
     // Place the sun before the first material is built, so the shaded ramp and
     // the planform silhouettes start on the persisted time of day.

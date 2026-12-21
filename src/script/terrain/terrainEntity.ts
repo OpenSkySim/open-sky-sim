@@ -283,6 +283,8 @@ export interface TerrainEntityOptions {
     triangleBudget?: Setting<number>;
     /** Live far-tile texture switch. Omit and textures are drawn where the bake shipped them. */
     farTileTextures?: Setting<boolean>;
+    /** Live switch for the frame-time governor. Omit and it runs. */
+    adaptiveDetail?: Setting<boolean>;
     buildings?: Setting<boolean>;
     /** Live road switch. Omit and every road the bake shipped is drawn. */
     roads?: Setting<RoadsMode>;
@@ -752,6 +754,8 @@ export class TerrainEntity implements Entity {
     private triangleBudget = TERRAIN_TRIANGLE_BUDGET;
     private drawList: QuadNode[] = [];
     private drawnTriangles = 0;
+    /** The player's switch for the governor; see TerrainEntityOptions.adaptiveDetail. */
+    private readonly adaptiveDetail: Setting<boolean> | undefined;
     /** As drawnTriangles but at what each tile draws, far land included. */
     private shownTriangleCount = 0;
     /** Set for a frame where TERRAIN_TRIANGLE_BUDGET cut the draw list short. */
@@ -1207,6 +1211,7 @@ export class TerrainEntity implements Entity {
             tileSagM: (id) => this.streamer.get(id)?.sagM,
             isOcean: (id) => this.meshStore.isAbsent(id),
             earthCenter: this.earthCenter,
+        this.adaptiveDetail = opts.adaptiveDetail;
             maxZoom: opts.maxZoom ?? opts.manifest.mesh.maxZoom,
         });
     }
@@ -2290,7 +2295,11 @@ export class TerrainEntity implements Entity {
             return;
         }
         this.lastReconcile = now;
-        this.detailScale = adjustDetailScale(this.detailScale, this.frameEmaMs);
+        // The governor is the player's to switch off: then detail holds at
+        // full whatever the frame rate (ConfigService.adaptiveDetail).
+        this.detailScale = this.adaptiveDetail?.getActive() === false
+            ? 1
+            : adjustDetailScale(this.detailScale, this.frameEmaMs);
         this.meshStore.nextGeneration();
         this.cover.nextGeneration();
         this.roads.nextGeneration();
