@@ -1048,7 +1048,7 @@ function sliderValue(event: Event): number {
                         <section>
                             <h3 class="m-0 mb-1 text-base font-medium">Overcast</h3>
                             <p class="m-0 mb-2 text-sm opacity-70">
-                                A cloud deck between about 1200 and 3200 m, drawn as volumetric cloud
+                                A cloud deck between about 2500 and 5000 m, drawn as volumetric cloud
                                 in place of the scattered cumulus: broken at low cover, closed and grey
                                 from below near 100 %, a sunlit sea of cloud from above. 0 % is off,
                                 with the cumulus back. Costs frame rate on slower GPUs.

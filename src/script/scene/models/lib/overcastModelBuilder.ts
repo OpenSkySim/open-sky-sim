@@ -34,7 +34,14 @@ import { updateUniforms } from '../../utils';
 /** Primary samples along the view ray inside the slab. */
 const VIEW_STEPS = 40;
 /** Samples towards the sun per primary sample. */
-const LIGHT_STEPS = 3;
+const LIGHT_STEPS = 4;
+/** The billow octave fades out between these distances along the view ray (m). */
+const DETAIL_NEAR_M = 3000;
+const DETAIL_FAR_M = 12000;
+/** Height-dependent rise of the cover threshold: clouds narrow upward into domes. */
+const DOME_LIFT = 0.35;
+/** Multiplies the optical depth towards the sun, for darker shaded sides. */
+const SELF_SHADOW = 1.8;
 /** Samples towards the sun from a terrain hit, for the deck's shadow. */
 const SHADOW_STEPS = 4;
 /** Cloud alpha below this is not drawn at all; above STIPPLE_TO it is solid. */
@@ -116,19 +123,28 @@ ${HAZE_PARS_FRAGMENT}
       + noise3(q * (1.0 / ${SHAPE_CELL_M[1].toFixed(1)}) + vec3(${OCTAVE_OFFSETS[1].join(', ')})) * 0.35;
   }
 
+  // How much of the fine billow octave the current sample gets: the view
+  // march sets it by distance, as its steps there are too long to resolve
+  // the billows and only fray the cloud into fragments.
+  float gDetail = 1.0;
+
   float density(vec3 p, bool detail) {
     float h = (heightOf(p) - uBase) / (uTop - uBase);
     if (h <= 0.0 || h >= 1.0) {
       return 0.0;
     }
     vec3 q = p - uAnchor + uDrift;
-    // Flat-ish base, rounded billowing top.
-    float profile = smoothstep(0.0, 0.08, h) * smoothstep(1.0, 0.45, h);
+    // Cumulus form: a sharp, flat base, and a threshold that climbs with
+    // height so each cloud narrows upward into domes rather than a slab.
+    float profile = smoothstep(0.0, 0.02, h) * smoothstep(1.0, 0.7, h);
     float s = shape(q);
-    float d = clamp((s - (1.0 - uCoverage)) / max(0.05, 1.0 - (1.0 - uCoverage) * 0.6), 0.0, 1.0) * profile;
+    float lift = ${DOME_LIFT.toFixed(2)} * h * h;
+    float d = clamp((s - (1.0 - uCoverage) - lift) / max(0.05, 1.0 - (1.0 - uCoverage) * 0.6), 0.0, 1.0) * profile;
     if (detail && d > 0.0) {
-      // Erode the edges with a finer octave.
-      d -= (1.0 - d) * noise3(q * (1.0 / ${DETAIL_CELL_M.toFixed(1)}) + vec3(${OCTAVE_OFFSETS[2].join(', ')})) * 0.35;
+      // Billows: a finer octave eats into the edges, more so up the cloud,
+      // where cauliflower lumps stand out; the base stays clean.
+      float billow = noise3(q * (1.0 / ${DETAIL_CELL_M.toFixed(1)}) + vec3(${OCTAVE_OFFSETS[2].join(', ')}));
+      d -= (1.0 - d) * billow * mix(0.15, 0.4, h) * gDetail;
     }
     return max(d, 0.0);
   }
@@ -240,13 +256,16 @@ ${COMMON_PARS}
       float dt = t - prevT;
       prevT = t;
       vec3 p = uCamPos + dir * t;
+      gDetail = 1.0 - smoothstep(${DETAIL_NEAR_M.toFixed(1)}, ${DETAIL_FAR_M.toFixed(1)}, t);
       float d = density(p, true);
       if (d <= 0.0) continue;
       float h = clamp((heightOf(p) - uBase) / (uTop - uBase), 0.0, 1.0);
-      float sunOd = sunOpticalDepth(p, 120.0, ${LIGHT_STEPS}) * uExtinction;
-      float beer = exp(-sunOd);
+      float sunOd = sunOpticalDepth(p, 150.0, ${LIGHT_STEPS}) * uExtinction;
+      // Steeper than plain Beer: the side away from the sun goes properly dark.
+      float beer = exp(-sunOd * ${SELF_SHADOW.toFixed(2)});
       float powder = 1.0 - exp(-sunOd * 2.0);
-      vec3 ambient = mix(uAmbientBase, uAmbientTop, h);
+      // Skylight reaches the tops; the flat base sees only the dark ground.
+      vec3 ambient = mix(uAmbientBase, uAmbientTop, smoothstep(0.0, 0.45, h));
       vec3 radiance = uSunColour * beer * mix(1.0, powder, 0.5) * phase * max(uSun.y + 0.1, 0.0) + ambient;
       float ext = d * uExtinction;
       float stepT = exp(-ext * dt);
@@ -292,8 +311,8 @@ export const OVERCAST_UNIFORMS = {
     uAmbientTop: { value: new THREE.Vector3(0.75, 0.8, 0.88) },
     uAmbientBase: { value: new THREE.Vector3(0.32, 0.34, 0.37) },
     uHazeColour: { value: new THREE.Vector3(0.62, 0.65, 0.69) },
-    uBase: { value: 1200 },
-    uTop: { value: 3200 },
+    uBase: { value: 2500 },
+    uTop: { value: 5000 },
     uCoverage: { value: 0.9 },
     uExtinction: { value: 0.012 },
     uLowSize: { value: new THREE.Vector2(1, 1) },
@@ -444,8 +463,8 @@ export function overcastSunTransmittance(): number {
         const o = OCTAVE_OFFSETS[1];
         const sh = overcastNoise(qx / a0, qy / a0, qz / a0) * 0.65
             + overcastNoise(qx / a1 + o[0], qy / a1 + o[1], qz / a1 + o[2]) * 0.35;
-        const profile = smooth(0, 0.08, h) * smooth(1, 0.45, h);
-        const d = Math.min(1, Math.max(0, (sh - (1 - cov)) / Math.max(0.05, 1 - (1 - cov) * 0.6))) * profile;
+        const profile = smooth(0, 0.02, h) * smooth(1, 0.7, h);
+        const d = Math.min(1, Math.max(0, (sh - (1 - cov) - DOME_LIFT * h * h) / Math.max(0.05, 1 - (1 - cov) * 0.6))) * profile;
         od += d * dt;
     }
     let tr = Math.exp(-od * u.uExtinction.value);
