@@ -1046,6 +1046,30 @@ function sliderValue(event: Event): number {
                         </section>
 
                         <section>
+                            <h3 class="m-0 mb-1 text-base font-medium">Overcast</h3>
+                            <p class="m-0 mb-2 text-sm opacity-70">
+                                A cloud deck between about 1200 and 3200 m, drawn as volumetric cloud
+                                in place of the scattered cumulus: broken at low cover, closed and grey
+                                from below near 100 %, a sunlit sea of cloud from above. 0 % is off,
+                                with the cumulus back. Costs frame rate on slower GPUs.
+                            </p>
+                            <div class="flex items-center gap-4">
+                                <mat-slider class="flex-1" [min]="0" [max]="100" [step]="5">
+                                    <input matSliderThumb [value]="overcast()" (input)="setOvercast($event)">
+                                </mat-slider>
+                                <output class="w-16 text-right tabular-nums">{{ overcast() === 0 ? 'Off' : overcast() + ' %' }}</output>
+                            </div>
+                            <mat-form-field class="w-48 mt-2" subscriptSizing="dynamic">
+                                <mat-label>Cloud resolution</mat-label>
+                                <mat-select [value]="overcastQuality()" (selectionChange)="setOvercastQuality($event.value)">
+                                    @for (option of overcastQualities; track option.value) {
+                                        <mat-option [value]="option.value">{{ option.label }}</mat-option>
+                                    }
+                                </mat-select>
+                            </mat-form-field>
+                        </section>
+
+                        <section>
                             <h3 class="m-0 mb-2 text-base font-medium">Flight model</h3>
                             <mat-radio-group class="grid grid-cols-1 sm:grid-cols-2"
                                 [value]="flightModel()" (change)="setFlightModel($event.value)">
@@ -1428,6 +1452,7 @@ export class SettingsDialog {
     readonly triangleBudget = signal(this.config.triangleBudget.getActive());
 
     readonly farTileTextures = signal(this.config.farTileTextures.getActive());
+    readonly adaptiveDetail = signal(this.config.adaptiveDetail.getActive());
 
     readonly viewRanges = signal(this.config.viewRanges.getActive());
     readonly bandMaxKm = VIEW_BAND_MAX_KM;
@@ -1452,7 +1477,6 @@ export class SettingsDialog {
             { label: 'Blue Marble', value: this.bandFormat(c), cls: this.bandClasses[3] },
         ];
     });
-    readonly adaptiveDetail = signal(this.config.adaptiveDetail.getActive());
     readonly viewLayers: { key: ViewLayer; label: string; max: number }[] = [
         { key: 'roads', label: 'Roads', max: VIEW_LAYER_MAX_KM.roads },
         { key: 'buildings', label: 'Buildings', max: VIEW_LAYER_MAX_KM.buildings },
@@ -1470,6 +1494,13 @@ export class SettingsDialog {
     }
     readonly opponentsScramble = signal(this.config.opponentsScramble.getActive());
     readonly buildings = signal(this.config.buildings.getActive());
+    readonly overcast = signal(this.config.overcast.getActive());
+    readonly overcastQualities: Option<number>[] = [
+        { value: 1, label: 'Full (slowest)' },
+        { value: 0.5, label: 'Half' },
+        { value: 0.25, label: 'Quarter (fastest)' },
+    ];
+    readonly overcastQuality = signal(this.config.overcastQuality.getActive());
     readonly roadsOptions = ROADS_OPTIONS;
     readonly carrierOptions = CARRIER_IDS.map(value => ({ value, label: CARRIER_LABELS[value] }));
     /** The carrier sailing now: picked on boot, so a change reloads. */
@@ -1639,10 +1670,29 @@ export class SettingsDialog {
         this.farTileTextures.set(event.checked);
     }
 
+    setAdaptiveDetail(event: MatSlideToggleChange) {
+        this.config.adaptiveDetail.setActive(event.checked);
+        updateSettings({ adaptiveDetail: event.checked });
+        this.adaptiveDetail.set(event.checked);
+    }
+
     setOpponentsScramble(event: MatSlideToggleChange) {
         this.config.opponentsScramble.setActive(event.checked);
         updateSettings({ opponentsScramble: event.checked });
         this.opponentsScramble.set(event.checked);
+    }
+
+    setOvercastQuality(scale: number) {
+        this.config.overcastQuality.setActive(scale);
+        updateSettings({ overcastQuality: scale });
+        this.overcastQuality.set(scale);
+    }
+
+    setOvercast(event: Event) {
+        this.config.overcast.setActive(sliderValue(event));
+        const percent = this.config.overcast.getActive();
+        updateSettings({ overcast: percent });
+        this.overcast.set(percent);
     }
 
     setBuildings(event: MatSlideToggleChange) {
@@ -1670,12 +1720,6 @@ export class SettingsDialog {
     }
 
     setFoveationOuter(outerScale: number) {
-    setAdaptiveDetail(event: MatSlideToggleChange) {
-        this.config.adaptiveDetail.setActive(event.checked);
-        updateSettings({ adaptiveDetail: event.checked });
-        this.adaptiveDetail.set(event.checked);
-    }
-
         this.config.foveation.setActive({ ...this.config.foveation.getActive(), outerScale });
         updateSettings({ foveation: this.config.foveation.getActive() });
         this.foveationOuter.set(outerScale);

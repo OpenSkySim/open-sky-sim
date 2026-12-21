@@ -150,6 +150,10 @@ export class ConfigService {
      * leaf tiles (see BuildingMeshes). Off stops new fetches and hides the rest.
      */
     readonly buildings: Setting<boolean>;
+    /** Overcast cover in percent, the volumetric cloud deck (see overcastModelBuilder.ts); 0 is off. Applies at once. */
+    readonly overcast: Setting<number>;
+    /** Resolution the overcast is marched at, per axis: 1, 0.5 or 0.25. Applies at once. */
+    readonly overcastQuality: Setting<number>;
     /**
      * Which baked roads are drawn (see RoadStrokes). Off is how a pyramid baked
      * without roads always looks; on costs nothing where there are none.
@@ -217,11 +221,13 @@ export class ConfigService {
         initialAiPersonality?: AiPersonality,
         initialFoveation?: Foveation,
         initialViewRanges?: ViewRanges,
+        initialAdaptiveDetail?: boolean,
+        initialOvercast?: number,
+        initialOvercastQuality?: number,
     ) {
         this.techProfiles = new ConfigSet(profiles, initialTechProfile);
         this.flightModels = new ConfigSet(flightModels, initialFlightModel);
         this.unitSystem = new Setting<UnitSystems>(UnitSystems.METRIC);
-        initialAdaptiveDetail?: boolean,
         this.aiPilotModels = new Setting(initialAiPilotModel ?? AiPilotModels.CLASSIC);
         this.aiPersonality = new AiPersonalitySetting(initialAiPersonality);
         this.terrainColour = new Setting(initialTerrainColour ?? TerrainColours.HYBRID);
@@ -233,13 +239,17 @@ export class ConfigService {
         this.landuseReveal = new Setting(initialLanduseRevealPx ?? LANDUSE_REVEAL_MIN_PX, { normalize: clampLanduseRevealPx });
         this.triangleBudget = new Setting(initialTriangleBudget ?? TERRAIN_TRIANGLE_BUDGET, { normalize: clampTriangleBudget });
         this.farTileTextures = new Setting(initialFarTileTextures ?? true);
+        this.adaptiveDetail = new Setting(initialAdaptiveDetail ?? true);
         this.opponentsScramble = new Setting(initialOpponentsScramble ?? false);
         this.buildings = new Setting(initialBuildings ?? true);
+        this.overcast = new Setting(initialOvercast ?? 0,
+            { normalize: v => Math.min(100, Math.max(0, Math.round(v))) });
+        this.overcastQuality = new Setting(initialOvercastQuality ?? 0.5,
+            { accepts: v => [1, 0.5, 0.25].includes(v) });
         this.roads = new Setting(initialRoads ?? RoadsMode.ALL);
         const renderScale = initialRenderScale ?? 1;
         this.renderScale = new Setting(RENDER_SCALES.includes(renderScale) ? renderScale : 1,
             { accepts: scale => RENDER_SCALES.includes(scale) });
-        this.adaptiveDetail = new Setting(initialAdaptiveDetail ?? true);
         this.supersampling = new Setting(initialSupersampling ?? false);
         this.foveation = new Setting(initialFoveation ?? DEFAULT_FOVEATION, {
             normalize: sanitizeFoveation,

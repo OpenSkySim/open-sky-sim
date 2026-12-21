@@ -114,6 +114,8 @@ ${COLOUR_ADJUST_PARS}
   varying float vSkyFalloff;
 #ifdef SKY_GLARE
   uniform float uVeilDensity;
+  /** How much sunlight gets through the overcast deck to the camera, 0 to 1. */
+  uniform float uGlareCloudT;
   varying float vSkyCap;
 ${SCENE_DEPTH_PARS_FRAGMENT}
 #endif
@@ -136,6 +138,7 @@ ${LOG_DEPTH_PARS_FRAGMENT}
     // glowing. Only open sky carries the glare, and the cap therefore needs no
     // special case - with the ring gone over terrain too, there is no hole.
     coverage *= 1.0 - occluded;
+    coverage *= uGlareCloudT;
     if (coverage <= 0.0) {
       discard;
     }
@@ -170,6 +173,13 @@ ${LOG_DEPTH_PARS_FRAGMENT}
 ${LOG_DEPTH_FRAGMENT}
   }
 `;
+
+/**
+ * Sunlight let through by the overcast deck along the sun's direction, 0 to 1,
+ * shared by reference with every glare material. The glare is drawn last, over
+ * the cloud pass, so without it the aureole shone through a closed deck.
+ */
+export const GLARE_CLOUD_T = { value: 1 };
 
 /** A chromaticity sums to 1, so this is the colourless point. */
 const NEUTRAL_CHROMA = 1 / 3;
@@ -217,6 +227,7 @@ export function createSkyMaterial(
             // gain. The depth ones are shared by reference with the pass that
             // resolves them, as SUN_UNIFORMS are with the sun.
             uVeilDensity: { value: 0 },
+            uGlareCloudT: GLARE_CLOUD_T,
             ...SCENE_DEPTH_UNIFORMS,
             uAdjSky: COLOUR_ADJUST_UNIFORMS.uAdjSky,
         },

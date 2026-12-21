@@ -29,6 +29,7 @@ import { ArrestorCablesModelLibBuilder } from './scene/models/lib/arrestorCables
 import { TailhookModelLibBuilder } from './scene/models/lib/tailhookModelBuilder';
 import { SkyDomeModelLibBuilder } from './scene/models/lib/skyDomeModelBuilder';
 import { AtmosphereShellModelLibBuilder } from './scene/models/lib/atmosphereShellModelBuilder';
+import { OvercastModelLibBuilder } from './scene/models/lib/overcastModelBuilder';
 import { SunModelLibBuilder } from './scene/models/lib/sunModelBuilder';
 import { TracerModelLibBuilder } from './scene/models/lib/tracerModelBuilder';
 import { ModelManager } from './scene/models/models';
@@ -80,8 +81,10 @@ async function setup(): Promise<[Kernel, ConfigService, KeyboardControlDevice, J
         settings.aiPersonality,
         settings.foveation,
         settings.viewRanges,
-    );
         settings.adaptiveDetail,
+        settings.overcast,
+        settings.overcastQuality,
+    );
     config.flightModels.getActive().activate();
     // Place the sun before the first material is built, so the shaded ramp and
     // the planform silhouettes start on the persisted time of day.
@@ -98,6 +101,7 @@ async function setup(): Promise<[Kernel, ConfigService, KeyboardControlDevice, J
     const models = new ModelManager(materials, [
         new SkyDomeModelLibBuilder('skyDome'),
         new AtmosphereShellModelLibBuilder('atmosphereShell'),
+        new OvercastModelLibBuilder('overcast'),
         new SunModelLibBuilder('sun'),
         new CloudModelLibBuilder('cloudNone', []),
         new CloudModelLibBuilder('cloudSmall', scaleCloudLobes(CLOUD_PUFF_SHAPES.small, CLOUD_SCALE)),

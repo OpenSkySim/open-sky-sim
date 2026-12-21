@@ -107,6 +107,10 @@ export interface AppSettings {
     adaptiveDetail: boolean;
     /** Draw the OSM buildings the bake shipped. */
     buildings: boolean;
+    /** Overcast cover, percent: a volumetric cloud deck in place of the scattered cumulus. 0 is off. */
+    overcast: number;
+    /** Resolution the overcast is marched at, per axis: 1, 0.5 or 0.25. */
+    overcastQuality: number;
     /** Opponents take off from another airfield instead of appearing in the air. */
     opponentsScramble: boolean;
     /** Which baked roads are stroked over the terrain: none, major only, or all. */
@@ -163,11 +167,13 @@ const DEFAULT_SETTINGS: AppSettings = {
     landuseRevealPx: 1,
     terrainTriangleBudget: TERRAIN_TRIANGLE_BUDGET_MAX,
     farTileTextures: true,
+    adaptiveDetail: true,
     buildings: true,
+    overcast: 0,
+    overcastQuality: 0.5,
     opponentsScramble: false,
     roads: RoadsMode.ALL,
     renderScale: 1,
-    adaptiveDetail: true,
     supersampling: false,
     foveation: { outerScale: 0, size: 0.5 },
     viewRanges: {
@@ -242,14 +248,20 @@ export function loadSettings(): AppSettings {
                 ? parsed.terrainTriangleBudget : DEFAULT_SETTINGS.terrainTriangleBudget,
             farTileTextures: typeof parsed.farTileTextures === 'boolean'
                 ? parsed.farTileTextures : DEFAULT_SETTINGS.farTileTextures,
+            adaptiveDetail: typeof parsed.adaptiveDetail === 'boolean'
+                ? parsed.adaptiveDetail : DEFAULT_SETTINGS.adaptiveDetail,
             buildings: typeof parsed.buildings === 'boolean' ? parsed.buildings : DEFAULT_SETTINGS.buildings,
+            // The first version stored on/off; on was 90 % cover.
+            overcast: typeof parsed.overcast === 'number' && Number.isFinite(parsed.overcast)
+                ? Math.min(100, Math.max(0, Math.round(parsed.overcast)))
+                : (parsed.overcast as unknown) === true ? 90 : DEFAULT_SETTINGS.overcast,
+            overcastQuality: [1, 0.5, 0.25].includes(parsed.overcastQuality as number)
+                ? parsed.overcastQuality as number : DEFAULT_SETTINGS.overcastQuality,
             opponentsScramble: typeof parsed.opponentsScramble === 'boolean'
                 ? parsed.opponentsScramble : DEFAULT_SETTINGS.opponentsScramble,
             roads: isValidRoadsMode(parsed.roads) ? parsed.roads : DEFAULT_SETTINGS.roads,
             renderScale: isValidRenderScale(parsed.renderScale) ? parsed.renderScale : DEFAULT_SETTINGS.renderScale,
             supersampling: typeof parsed.supersampling === 'boolean'
-            adaptiveDetail: typeof parsed.adaptiveDetail === 'boolean'
-                ? parsed.adaptiveDetail : DEFAULT_SETTINGS.adaptiveDetail,
                 ? parsed.supersampling : DEFAULT_SETTINGS.supersampling,
             foveation: sanitizeFoveation(parsed.foveation ?? DEFAULT_SETTINGS.foveation),
             viewRanges: sanitizeViewRanges(parsed.viewRanges ?? DEFAULT_SETTINGS.viewRanges),

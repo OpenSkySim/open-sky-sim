@@ -26,8 +26,9 @@ const SUN_SKYLINE_RANGE_M = 100_000;
  * clouds' light, which a few frames' lag cannot show.
  */
 const SUN_SKYLINE_EVERY_FRAMES = 4;
-import { fitToGamut, makeSkyPainter, paintSkyDome, SkyDome, skyDomeOf } from '../scene/models/lib/skyDomeModelBuilder';
+import { fitToGamut, GLARE_CLOUD_T, makeSkyPainter, paintSkyDome, SkyDome, skyDomeOf } from '../scene/models/lib/skyDomeModelBuilder';
 import { paintSunBloom } from '../scene/models/lib/sunModelBuilder';
+import { OVERCAST_SCALE, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
 import { ATMOSPHERE_SHELL_UNIFORMS, SHELL_MAX_AREAS, bakedInsideRadiusM } from '../scene/models/lib/atmosphereShellModelBuilder';
 import { earthMap } from '../scene/earthMap';
 import { SPACE_FOG } from '../scene/materials/shaders/spaceFog';
@@ -335,6 +336,8 @@ const STREAM_HOLD_MAX_MS = 45_000;
 const RESPAWN_PRELOAD_SHARE = 40;
 /** Time constant of the streaming hold's bar (see Game.waitForStreamBacklog). */
 const STREAM_BAR_TAU_MS = 8000;
+/** Scratch for {@link Game.updateOvercast}. */
+const OVERCAST_FOG = new THREE.Color();
 /** Scratch for {@link Game.updateAtmosphereShell}. */
 const SHELL_CENTRE = new THREE.Vector3();
 const SHELL_AXIS = new THREE.Vector3();
@@ -923,6 +926,20 @@ export class Game {
     private skyDome: SkyDome | undefined;
     /** The atmosphere seen from outside, a full-screen pass that fades in with altitude. */
     private atmosphereShell: SimpleEntity | undefined;
+    /**
+     * Volumetric overcast deck, a full-screen ray-marched pass. Its cover comes
+     * from the Overcast setting (percent, 0 off), or from `?overcast` in the URL
+     * (`?overcast=0.85`), which wins; while on, the puffy cumulus deck is hidden.
+     */
+    private overcast: SimpleEntity | undefined;
+    private readonly overcastCoverage = overcastFromUrl();
+    /** Cover, 0 to 1; 0 is off. */
+    private get overcastCover(): number {
+        return this.overcastCoverage ?? this.configService.overcast.getActive() / 100;
+    }
+    private get overcastOn(): boolean {
+        return this.overcastCover > 0;
+    }
     /** The sun's model; its bloom is repainted from the same sky painter. */
     private sunModel: Model | undefined;
     /** The sun disc; parked in the sun's direction by {@link updateSunEntity}. */
@@ -940,7 +957,8 @@ export class Game {
      * live via `this`, so field init order relative to setupScene() doesn't matter.
      */
     private readonly excludeSkyFieldsFilter = (entity: Entity): boolean =>
-        entity !== this.cloudField && entity !== this.cirrusField && entity !== this.atmosphereShell;
+        entity !== this.cloudField && entity !== this.cirrusField && entity !== this.atmosphereShell
+        && entity !== this.overcast;
     /** F9-toggled live FPS / draw-call / terrain-LOD readout. */
     private perfHud: PerfHudEntity | undefined;
 
@@ -4161,6 +4179,7 @@ export class Game {
             this.targetCamera.update();
             this.applySpaceSkyState();
             this.updateAtmosphereShell();
+            this.updateOvercast();
             this.updateSunVisibility();
         }
         this.updateHdResolution();
@@ -4346,6 +4365,30 @@ export class Game {
         // cameras of their own.
     }
 
+    /** Feeds the overcast pass the frame's camera, sun, wind and palette light. */
+    private updateOvercast(): void {
+        if (!this.overcast?.enabled) {
+            GLARE_CLOUD_T.value = 1;
+            return;
+        }
+        const u = OVERCAST_UNIFORMS;
+        u.uCoverage.value = this.overcastCover;
+        OVERCAST_SCALE.value = this.configService.overcastQuality.getActive();
+        u.uCamPos.value.copy(this.playerCamera.main.position);
+        u.uSun.value.copy(SUN_DIRECTION);
+        // A steady westerly, 12 m/s.
+        u.uDrift.value.set(-performance.now() * 0.012, 0, 0);
+        const light = this.palette.light ?? [1, 1, 1];
+        const day = THREE.MathUtils.smoothstep(SUN_DIRECTION.y, -0.1, 0.25);
+        const l = (i: number) => light[i] * THREE.MathUtils.lerp(0.04, 1, day);
+        u.uSunColour.value.set(l(0) * 1.1, l(1) * 1.05, l(2) * 0.95);
+        u.uAmbientTop.value.set(l(0) * 0.78, l(1) * 0.82, l(2) * 0.9);
+        u.uAmbientBase.value.set(l(0) * 0.3, l(1) * 0.32, l(2) * 0.36);
+        GLARE_CLOUD_T.value = overcastSunTransmittance();
+        const fog = OVERCAST_FOG.set(PaletteColor(this.palette, PaletteCategory.FOG_SKY));
+        u.uHazeColour.value.set(fog.r * 0.8 * l(0), fog.g * 0.8 * l(1), fog.b * 0.8 * l(2));
+    }
+
     /** Hide the flat sky billboard in space; restore it in atmosphere. */
     private applySpaceSkyState(): void {
         if (!this.skyEntity) {
@@ -4360,7 +4403,10 @@ export class Game {
         // is switched off only once the map covers it completely.
         const cloudsShown = altitude < GLOBE_MAP_FADE_END_M || showcase;
         if (this.cloudField) {
-            this.cloudField.enabled = cloudsShown;
+            this.cloudField.enabled = cloudsShown && !this.overcastOn;
+        }
+        if (this.overcast) {
+            this.overcast.enabled = cloudsShown && !this.mapDrawn && this.overcastOn;
         }
         if (this.cirrusField) {
             this.cirrusField.enabled = cloudsShown;
@@ -7654,6 +7700,11 @@ export class Game {
         this.atmosphereShell.enabled = false;
         this.scene.add(this.atmosphereShell);
 
+        this.overcast = new SimpleEntity(
+            this.models.getModel('lib:overcast'), SceneLayers.ForegroundSky, SceneLayers.ForegroundSky);
+        this.overcast.enabled = false;
+        this.scene.add(this.overcast);
+
         // Same layer as the billboard, so it rides the rotation-only background
         // camera and the terrain pass paints over it where the ground is.
         // Disc into the background pass, glare into the foreground one: the
@@ -9008,6 +9059,8 @@ export class Game {
         this.fixedCameraUpdater.rebase(shift);
         this.flyByCameraUpdater.rebase(shift);
         this.walkerDemo?.rebase(shift);
+        // The overcast's noise stays put on the ground.
+        shift.point(OVERCAST_UNIFORMS.uAnchor.value);
         if (this.onFoot && this.onFootWalker && !this.onFoot.frame.onCarrier) {
             // The walker's feet were carried over with the scene; the controller follows them.
             // (On the carrier the controller is carrier-local: the ship's pose carries it.)
@@ -9703,6 +9756,11 @@ export class Game {
             this.refreshDaytimePalette();
             this.updateSunEntity();
         };
+        (globalThis as Record<string, unknown>).__overcast = () => ({ ...overcastDebug(), enabled: this.overcast?.enabled });
+        (globalThis as Record<string, unknown>).__setOvercast = (cover: number, quality: number) => {
+            this.configService.overcast.setActive(cover);
+            this.configService.overcastQuality.setActive(quality);
+        };
         (globalThis as Record<string, unknown>).__sunVisibility = () => SUN_VISIBILITY.value;
         (globalThis as Record<string, unknown>).__sunModel = this.sunModel;
         // Unpaved strips still in their stand-in tone: empty once every one
@@ -9710,4 +9768,17 @@ export class Game {
         (globalThis as Record<string, unknown>).__groundStripsPending =
             () => this.pendingGroundStrips;
     }
+}
+
+/** `?overcast` -> 0.9 coverage, `?overcast=0.8` -> 0.8; absent -> undefined (off). */
+function overcastFromUrl(): number | undefined {
+    if (typeof location === 'undefined') {
+        return undefined;
+    }
+    const v = new URLSearchParams(location.search).get('overcast');
+    if (v === null) {
+        return undefined;
+    }
+    const n = parseFloat(v);
+    return Number.isFinite(n) ? THREE.MathUtils.clamp(n, 0, 1) : 0.9;
 }

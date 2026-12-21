@@ -1,0 +1,687 @@
+import * as THREE from 'three';
+import { SCENE_DEPTH_PARS_FRAGMENT, SCENE_DEPTH_SKY_CUT, SCENE_DEPTH_UNIFORMS } from '../../materials/shaders/sceneDepth';
+import { WGS84_A } from '../../../terrain/geodesy';
+import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
+import { Model, ModelLibBuilder } from '../models';
+import { updateUniforms } from '../../utils';
+
+/**
+ * A heavy overcast: a volumetric cloud layer ray-marched over the finished
+ * scene, the same way the atmosphere shell is (a full-screen quad in the
+ * foreground-sky layer that reads the resolved scene depth).
+ *
+ * Per pixel the view ray is clipped to the slab between the layer's base and
+ * top (taken flat for the range, with the earth's drop applied per sample) and
+ * to whatever the scene drew there. Along it a procedural 3D noise, thresholded
+ * by the coverage, gives the density; each sample is lit by a short march to
+ * the sun (Beer-Lambert with a powder term) plus a sky ambient that is darker
+ * at the base than at the top, which is what makes the deck's underside grey.
+ * Ground under the deck is darkened by its shadow, one march to the sun from
+ * the hit point.
+ *
+ * Output is premultiplied like the shell's: colour is the light the cloud
+ * adds, alpha what the scene behind loses.
+ *
+ * Cost. The march runs into a target at a fraction of the view's resolution
+ * (OVERCAST_SCALE, from the player's setting), drawn from the mesh's own
+ * onBeforeRender as a nested render, and the mesh itself only upsamples that
+ * onto the frame. The upsample weighs the four nearest low-resolution pixels
+ * by how close their scene depth is to this pixel's, so a cloud does not bleed
+ * over the edge of a ridge or an aircraft in front of it. The noise is a baked
+ * tiling 3D texture rather than hashed per sample.
+ */
+
+/** Primary samples along the view ray inside the slab. */
+const VIEW_STEPS = 40;
+/** Samples towards the sun per primary sample. */
+const LIGHT_STEPS = 3;
+/** Samples towards the sun from a terrain hit, for the deck's shadow. */
+const SHADOW_STEPS = 4;
+/** Cloud alpha below this is not drawn at all; above STIPPLE_TO it is solid. */
+const STIPPLE_FROM = 0.2;
+const STIPPLE_TO = 0.75;
+/** Sunlight left on the ground under the thickest cloud: the sky still lights it. */
+const SHADOW_FLOOR = 0.55;
+/** No march past this distance (m); the far deck is faded into the haze colour. */
+const MAX_DISTANCE_M = 90_000;
+
+/** Noise lattice cells across the tiling texture, per axis. */
+const NOISE_CELLS = 16;
+/** Texels per cell: the smoothstep between lattice points is baked at this rate. */
+const NOISE_TEXELS_PER_CELL = 4;
+const NOISE_TEXELS = NOISE_CELLS * NOISE_TEXELS_PER_CELL;
+/** Size of one noise cell (m) for the two shape octaves and the edge detail. */
+const SHAPE_CELL_M = [5200, 1900] as const;
+const DETAIL_CELL_M = 520;
+/** Offsets (cells) that keep the octaves, which share one texture, apart. */
+const OCTAVE_OFFSETS = [[0, 0, 0], [5.3, 1.7, 9.1], [2.9, 7.3, 3.1]] as const;
+
+const VERTEX_PROGRAM = `
+  precision highp float;
+  void main() {
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+// Uniforms and the cloud field itself, shared by the march and the upsample
+// (which draws the deck's shadow at full resolution).
+const COMMON_PARS = `
+
+  uniform mat3 uCamRot;
+  uniform mat4 uProjInv;
+  uniform vec4 uViewport;
+  /** Camera position, scene axes, metres. Scene y is height above the ellipsoid at the origin. */
+  uniform vec3 uCamPos;
+  /** Where the noise's origin lies in the scene frame, so a re-base does not move the clouds. */
+  uniform vec3 uAnchor;
+  /** Wind drift of the noise, metres. */
+  uniform vec3 uDrift;
+  uniform vec3 uSun;
+  uniform vec3 uSunColour;
+  uniform vec3 uAmbientTop;
+  uniform vec3 uAmbientBase;
+  uniform vec3 uHazeColour;
+  uniform float uBase;
+  uniform float uTop;
+  /** 0 = clear, 1 = solid. Heavy overcast is about 0.85 to 0.95. */
+  uniform float uCoverage;
+  /** Extinction per metre at full density. */
+  uniform float uExtinction;
+  /** The low-resolution target this is marched into, pixels. */
+  uniform vec2 uLowSize;
+  uniform highp sampler3D uNoise;
+${SCENE_DEPTH_PARS_FRAGMENT}
+${HAZE_PARS_FRAGMENT}
+
+  const float A = ${WGS84_A.toFixed(1)};
+  const float MAX_T = ${MAX_DISTANCE_M.toFixed(1)};
+  const float PI = 3.14159265;
+
+  // Smooth value noise, baked into a tiling 3D texture (see overcastNoise):
+  // one filtered fetch where hashing the eight lattice corners cost eight.
+  // \`c\` is in noise cells.
+  float noise3(vec3 c) {
+    return texture(uNoise, c * ${(1 / NOISE_CELLS).toFixed(6)} + ${(0.5 / NOISE_TEXELS).toFixed(6)}).r;
+  }
+
+  // Height above the ellipsoid of a scene point: the scene's y less the
+  // earth's drop with distance from the origin.
+  float heightOf(vec3 p) {
+    return p.y + dot(p.xz, p.xz) * (0.5 / A);
+  }
+
+  // Large, cheap shape: two octaves. Used by the light march too.
+  float shape(vec3 q) {
+    return noise3(q * (1.0 / ${SHAPE_CELL_M[0].toFixed(1)})) * 0.65
+      + noise3(q * (1.0 / ${SHAPE_CELL_M[1].toFixed(1)}) + vec3(${OCTAVE_OFFSETS[1].join(', ')})) * 0.35;
+  }
+
+  float density(vec3 p, bool detail) {
+    float h = (heightOf(p) - uBase) / (uTop - uBase);
+    if (h <= 0.0 || h >= 1.0) {
+      return 0.0;
+    }
+    vec3 q = p - uAnchor + uDrift;
+    // Flat-ish base, rounded billowing top.
+    float profile = smoothstep(0.0, 0.08, h) * smoothstep(1.0, 0.45, h);
+    float s = shape(q);
+    float d = clamp((s - (1.0 - uCoverage)) / max(0.05, 1.0 - (1.0 - uCoverage) * 0.6), 0.0, 1.0) * profile;
+    if (detail && d > 0.0) {
+      // Erode the edges with a finer octave.
+      d -= (1.0 - d) * noise3(q * (1.0 / ${DETAIL_CELL_M.toFixed(1)}) + vec3(${OCTAVE_OFFSETS[2].join(', ')})) * 0.35;
+    }
+    return max(d, 0.0);
+  }
+
+  float henyeyGreenstein(float cosTheta, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5));
+  }
+
+  // The flat slab's [enter, exit] along o + d t, t >= 0.
+  vec2 slab(vec3 o, vec3 d) {
+    float lo = uBase - 50.0;
+    float hi = uTop + 50.0;
+    float y = heightOf(o);
+    if (abs(d.y) < 1e-5) {
+      return (y > lo && y < hi) ? vec2(0.0, MAX_T) : vec2(1.0, 0.0);
+    }
+    float t0 = (lo - y) / d.y;
+    float t1 = (hi - y) / d.y;
+    return vec2(max(0.0, min(t0, t1)), max(t0, t1));
+  }
+
+  float sunOpticalDepth(vec3 p, float stepLen, int steps) {
+    float od = 0.0;
+    for (int j = 0; j < ${Math.max(LIGHT_STEPS, SHADOW_STEPS)}; j++) {
+      if (j >= steps) break;
+      p += uSun * stepLen;
+      od += density(p, false) * stepLen;
+      stepLen *= 1.8;
+    }
+    return od;
+  }
+
+  // The view ray through a pixel at viewport uv (0..1).
+  vec3 viewRay(vec2 uv, out vec3 viewDir) {
+    vec4 nearPoint = uProjInv * vec4(uv * 2.0 - 1.0, -1.0, 1.0);
+    viewDir = normalize(nearPoint.xyz / nearPoint.w);
+    return uCamRot * viewDir;
+  }
+
+  // Sunlight let through by the deck to a ground point: 1 in the open, down
+  // to SHADOW_FLOOR under a thick cloud (the sky still lights the ground).
+  float deckShadow(vec3 hit) {
+    if (uSun.y <= -0.05 || heightOf(hit) >= uTop) {
+      return 1.0;
+    }
+    float toBase = max(0.0, (uBase - heightOf(hit)) / max(uSun.y, 0.05));
+    float od = sunOpticalDepth(hit + uSun * toBase, (uTop - uBase) / ${SHADOW_STEPS.toFixed(1)} / max(uSun.y, 0.2) * 0.4, ${SHADOW_STEPS});
+    return mix(${SHADOW_FLOOR.toFixed(2)}, 1.0, exp(-od * uExtinction));
+  }
+`;
+
+const MARCH_FRAGMENT_PROGRAM = `
+  precision highp float;
+${COMMON_PARS}
+
+  void main() {
+    // One pixel of the low-resolution target stands for a block of the view:
+    // its ray and its depth are taken at that block's centre.
+    vec2 uv = gl_FragCoord.xy / uLowSize;
+    vec2 fullCoord = uViewport.xy + uv * uViewport.zw;
+    vec3 viewDir;
+    vec3 dir = viewRay(uv, viewDir);
+
+    float sceneW = sceneDistance(fullCoord);
+    bool terrain = sceneW < uSceneFar * float(${SCENE_DEPTH_SKY_CUT});
+    float sceneT = terrain ? sceneW / max(1e-4, -viewDir.z) : 1e9;
+
+    vec2 range = slab(uCamPos, dir);
+    float tStart = range.x;
+    float tEnd = min(min(range.y, sceneT), MAX_T);
+
+    // A sky ray still under the deck's top where the march gives up reaches the
+    // deck beyond it: that far deck is an unbroken grey, not the dome behind.
+    bool farDeck = !terrain && heightOf(uCamPos + dir * MAX_T) < uTop;
+    float rest = farDeck ? smoothstep(0.4, 1.0, uCoverage) : 0.0;
+
+    if (tEnd <= tStart && farDeck) {
+      gl_FragColor = vec4(applyHaze(uHazeColour, dir * MAX_T, 0.0) * rest, rest);
+      return;
+    }
+    if (tEnd <= tStart) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
+
+    // Interleaved gradient noise: a per-pixel start offset against banding.
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float cosTheta = dot(dir, uSun);
+    float phase = mix(henyeyGreenstein(cosTheta, 0.6), henyeyGreenstein(cosTheta, -0.25), 0.3) * 4.0 * PI;
+    phase = mix(1.0, phase, 0.6);
+
+    float transmittance = 1.0;
+    vec3 light = vec3(0.0);
+    // Depth of the cloud this pixel shows, weighted by what each step adds:
+    // the haze in front of it is taken to there.
+    float tSum = 0.0;
+    float wSum = 0.0;
+    // Samples crowd near the camera and spread out with distance.
+    float span = tEnd - tStart;
+    float prevT = tStart;
+    for (int i = 0; i < ${VIEW_STEPS}; i++) {
+      float u = (float(i) + jitter) / float(${VIEW_STEPS});
+      float t = tStart + span * u * u;
+      float dt = t - prevT;
+      prevT = t;
+      vec3 p = uCamPos + dir * t;
+      float d = density(p, true);
+      if (d <= 0.0) continue;
+      float h = clamp((heightOf(p) - uBase) / (uTop - uBase), 0.0, 1.0);
+      float sunOd = sunOpticalDepth(p, 120.0, ${LIGHT_STEPS}) * uExtinction;
+      float beer = exp(-sunOd);
+      float powder = 1.0 - exp(-sunOd * 2.0);
+      vec3 ambient = mix(uAmbientBase, uAmbientTop, h);
+      vec3 radiance = uSunColour * beer * mix(1.0, powder, 0.5) * phase * max(uSun.y + 0.1, 0.0) + ambient;
+      float ext = d * uExtinction;
+      float stepT = exp(-ext * dt);
+      // Energy-conserving: what the step adds, given what it takes away.
+      float w = transmittance * (1.0 - stepT);
+      light += radiance * w;
+      tSum += t * w;
+      wSum += w;
+      transmittance *= stepT;
+      if (transmittance < 0.01) break;
+    }
+
+    // Past the march the deck goes on to the horizon: a grazing ray still in
+    // the slab sees an unbroken grey there, not the dome behind it.
+    if (farDeck) {
+      float w = transmittance * rest;
+      light += uHazeColour * w;
+      tSum += MAX_T * w;
+      wSum += w;
+      transmittance *= 1.0 - rest;
+    }
+    float alpha = 1.0 - transmittance;
+    // The cloud seen through the same aerial perspective as the terrain, so a
+    // far deck fades into the haze with the ground under it.
+    if (wSum > 1e-4) {
+      vec3 own = light / wSum;
+      light = applyHaze(own, dir * (tSum / wSum), 0.0) * wSum;
+    }
+    gl_FragColor = vec4(light, alpha);
+  }
+`;
+
+/** Written once per frame by the game; shared by reference with the material. */
+export const OVERCAST_UNIFORMS = {
+    uCamRot: { value: new THREE.Matrix3() },
+    uProjInv: { value: new THREE.Matrix4() },
+    uViewport: { value: new THREE.Vector4(0, 0, 1, 1) },
+    uCamPos: { value: new THREE.Vector3() },
+    uAnchor: { value: new THREE.Vector3() },
+    uDrift: { value: new THREE.Vector3() },
+    uSun: { value: new THREE.Vector3(0, 1, 0) },
+    uSunColour: { value: new THREE.Vector3(1, 0.97, 0.9) },
+    uAmbientTop: { value: new THREE.Vector3(0.75, 0.8, 0.88) },
+    uAmbientBase: { value: new THREE.Vector3(0.32, 0.34, 0.37) },
+    uHazeColour: { value: new THREE.Vector3(0.62, 0.65, 0.69) },
+    uBase: { value: 1200 },
+    uTop: { value: 3200 },
+    uCoverage: { value: 0.9 },
+    uExtinction: { value: 0.012 },
+    uLowSize: { value: new THREE.Vector2(1, 1) },
+    uNoise: { value: null as THREE.Data3DTexture | null },
+};
+
+/**
+ * Fraction of the view's resolution the clouds are marched at, per axis: 1,
+ * 0.5 or 0.25. Written by the game from the player's setting.
+ */
+export const OVERCAST_SCALE = { value: 0.5 };
+
+/** Deterministic lattice value in [0, 1) for integer cell coordinates (mulberry-style mix). */
+function latticeValue(x: number, y: number, z: number): number {
+    let h = Math.imul(x, 0x8da6b343) ^ Math.imul(y, 0xd8163841) ^ Math.imul(z, 0xcb1ab31f) ^ 0x5bd1e995;
+    h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+    h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+    h ^= h >>> 15;
+    return (h >>> 0) / 4294967296;
+}
+
+let noiseData: Uint8Array | undefined;
+
+/**
+ * Smooth value noise on a {@link NOISE_CELLS}^3 lattice that wraps, baked at
+ * {@link NOISE_TEXELS_PER_CELL} texels a cell with the smoothstep between
+ * lattice points already applied; trilinear filtering of this is close to the
+ * old per-sample hashed noise at a fraction of its cost.
+ */
+export function overcastNoiseData(): Uint8Array {
+    if (noiseData) {
+        return noiseData;
+    }
+    const n = NOISE_TEXELS;
+    const data = new Uint8Array(n * n * n);
+    const lattice = new Float32Array(NOISE_CELLS ** 3);
+    const li = (x: number, y: number, z: number) =>
+        ((z % NOISE_CELLS) * NOISE_CELLS + (y % NOISE_CELLS)) * NOISE_CELLS + (x % NOISE_CELLS);
+    for (let z = 0; z < NOISE_CELLS; z++) {
+        for (let y = 0; y < NOISE_CELLS; y++) {
+            for (let x = 0; x < NOISE_CELLS; x++) {
+                lattice[li(x, y, z)] = latticeValue(x, y, z);
+            }
+        }
+    }
+    const ease = (f: number) => f * f * (3 - 2 * f);
+    const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+    for (let z = 0; z < n; z++) {
+        const cz = Math.floor(z / NOISE_TEXELS_PER_CELL), fz = ease((z % NOISE_TEXELS_PER_CELL) / NOISE_TEXELS_PER_CELL);
+        for (let y = 0; y < n; y++) {
+            const cy = Math.floor(y / NOISE_TEXELS_PER_CELL), fy = ease((y % NOISE_TEXELS_PER_CELL) / NOISE_TEXELS_PER_CELL);
+            for (let x = 0; x < n; x++) {
+                const cx = Math.floor(x / NOISE_TEXELS_PER_CELL), fx = ease((x % NOISE_TEXELS_PER_CELL) / NOISE_TEXELS_PER_CELL);
+                const v = (dx: number, dy: number, dz: number) => lattice[li(cx + dx, cy + dy, cz + dz)];
+                const value = lerp(
+                    lerp(lerp(v(0, 0, 0), v(1, 0, 0), fx), lerp(v(0, 1, 0), v(1, 1, 0), fx), fy),
+                    lerp(lerp(v(0, 0, 1), v(1, 0, 1), fx), lerp(v(0, 1, 1), v(1, 1, 1), fx), fy), fz);
+                data[(z * n + y) * n + x] = Math.round(value * 255);
+            }
+        }
+    }
+    noiseData = data;
+    return data;
+}
+
+let noiseTexture: THREE.Data3DTexture | undefined;
+
+function overcastNoiseTexture(): THREE.Data3DTexture {
+    if (!noiseTexture) {
+        const n = NOISE_TEXELS;
+        noiseTexture = new THREE.Data3DTexture(overcastNoiseData(), n, n, n);
+        noiseTexture.format = THREE.RedFormat;
+        noiseTexture.type = THREE.UnsignedByteType;
+        noiseTexture.minFilter = THREE.LinearFilter;
+        noiseTexture.magFilter = THREE.LinearFilter;
+        noiseTexture.wrapS = noiseTexture.wrapT = noiseTexture.wrapR = THREE.RepeatWrapping;
+        noiseTexture.unpackAlignment = 1;
+        noiseTexture.needsUpdate = true;
+    }
+    return noiseTexture;
+}
+
+/**
+ * The shader's noise3 on the CPU: the same texels, filtered the same way
+ * (trilinear between texel centres, wrapping). `c` is in noise cells.
+ */
+export function overcastNoise(cx: number, cy: number, cz: number): number {
+    const data = overcastNoiseData();
+    const n = NOISE_TEXELS;
+    const tx = cx * NOISE_TEXELS_PER_CELL, ty = cy * NOISE_TEXELS_PER_CELL, tz = cz * NOISE_TEXELS_PER_CELL;
+    const x0 = Math.floor(tx), y0 = Math.floor(ty), z0 = Math.floor(tz);
+    const fx = tx - x0, fy = ty - y0, fz = tz - z0;
+    const w = (i: number) => ((i % n) + n) % n;
+    const at = (x: number, y: number, z: number) => data[(w(z) * n + w(y)) * n + w(x)] / 255;
+    const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+    return lerp(
+        lerp(lerp(at(x0, y0, z0), at(x0 + 1, y0, z0), fx), lerp(at(x0, y0 + 1, z0), at(x0 + 1, y0 + 1, z0), fx), fy),
+        lerp(lerp(at(x0, y0, z0 + 1), at(x0 + 1, y0, z0 + 1), fx), lerp(at(x0, y0 + 1, z0 + 1), at(x0 + 1, y0 + 1, z0 + 1), fx), fy),
+        fz);
+}
+
+/** Samples of the CPU's march towards the sun. */
+const SUN_MARCH_STEPS = 32;
+/** Its reach (m): the slab is crossed long before this unless the sun is low. */
+const SUN_MARCH_MAX_M = 60_000;
+
+/**
+ * How much direct sunlight reaches the camera through the deck, 0 to 1, from
+ * the uniforms as they stand (the same density as the shader's, without the
+ * detail octave). The sun's glare is drawn over the cloud pass, so it is
+ * faded by this rather than covered.
+ */
+export function overcastSunTransmittance(): number {
+    const u = OVERCAST_UNIFORMS;
+    const cov = u.uCoverage.value;
+    if (cov <= 0) {
+        return 1;
+    }
+    const c = u.uCamPos.value, s = u.uSun.value, a = u.uAnchor.value, dr = u.uDrift.value;
+    const base = u.uBase.value, top = u.uTop.value;
+    const heightOf = (x: number, y: number, z: number) => y + (x * x + z * z) * (0.5 / WGS84_A);
+    // Enter and leave the flat slab, as the shader does.
+    const y0 = heightOf(c.x, c.y, c.z);
+    let t0 = 0, t1 = SUN_MARCH_MAX_M;
+    if (Math.abs(s.y) > 1e-5) {
+        const ta = (base - 50 - y0) / s.y, tb = (top + 50 - y0) / s.y;
+        t0 = Math.max(0, Math.min(ta, tb));
+        t1 = Math.min(SUN_MARCH_MAX_M, Math.max(ta, tb));
+    } else if (y0 < base || y0 > top) {
+        return 1;
+    }
+    if (t1 <= t0) {
+        return 1;
+    }
+    const smooth = (e0: number, e1: number, x: number) => {
+        const k = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+        return k * k * (3 - 2 * k);
+    };
+    let od = 0;
+    const dt = (t1 - t0) / SUN_MARCH_STEPS;
+    for (let i = 0; i < SUN_MARCH_STEPS; i++) {
+        const t = t0 + (i + 0.5) * dt;
+        const px = c.x + s.x * t, py = c.y + s.y * t, pz = c.z + s.z * t;
+        const h = (heightOf(px, py, pz) - base) / (top - base);
+        if (h <= 0 || h >= 1) continue;
+        const qx = px - a.x + dr.x, qy = py - a.y + dr.y, qz = pz - a.z + dr.z;
+        const [a0, a1] = SHAPE_CELL_M;
+        const o = OCTAVE_OFFSETS[1];
+        const sh = overcastNoise(qx / a0, qy / a0, qz / a0) * 0.65
+            + overcastNoise(qx / a1 + o[0], qy / a1 + o[1], qz / a1 + o[2]) * 0.35;
+        const profile = smooth(0, 0.08, h) * smooth(1, 0.45, h);
+        const d = Math.min(1, Math.max(0, (sh - (1 - cov)) / Math.max(0.05, 1 - (1 - cov) * 0.6))) * profile;
+        od += d * dt;
+    }
+    let tr = Math.exp(-od * u.uExtinction.value);
+    // Past the march's reach a low sun is still behind the far deck, as the shader fills it.
+    if (heightOf(c.x + s.x * SUN_MARCH_MAX_M, c.y + s.y * SUN_MARCH_MAX_M, c.z + s.z * SUN_MARCH_MAX_M) < top) {
+        tr *= 1 - smooth(0.4, 1, cov);
+    }
+    return tr;
+}
+
+const UPSAMPLE_FRAGMENT_PROGRAM = `
+  precision highp float;
+  uniform sampler2D uClouds;
+${COMMON_PARS}
+
+  // Scene distance at the centre of the block a low-resolution pixel stands for.
+  float lowDepth(vec2 texel) {
+    return sceneDistance(uViewport.xy + (texel + 0.5) / uLowSize * uViewport.zw);
+  }
+
+  void main() {
+    float here = sceneDistance(gl_FragCoord.xy);
+    vec2 pos = (gl_FragCoord.xy - uViewport.xy) / uViewport.zw * uLowSize - 0.5;
+    vec2 base = floor(pos);
+    vec2 f = pos - base;
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    vec4 nearest = vec4(0.0);
+    float nearestDiff = 1e30;
+    for (int j = 0; j < 2; j++) {
+      for (int i = 0; i < 2; i++) {
+        vec2 o = vec2(float(i), float(j));
+        vec2 texel = clamp(base + o, vec2(0.0), uLowSize - 1.0);
+        vec4 c = texture2D(uClouds, (texel + 0.5) / uLowSize);
+        // Relative depth difference: sky against a ridge is huge, two points
+        // of the same slope are not.
+        float diff = abs(lowDepth(texel) - here) / max(here, 1.0);
+        float bilinear = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
+        float w = bilinear / (diff * 50.0 + 1e-3);
+        sum += c * w;
+        total += w;
+        if (diff < nearestDiff) {
+          nearestDiff = diff;
+          nearest = c;
+        }
+      }
+    }
+    // No neighbour on this pixel's surface: take the closest in depth.
+    vec4 c = nearestDiff > 0.05 ? nearest : sum / max(total, 1e-6);
+
+    // Retro stipple: a 4x4 ordered (Bayer) dither turns the cloud's coverage
+    // into whole pixels, drawn opaque or not at all, as the low-poly sky is.
+    ivec2 b = ivec2(mod(gl_FragCoord.xy, 4.0));
+    int index = b.x + b.y * 4;
+    float threshold = 0.0;
+    ${[0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+        .map((v, i) => `if (index == ${i}) threshold = ${((v + 0.5) / 16).toFixed(5)};`).join('\n    ')}
+    // Thin fringe (a few percent of cover) would scatter a halo of lone
+    // dots round every cloud: only the edge proper is dithered, the faint
+    // part dropped and the dense part drawn solid.
+    if (smoothstep(${STIPPLE_FROM.toFixed(2)}, ${STIPPLE_TO.toFixed(2)}, c.a) > threshold) {
+      // Opaque: the cloud's own colour, unpremultiplied.
+      gl_FragColor = vec4(c.rgb / max(c.a, 1e-3), 1.0);
+      return;
+    }
+
+    // No cloud here: the deck's shadow on the ground, smooth and at full
+    // resolution. The pixel is ground seen through haze, G T + I; in shadow it
+    // is G T s + I. With the inscatter I known, that is the pixel times s plus
+    // I (1 - s): only the ground darkens, the haze in front stays lit, and far
+    // shadows fade with the ground.
+    if (here >= uSceneFar * float(${SCENE_DEPTH_SKY_CUT})) {
+      discard;
+    }
+    vec3 viewDir;
+    vec3 dir = viewRay((gl_FragCoord.xy - uViewport.xy) / uViewport.zw, viewDir);
+    float sceneT = here / max(1e-4, -viewDir.z);
+    float s = deckShadow(uCamPos + dir * sceneT);
+    if (s >= 0.999) {
+      discard;
+    }
+    vec3 inscatter = applyHaze(vec3(0.0), dir * sceneT, 0.0);
+    gl_FragColor = vec4(inscatter * (1.0 - s), 1.0 - s);
+  }
+`;
+
+const _rotation = new THREE.Matrix4();
+const _prevClear = new THREE.Color();
+let marchMesh: THREE.Mesh | undefined;
+const marchCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+let marchCount = 0;
+
+/** Dev aid (globalThis.__overcast): whether the march runs, and into what. */
+let lastRenderer: THREE.WebGLRenderer | undefined;
+let lastUpsample: THREE.ShaderMaterial | undefined;
+export function overcastDebug(): Record<string, unknown> {
+    const out: Record<string, unknown> = { marches: marchCount, targets: [...lowTargets.keys()], scale: OVERCAST_SCALE.value };
+    const target = [...lowTargets.values()][0];
+    if (lastRenderer && target) {
+        const buf = new Uint8Array(4 * 3);
+        const rows = [0.2, 0.5, 0.8].map(f => {
+            lastRenderer!.readRenderTargetPixels(target, Math.floor(target.width / 2), Math.floor(target.height * f), 1, 1, buf);
+            return [...buf.slice(0, 4)];
+        });
+        out.pixels = rows;
+    }
+    if (lastRenderer) {
+        const programs = (lastRenderer.info.programs ?? []) as unknown as Array<{ name: string; diagnostics?: { runnable: boolean; fragmentShader: { log: string }; vertexShader: { log: string }; programLog: string } }>;
+        out.failed = programs.filter(p => p.diagnostics && !p.diagnostics.runnable)
+            .map(p => ({ name: p.name, frag: p.diagnostics!.fragmentShader.log.slice(0, 600), vert: p.diagnostics!.vertexShader.log.slice(0, 300), prog: p.diagnostics!.programLog.slice(0, 300) }));
+    }
+    if (lastUpsample) {
+        const u = lastUpsample.uniforms;
+        out.upsample = { low: u.uLowSize.value.toArray(), vp: u.uViewport.value.toArray(), tex: !!u.uClouds.value };
+    }
+    return out;
+}
+
+/** One low-resolution target per size: the main view, its fovea and the MFD are drawn at sizes of their own. */
+const lowTargets = new Map<string, THREE.WebGLRenderTarget>();
+
+function lowTargetFor(width: number, height: number): THREE.WebGLRenderTarget {
+    const key = `${width}x${height}`;
+    let target = lowTargets.get(key);
+    if (!target) {
+        // A few sizes at most; a resize leaves the old ones behind, so start over.
+        if (lowTargets.size >= 6) {
+            for (const t of lowTargets.values()) t.dispose();
+            lowTargets.clear();
+        }
+        target = new THREE.WebGLRenderTarget(width, height, {
+            // 8 bits: premultiplied cloud light stays under 1.
+            type: THREE.UnsignedByteType,
+            format: THREE.RGBAFormat,
+            minFilter: THREE.NearestFilter,
+            magFilter: THREE.NearestFilter,
+            depthBuffer: false,
+            generateMipmaps: false,
+        });
+        lowTargets.set(key, target);
+    }
+    return target;
+}
+
+/**
+ * Before the upsample draws: take this draw's camera and viewport, then march
+ * the clouds into a low-resolution target of that viewport's shape (a nested
+ * render, which three.js supports from inside onBeforeRender) and hand the
+ * upsample its texture.
+ */
+function marchOvercast(this: THREE.Object3D, renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
+    geometry: THREE.BufferGeometry, material: THREE.Material, group: THREE.Group): void {
+    updateUniforms.call(this as THREE.Mesh, renderer, scene, camera, geometry, material, group);
+    const u = OVERCAST_UNIFORMS;
+    u.uCamRot.value.setFromMatrix4(_rotation.extractRotation(camera.matrixWorld));
+    u.uProjInv.value.copy(camera.projectionMatrixInverse);
+    renderer.getCurrentViewport(u.uViewport.value);
+    const scale = OVERCAST_SCALE.value;
+    const width = Math.max(1, Math.round(u.uViewport.value.z * scale));
+    const height = Math.max(1, Math.round(u.uViewport.value.w * scale));
+    u.uLowSize.value.set(width, height);
+
+    if (marchMesh) {
+        marchCount++;
+        lastRenderer = renderer;
+        lastUpsample = material as THREE.ShaderMaterial;
+        const target = lowTargetFor(width, height);
+        const previous = renderer.getRenderTarget();
+        const face = renderer.getActiveCubeFace();
+        const mip = renderer.getActiveMipmapLevel();
+        const autoClear = renderer.autoClear;
+        renderer.getClearColor(_prevClear);
+        const clearAlpha = renderer.getClearAlpha();
+        renderer.autoClear = false;
+        renderer.setRenderTarget(target);
+        renderer.render(marchMesh, marchCamera);
+        renderer.setRenderTarget(previous, face, mip);
+        renderer.autoClear = autoClear;
+        renderer.setClearColor(_prevClear, clearAlpha);
+        (material as THREE.ShaderMaterial).uniforms.uClouds.value = target.texture;
+    }
+    (material as THREE.ShaderMaterial).uniformsNeedUpdate = true;
+}
+// Survives ModelManager's per-entity clone (see cloneObj).
+(marchOvercast as { keepOnClone?: boolean }).keepOnClone = true;
+
+export class OvercastModelLibBuilder implements ModelLibBuilder {
+
+    constructor(public type: string) { }
+
+    build(_materials: unknown): Model {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(
+            new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+        geometry.setIndex([0, 1, 2, 0, 2, 3]);
+
+        OVERCAST_UNIFORMS.uNoise.value = overcastNoiseTexture();
+        // The march: every pixel of the low target written, no blending.
+        marchMesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+            vertexShader: VERTEX_PROGRAM,
+            fragmentShader: MARCH_FRAGMENT_PROGRAM,
+            uniforms: { ...OVERCAST_UNIFORMS, ...SCENE_DEPTH_UNIFORMS, ...HAZE_UNIFORMS },
+            depthTest: false,
+            depthWrite: false,
+            blending: THREE.NoBlending,
+            side: THREE.DoubleSide,
+        }));
+        marchMesh.frustumCulled = false;
+
+        // The upsample, composited premultiplied like the shell.
+        const material = new THREE.ShaderMaterial({
+            vertexShader: VERTEX_PROGRAM,
+            fragmentShader: UPSAMPLE_FRAGMENT_PROGRAM,
+            uniforms: {
+                uClouds: { value: null as THREE.Texture | null },
+                ...OVERCAST_UNIFORMS,
+                ...SCENE_DEPTH_UNIFORMS,
+                ...HAZE_UNIFORMS,
+            },
+            depthTest: false,
+            depthWrite: false,
+            transparent: true,
+            blending: THREE.CustomBlending,
+            blendEquation: THREE.AddEquation,
+            blendSrc: THREE.OneFactor,
+            blendDst: THREE.OneMinusSrcAlphaFactor,
+            side: THREE.DoubleSide,
+            userData: {},
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = 'overcast';
+        mesh.frustumCulled = false;
+        mesh.onBeforeRender = marchOvercast;
+        // Over the shell: the deck hides what lies behind it.
+        mesh.renderOrder = 10;
+        return {
+            lod: [{ flats: [], volumes: [mesh] }],
+            animations: [],
+            maxSize: 2,
+            center: new THREE.Vector3(),
+        };
+    }
+}
