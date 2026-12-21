@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, test } from 'node:test';
 import { MastClass, PoleMaterial, PplFrame, PplMast, PplTile, decodePpl, encodePpl } from './ppl';
-import { MastTone, WIRE_SEGMENTS, branchArmHeading, MAST_SINK_M, buildPowerGeometry, mastTemplate, mastTemplates } from './powerMasts';
+import { type MastTemplate, MastTone, WIRE_SEGMENTS, branchArmHeading, MAST_SINK_M, buildPowerGeometry, mastTemplate, mastTemplates, poleTemplates } from './powerMasts';
 
 const FRAME: PplFrame = { a: [1, 0, 0], b: [0, 0, 1], up: [0, 1, 0] };
 const mast = (u: number, cls: MastClass, h = 100): PplMast => ({ u, v: 0, h, heading: 0, cls });
@@ -157,4 +157,21 @@ describe('pole materials', () => {
         assert.equal(t.masts.find(m => m.cls === MastClass.Pole)?.material, PoleMaterial.Lattice);
         assert.equal(t.masts.find(m => m.cls === MastClass.Lattice)?.material, undefined);
     });
+});
+
+test('the far level of detail keeps every conductor at about a quarter of the triangles', () => {
+    const sets: Array<[readonly MastTemplate[], readonly MastTemplate[]]> = [
+        [mastTemplates(), mastTemplates(true)],
+        [poleTemplates().slice(2), poleTemplates(true).slice(2)],
+    ];
+    for (const [near, far] of sets) {
+        near.forEach((n, i) => {
+            const f = far[i];
+            assert.ok(f.positions.length <= n.positions.length * 0.26, `${i}: ${f.positions.length / 9} of ${n.positions.length / 9}`);
+            assert.deepEqual(f.phases, n.phases);
+            assert.deepEqual(f.earths, n.earths);
+            assert.equal(f.heightM, n.heightM);
+            assert.equal(f.radiusM, n.radiusM);
+        });
+    }
 });

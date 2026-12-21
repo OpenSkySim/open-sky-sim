@@ -67,6 +67,14 @@ class Builder {
     readonly positions: number[] = [];
     readonly tones: number[] = [];
 
+    /**
+     * Build the far level of detail: an angle is one flat bar across its
+     * flange tips, a prism a cross-bar or a three-sided shaft without a cap,
+     * and the light lacing (brace) is left out; the legs, chords, arms and
+     * face diagonals that make the silhouette stay.
+     */
+    constructor(readonly far = false) {}
+
     private tri(p: Vec3, q: Vec3, r: Vec3, tone: MastTone): void {
         this.positions.push(...p, ...q, ...r);
         this.tones.push(tone, tone, tone);
@@ -76,7 +84,7 @@ class Builder {
      * An angle from `a` to `b`, flanges `w` wide: one along `hint` (made
      * square to the member), the other square to both.
      */
-    angle(a: Vec3, b: Vec3, w: number, hint?: Vec3, tone = MastTone.Steel): void {
+    angle(a: Vec3, b: Vec3, w: number, hint?: Vec3, tone = MastTone.Steel, keepFar = false): void {
         const d = norm(sub(b, a));
         let u = hint ?? cross(d, Math.abs(d[1]) > 0.9 ? [1, 0, 0] : UP);
         u = add(u, d, -dot(u, d));
@@ -85,6 +93,13 @@ class Builder {
         }
         u = norm(u);
         const v = norm(cross(d, u));
+        if (this.far && !keepFar) {
+            // One bar from flange tip to flange tip: as wide as the angle seen square on.
+            const a0 = add(a, u, w), a1 = add(a, v, w), b0 = add(b, u, w), b1 = add(b, v, w);
+            this.tri(a0, b0, b1, tone);
+            this.tri(a0, b1, a1, tone);
+            return;
+        }
         for (const o of [u, v]) {
             const a2 = add(a, o, w), b2 = add(b, o, w);
             this.tri(a, b, b2, tone);
@@ -108,11 +123,28 @@ class Builder {
         this.tri(a0, b1, a1, tone);
     }
 
+    /** Lacing that only the near level of detail draws: a strap, else nothing. */
+    brace(a: Vec3, b: Vec3, w: number, hint: Vec3, tone = MastTone.Steel): void {
+        if (!this.far) {
+            this.strap(a, b, w, hint, tone);
+        }
+    }
+
     /** An n-sided prism from `a` (radius r0) to `b` (radius r1), capped at `b`. */
     prism(a: Vec3, b: Vec3, r0: number, r1: number, n: number, tone: MastTone): void {
         const d = norm(sub(b, a));
         const u = norm(cross(d, Math.abs(d[1]) > 0.9 ? [1, 0, 0] : UP));
         const v = cross(d, u);
+        if (this.far && tone === MastTone.Insulator) {
+            // A thin part (an insulator): one bar its width, crossing the line diagonally.
+            const o = norm(add(u, v));
+            this.strap(a, b, r0 + r1, o, tone);
+            return;
+        }
+        if (this.far) {
+            // Four sides and no cap: seen from all round as wide and as lit as the rounder shaft.
+            n = 4;
+        }
         const ring = (c: Vec3, r: number) => Array.from({ length: n }, (_, i) => {
             const t = i / n * 2 * Math.PI;
             return add(add(c, u, Math.cos(t) * r), v, Math.sin(t) * r);
@@ -123,7 +155,7 @@ class Builder {
             this.tri(A[i], A[j], B[j], tone);
             this.tri(A[i], B[j], B[i], tone);
         }
-        for (let i = 1; i < n - 1; i++) {
+        for (let i = 1; i < n - 1 && !this.far; i++) {
             this.tri(B[0], B[i], B[i + 1], tone);
         }
     }
@@ -142,7 +174,8 @@ function lattice(m: Builder, h: number, w0: number, w1: number, keys: number[], 
     const ys = [keys[0]];
     for (let i = 0; i < keys.length - 1; i++) {
         const a = keys[i], b = keys[i + 1];
-        const n = Math.max(1, Math.round((b - a) / (2.2 * wf((a + b) / 2))));
+        // The far level of detail cuts sections twice as tall: half the diagonals.
+        const n = Math.max(1, Math.round((b - a) / ((m.far ? 4.4 : 2.2) * wf((a + b) / 2))));
         for (let j = 1; j <= n; j++) {
             ys.push(a + (b - a) * j / n);
         }
@@ -153,24 +186,31 @@ function lattice(m: Builder, h: number, w0: number, w1: number, keys: number[], 
     };
     for (let k = 0; k < 4; k++) {
         const [cx] = CORNERS[k];
-        m.angle(P(k, Math.min(keys[0], 0) - BURY_M), P(k, h), 0.35, [-cx, 0, 0]);
+        // The legs keep both flanges: a single bar would turn edge-on to a view along the diagonal.
+        m.angle(P(k, Math.min(keys[0], 0) - BURY_M), P(k, h), 0.35, [-cx, 0, 0], MastTone.Steel, true);
     }
     for (let i = 0; i < ys.length - 1; i++) {
+        // Far: none on the sunken body (shown only by a raised mast), and wider,
+        // to cover as much of the face as the struts it leaves out.
+        if (m.far && ys[i + 1] <= 0) {
+            continue;
+        }
         for (let k = 0; k < 4; k++) {
+            const bw = m.far ? 0.28 : 0.18;
             if (i % 2) {
-                m.strap(P(k, ys[i]), P(k + 1, ys[i + 1]), 0.18, UP);
+                m.strap(P(k, ys[i]), P(k + 1, ys[i + 1]), bw, UP);
             } else {
-                m.strap(P(k + 1, ys[i]), P(k, ys[i + 1]), 0.18, UP);
+                m.strap(P(k + 1, ys[i]), P(k, ys[i + 1]), bw, UP);
             }
         }
     }
     for (const y of ys.slice(1)) {
         for (let k = 0; k < 4; k++) {
-            m.strap(P(k, y), P(k + 1, y), 0.2, UP);
+            m.brace(P(k, y), P(k + 1, y), 0.2, UP);
         }
     }
     for (const y of plan) {
-        m.strap(P(0, y), P(2, y), 0.15, ALONG);
+        m.brace(P(0, y), P(2, y), 0.15, ALONG);
     }
     return wf;
 }
@@ -181,6 +221,12 @@ function arms(m: Builder, wf: (y: number) => number, y: number, len: number, tie
     for (const s of [-1, 1]) {
         const tip: Vec3 = [s * len, y, 0];
         const r0: Vec3 = [s * w, y, w], r1: Vec3 = [s * w, y, -w];
+        if (m.far) {
+            // Seen square on, the two chords and the two ties each lie over one another: one of each.
+            m.angle([s * w, y, 0], tip, 0.35, UP);
+            m.angle([s * wt, y + tie, 0], tip, 0.28, UP);
+            continue;
+        }
         m.angle(r0, tip, 0.25, UP);
         m.angle(r1, tip, 0.25, UP);
         m.angle([s * wt, y + tie, wt], tip, 0.2, UP);
@@ -188,7 +234,7 @@ function arms(m: Builder, wf: (y: number) => number, y: number, len: number, tie
         const n = Math.max(1, Math.round((len - w) / 3));
         for (let j = 0; j < n; j++) {
             const a = j / n, b = (j + 1) / n;
-            m.strap(lerp(j % 2 ? r1 : r0, tip, a), lerp(j % 2 ? r0 : r1, tip, b), 0.12, ALONG);
+            m.brace(lerp(j % 2 ? r1 : r0, tip, a), lerp(j % 2 ? r0 : r1, tip, b), 0.12, ALONG);
         }
     }
 }
@@ -204,47 +250,60 @@ function poleHead(m: Builder, top: number, radiusM: number): MastTemplate {
     const bar = top - 0.7;
     m.angle([-1.2, bar, 0], [1.2, bar, 0], 0.1, UP);
     for (const s of [-1, 1]) {
-        m.angle([0, bar - 1, 0], [s * 0.8, bar, 0], 0.06, ALONG);
+        if (!m.far) {
+            m.angle([0, bar - 1, 0], [s * 0.8, bar, 0], 0.06, ALONG);
+        }
     }
     const phases: Vec3[] = [];
     for (const x of [-1.05, 0, 1.05]) {
         const y = x === 0 ? top : bar;
-        m.prism([x, y, 0], [x, y + 0.4, 0], 0.08, 0.08, 4, MastTone.Insulator);
+        if (!m.far) {
+            m.prism([x, y, 0], [x, y + 0.4, 0], 0.08, 0.08, 4, MastTone.Insulator);
+        }
         phases.push([x, y + 0.4, 0]);
+    }
+    if (m.far) {
+        // The three pins as one black bar across the head, as much black as they show square on.
+        m.strap([-1.05, bar + 0.25, 0], [1.05, bar + 0.25, 0], 0.09, UP, MastTone.Insulator);
     }
     return { positions: m.positions, tones: m.tones, phases, earths: [], heightM: top + 0.5, radiusM };
 }
 
 /** Wooden pole, also an untagged one: a 5-sided log. */
-function pole(): MastTemplate {
-    const m = new Builder();
+function pole(far = false): MastTemplate {
+    const m = new Builder(far);
     m.prism([0, -BURY_M - MAST_SINK_M[0], 0], [0, 11, 0], 0.17, 0.13, 5, MastTone.Wood);
     return poleHead(m, 11, 0.3);
 }
 
 /** Concrete pole: a taller, more tapered 6-sided shaft. */
-function concretePole(): MastTemplate {
-    const m = new Builder();
+function concretePole(far = false): MastTemplate {
+    const m = new Builder(far);
     m.prism([0, -BURY_M - MAST_SINK_M[0], 0], [0, 12, 0], 0.25, 0.11, 6, MastTone.Concrete);
     return poleHead(m, 12, 0.35);
 }
 
 /** Steel tube pole: a slim 6-sided shaft. */
-function steelPole(): MastTemplate {
-    const m = new Builder();
+function steelPole(far = false): MastTemplate {
+    const m = new Builder(far);
     m.prism([0, -BURY_M - MAST_SINK_M[0], 0], [0, 12, 0], 0.19, 0.09, 6, MastTone.Steel);
     return poleHead(m, 12, 0.3);
 }
 
 /** Steel lattice pole: a narrow four-legged lattice shaft. */
-function latticePole(): MastTemplate {
-    const m = new Builder();
+function latticePole(far = false): MastTemplate {
+    const m = new Builder(far);
     lattice(m, 12, 0.75, 0.3, [-MAST_SINK_M[0], 0, 6, 12], [12]);
     return poleHead(m, 12, 0.5);
 }
 
 /** A short double suspension string hanging `len` from (x, y): two rods and a yoke; returns the clamp. */
 function doubleString(m: Builder, x: number, y: number, len: number): Vec3 {
+    if (m.far) {
+        // Both strings as one bar as wide as the pair, no yoke.
+        m.strap([x, y, 0], [x, y - len, 0], 0.54, ALONG, MastTone.Insulator);
+        return [x, y - len, 0];
+    }
     for (const z of [-0.18, 0.18]) {
         m.prism([x, y, z], [x, y - len, z], 0.09, 0.09, 4, MastTone.Insulator);
     }
@@ -258,8 +317,8 @@ function doubleString(m: Builder, x: number, y: number, len: number): Vec3 {
  * braces, six double strings under it (the outer ones at the tips), an earth
  * wire clamped on each knee of the top chord, outermost.
  */
-function tube(): MastTemplate {
-    const m = new Builder();
+function tube(far = false): MastTemplate {
+    const m = new Builder(far);
     const top = 25;
     const wf = lattice(m, top, 1.25, 0.65, [-MAST_SINK_M[1], 0, 9, 18, top], [top]);
     const { phases, earths } = trussArm(m, wf, top, 1.6);
@@ -297,14 +356,14 @@ function trussArm(m: Builder, wf: (y: number) => number, top: number, rise: numb
             const x = s * (w + (len - w) * j / n);
             if (j < n) {
                 for (const z of [-w, w]) {
-                    m.strap([x, top, z], topAt(x), 0.1, UP);
+                    m.brace([x, top, z], topAt(x), 0.1, UP);
                 }
             }
-            m.strap([x, top, -w], [x, top, w], 0.1, UP);
+            m.brace([x, top, -w], [x, top, w], 0.1, UP);
             if (j < n) {
                 const x2 = s * (w + (len - w) * (j + 1) / n);
                 const z = j % 2 ? w : -w;
-                m.strap([x, top, z], [x2, top, -z], 0.1, UP);
+                m.brace([x, top, z], [x2, top, -z], 0.1, UP);
                 m.strap(topAt(x2), [x, top, j % 2 ? -w : w], 0.1, UP);
             }
         }
@@ -332,8 +391,8 @@ function trussArm(m: Builder, wf: (y: number) => number, top: number, rise: numb
     return { phases, earths };
 }
 
-function donau(): MastTemplate {
-    const m = new Builder();
+function donau(far = false): MastTemplate {
+    const m = new Builder(far);
     const wf = lattice(m, 40, 3.2, 0.8, [-MAST_SINK_M[2], 0, 12, 22, 30, 37, 40], [30, 37]);
     arms(m, wf, 30, 7.5);
     arms(m, wf, 37, 11, 2.2);
@@ -341,14 +400,14 @@ function donau(): MastTemplate {
     for (const s of [-1, 1]) {
         phases.push(insulator(m, s * 7, 30, 3.5), insulator(m, s * 5, 37, 3.5), insulator(m, s * 10.5, 37, 3.5));
     }
-    for (const [cx, cz] of CORNERS) {
+    for (const [cx, cz] of m.far ? CORNERS.filter((_, i) => i % 2 === 0) : CORNERS) {
         m.angle([cx * 0.8, 40, cz * 0.8], [0, 45, 0], 0.18, UP);
     }
     return { positions: m.positions, tones: m.tones, phases, earths: [[0, 45, 0]], heightM: 45, radiusM: 2.2 };
 }
 
-function tallLattice(): MastTemplate {
-    const m = new Builder();
+function tallLattice(far = false): MastTemplate {
+    const m = new Builder(far);
     const wf = lattice(m, 56, 4, 0.9, [-MAST_SINK_M[3], 0, 14, 26, 36, 44, 52, 56], [36, 44, 52]);
     arms(m, wf, 36, 8);
     arms(m, wf, 44, 10);
@@ -359,7 +418,7 @@ function tallLattice(): MastTemplate {
             phases.push(insulator(m, s * l, y, 4.5));
         }
     }
-    for (const [cx, cz] of CORNERS) {
+    for (const [cx, cz] of m.far ? CORNERS.filter((_, i) => i % 2 === 0) : CORNERS) {
         m.angle([cx * 0.9, 56, cz * 0.9], [0, 60, 0], 0.18, UP);
     }
     const earths: Vec3[] = [];
@@ -373,36 +432,40 @@ function tallLattice(): MastTemplate {
 
 const byXY = (p: Vec3, q: Vec3) => p[0] - q[0] || p[1] - q[1];
 
-let templates: MastTemplate[] | undefined;
-let poles: MastTemplate[] | undefined;
+/** The templates of each level of detail, built on first use: [near, far]. */
+const templates: Array<MastTemplate[] | undefined> = [undefined, undefined];
+const poles: Array<MastTemplate[] | undefined> = [undefined, undefined];
 
-/** Each PoleMaterial's pole, built on first use; untagged is wood. */
-export function poleTemplates(): readonly MastTemplate[] {
-    if (poles === undefined) {
-        const wood = mastTemplates()[MastClass.Pole];
-        poles = [wood, wood, concretePole(), steelPole(), latticePole()];
-        for (const t of poles) {
-            t.phases.sort(byXY);
-        }
+const sorted = (ts: MastTemplate[]): MastTemplate[] => {
+    for (const t of ts) {
+        t.phases.sort(byXY);
+        t.earths.sort(byXY);
     }
-    return poles;
+    return ts;
+};
+
+/** Each PoleMaterial's pole; untagged is wood. `far` for the far level of detail. */
+export function poleTemplates(far = false): readonly MastTemplate[] {
+    const k = far ? 1 : 0;
+    if (poles[k] === undefined) {
+        const wood = mastTemplates(far)[MastClass.Pole];
+        poles[k] = [wood, wood, ...sorted([concretePole(far), steelPole(far), latticePole(far)])];
+    }
+    return poles[k];
 }
 
 /** The shape a mast stands as: its class's, a pole's by its material. */
-export function mastTemplate(m: PplMast): MastTemplate {
-    return m.cls === MastClass.Pole && m.material ? poleTemplates()[m.material] : mastTemplates()[m.cls];
+export function mastTemplate(m: PplMast, far = false): MastTemplate {
+    return m.cls === MastClass.Pole && m.material ? poleTemplates(far)[m.material] : mastTemplates(far)[m.cls];
 }
 
-/** The shape of each MastClass, built on first use. */
-export function mastTemplates(): readonly MastTemplate[] {
-    if (templates === undefined) {
-        templates = [pole(), tube(), donau(), tallLattice()];
-        for (const t of templates) {
-            t.phases.sort(byXY);
-            t.earths.sort(byXY);
-        }
+/** The shape of each MastClass. `far` for the far level of detail: same conductors, about a quarter the triangles. */
+export function mastTemplates(far = false): readonly MastTemplate[] {
+    const k = far ? 1 : 0;
+    if (templates[k] === undefined) {
+        templates[k] = sorted([pole(far), tube(far), donau(far), tallLattice(far)]);
     }
-    return templates;
+    return templates[k];
 }
 
 /**
@@ -410,8 +473,8 @@ export function mastTemplates(): readonly MastTemplate[] {
  * the mast's own arms so the two sets of wires keep apart, drawn turned to
  * the branch (PplMast.branch). Mast-local like a MastTemplate, no shaft.
  */
-function branchArm(cls: MastClass): MastTemplate {
-    const m = new Builder();
+function branchArm(cls: MastClass, far = false): MastTemplate {
+    const m = new Builder(far);
     const phases: Vec3[] = [];
     const earths: Vec3[] = [];
     let heightM = 0;
@@ -446,18 +509,15 @@ function branchArm(cls: MastClass): MastTemplate {
     return { positions: m.positions, tones: m.tones, phases, earths, heightM, radiusM: 0 };
 }
 
-let branchTemplates: MastTemplate[] | undefined;
+const branchTemplates: Array<MastTemplate[] | undefined> = [undefined, undefined];
 
-/** The branch arm (see branchArm) for each MastClass. */
-export function branchArmTemplates(): readonly MastTemplate[] {
-    if (branchTemplates === undefined) {
-        branchTemplates = [MastClass.Pole, MastClass.Tube, MastClass.Lattice, MastClass.TallLattice].map(branchArm);
-        for (const t of branchTemplates) {
-            t.phases.sort(byXY);
-            t.earths.sort(byXY);
-        }
+/** The branch arm (see branchArm) for each MastClass, at either level of detail. */
+export function branchArmTemplates(far = false): readonly MastTemplate[] {
+    const k = far ? 1 : 0;
+    if (branchTemplates[k] === undefined) {
+        branchTemplates[k] = sorted([MastClass.Pole, MastClass.Tube, MastClass.Lattice, MastClass.TallLattice].map(c => branchArm(c, far)));
     }
-    return branchTemplates;
+    return branchTemplates[k];
 }
 
 /** A mast's placement in the tile's own axes: origin, across, up and along. */
@@ -542,15 +602,19 @@ export function branchArmHeading(m: PplMast): number {
 const JUMPER_SAG_M = 0.6;
 
 /** A tile's masts and wires in its own axes. */
-export function buildPowerGeometry(tile: PplTile): PowerGeometry {
+/**
+ * A tile's masts as one triangle soup in the tile's axes, at the near level
+ * of detail or the `far` one.
+ */
+export function buildMastGeometry(tile: PplTile, far = false): Pick<PowerGeometry, 'positions' | 'normals' | 'tones' | 'maxHeightM'> {
     let verts = 0;
-    const branch = branchArmTemplates();
+    const branchLod = branchArmTemplates(far);
     // Each mast's pieces: its own template, and a junction's branch arm turned to the branch.
     const pieces: Array<[MastTemplate, PplMast]> = [];
     for (const m of tile.masts) {
-        pieces.push([mastTemplate(m), m]);
+        pieces.push([mastTemplate(m, far), m]);
         if (m.branch !== undefined) {
-            pieces.push([branch[m.cls], { ...m, heading: branchArmHeading(m) }]);
+            pieces.push([branchLod[m.cls], { ...m, heading: branchArmHeading(m) }]);
         }
     }
     for (const [t] of pieces) {
@@ -577,7 +641,12 @@ export function buildPowerGeometry(tile: PplTile): PowerGeometry {
             at += 3;
         }
     }
+    return { positions, normals, tones, maxHeightM };
+}
 
+/** A tile's masts (near level of detail) and wires, in the tile's axes. */
+export function buildPowerGeometry(tile: PplTile): PowerGeometry {
+    const branch = branchArmTemplates();
     const wire: number[] = [];
     const up = tile.frame.up;
     for (const s of tile.spans) {
@@ -633,5 +702,5 @@ export function buildPowerGeometry(tile: PplTile): PowerGeometry {
             }
         }
     }
-    return { positions, normals, tones, wires: new Float32Array(wire), maxHeightM };
+    return { ...buildMastGeometry(tile), wires: new Float32Array(wire) };
 }

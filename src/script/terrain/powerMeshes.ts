@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { TerrainManifest, powerTileUrl } from './manifest';
 import { PplTile, decodePpl } from './ppl';
 import { POWER_MAST_FLOATS, PowerLineUpdate, SerializedPowerTile } from '../physics/sim/powerLineColliders';
-import { buildPowerGeometry, mastTemplate, place } from './powerMasts';
+import { buildMastGeometry, buildPowerGeometry, mastTemplate, place, type PowerGeometry } from './powerMasts';
 import { nearDistanceInTile } from './tileFrameBounds';
 import { TileIndex } from './tileIndex';
 import { TileMeshes } from './tileMesh';
@@ -29,6 +29,13 @@ const POWER_CACHE_BYTES = 4 * 1024 * 1024;
  */
 const MAST_HIDE_PIXEL_M = 15;
 /**
+ * Ground metres a pixel may cover at a tile's near edge before its masts
+ * change to the far level of detail. From here on the far masts differ from
+ * the near ones by about as much as a near mast differs from itself moved a
+ * quarter pixel (data/power_lod_scan.html), which flight does every frame.
+ */
+const MAST_FAR_PIXEL_M = 1.2;
+/**
  * Metres from the camera over which the wires fade out: whole to the first,
  * gone at the second. A wire is a pixel wide at any range, so without it the
  * far lines read as a dark web drawn over the land.
@@ -42,8 +49,13 @@ export interface PowerMeshSet {
     /** The sidecar it was built from, for its colliders. */
     tile: PplTile;
     masts?: THREE.Mesh;
+    /** The same masts at the far level of detail, drawn instead of `masts` from MAST_FAR_PIXEL_M. */
+    mastsFar?: THREE.Mesh;
     wires?: THREE.LineSegments;
+    /** Triangles of the level of detail drawn: near, then far once showLevel has picked it. */
     triangles: number;
+    nearTriangles: number;
+    farTriangles: number;
     /** GPU bytes bound, for the cache budget. */
     bytes: number;
     /** Drawn under its dissolving leaves this pass: hidden, see setUnder. */
@@ -77,23 +89,30 @@ export function buildPowerMeshes(
     group.updateMatrix();
     group.matrixAutoUpdate = false;
     const geo = buildPowerGeometry(tile);
-    const set: PowerMeshSet = { group, tile, triangles: 0, bytes: 0 };
-    if (geo.positions.length > 0) {
+    const set: PowerMeshSet = { group, tile, triangles: 0, nearTriangles: 0, farTriangles: 0, bytes: 0 };
+    const mastMesh = (m: Pick<PowerGeometry, 'positions' | 'normals' | 'tones'>): THREE.Mesh => {
         const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(geo.positions, 3));
-        g.setAttribute('normal', new THREE.BufferAttribute(geo.normals, 3));
-        g.setAttribute('tone', new THREE.BufferAttribute(geo.tones, 1));
+        g.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+        g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
+        g.setAttribute('tone', new THREE.BufferAttribute(m.tones, 1));
         // No colour of its own: the tone always (an unbound rawColor reads black).
-        g.setAttribute('rawColor', new THREE.BufferAttribute(new Uint8Array(geo.tones.length * 4), 4, true));
+        g.setAttribute('rawColor', new THREE.BufferAttribute(new Uint8Array(m.tones.length * 4), 4, true));
         const mesh = new THREE.Mesh(g, mastMaterial);
         mesh.matrixAutoUpdate = false;
         if (onBeforeRender) {
             mesh.onBeforeRender = onBeforeRender;
         }
         group.add(mesh);
-        set.masts = mesh;
-        set.triangles = geo.positions.length / 9;
-        set.bytes += geo.positions.byteLength + geo.normals.byteLength + geo.tones.byteLength * 5;
+        set.bytes += m.positions.byteLength + m.normals.byteLength + m.tones.byteLength * 5;
+        return mesh;
+    };
+    if (geo.positions.length > 0) {
+        set.masts = mastMesh(geo);
+        set.nearTriangles = set.triangles = geo.positions.length / 9;
+        const far = buildMastGeometry(tile, true);
+        set.mastsFar = mastMesh(far);
+        set.mastsFar.visible = false;
+        set.farTriangles = far.positions.length / 9;
     }
     if (geo.wires.length > 0) {
         const g = new THREE.BufferGeometry();
@@ -270,6 +289,7 @@ export class PowerMeshes {
             this.groups.delete(set);
             this.sink?.({ add: [], remove: [keyOf(set.tile)] });
             set.masts?.geometry.dispose();
+            set.mastsFar?.geometry.dispose();
             set.wires?.geometry.dispose();
             set.group.clear();
         }
@@ -297,8 +317,12 @@ export class PowerMeshes {
             return;
         }
         const tile = meshes.group;
-        if (set.masts) {
-            set.masts.visible = nearDistanceInTile(set.masts, tile, eye) * pixelAngle <= MAST_HIDE_PIXEL_M;
+        if (set.masts && set.mastsFar) {
+            const px = nearDistanceInTile(set.masts, tile, eye) * pixelAngle;
+            const far = px > MAST_FAR_PIXEL_M;
+            set.masts.visible = !far;
+            set.mastsFar.visible = far && px <= MAST_HIDE_PIXEL_M;
+            set.triangles = far ? set.farTriangles : set.nearTriangles;
         }
         if (set.wires) {
             set.wires.visible = nearDistanceInTile(set.wires as unknown as THREE.Mesh, tile, eye) * pixelAngle <= WIRE_HIDE_PIXEL_M;
