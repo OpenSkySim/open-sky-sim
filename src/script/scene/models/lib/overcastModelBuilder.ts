@@ -215,8 +215,12 @@ ${COMMON_PARS}
       return;
     }
 
-    // Interleaved gradient noise: a per-pixel start offset against banding.
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    // A per-pixel start offset against banding. White noise, not interleaved
+    // gradient noise: that one's diagonal structure came through thin cloud
+    // seen edge-on and the stipple turned it into stripes.
+    vec3 jp = fract(vec3(gl_FragCoord.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    jp += dot(jp, jp.yzx + 33.33);
+    float jitter = fract((jp.x + jp.y) * jp.z);
     float cosTheta = dot(dir, uSun);
     float phase = mix(henyeyGreenstein(cosTheta, 0.6), henyeyGreenstein(cosTheta, -0.25), 0.3) * 4.0 * PI;
     phase = mix(1.0, phase, 0.6);
@@ -467,23 +471,28 @@ ${COMMON_PARS}
     vec2 pos = (gl_FragCoord.xy - uViewport.xy) / uViewport.zw * uLowSize - 0.5;
     vec2 base = floor(pos);
     vec2 f = pos - base;
+    // A 4x4-texel tent over the low-resolution clouds, each tap weighted by
+    // how close its depth is to this pixel's. The wide tent evens out the
+    // march's per-pixel jitter, which cut sharp by the stipple gave ragged,
+    // splattered clouds; the depth weight keeps clouds stopping at ridges.
     vec4 sum = vec4(0.0);
     float total = 0.0;
     vec4 nearest = vec4(0.0);
     float nearestDiff = 1e30;
-    for (int j = 0; j < 2; j++) {
-      for (int i = 0; i < 2; i++) {
-        vec2 o = vec2(float(i), float(j));
-        vec2 texel = clamp(base + o, vec2(0.0), uLowSize - 1.0);
+    for (int j = -1; j < 3; j++) {
+      for (int i = -1; i < 3; i++) {
+        vec2 o = base + vec2(float(i), float(j));
+        vec2 texel = clamp(o, vec2(0.0), uLowSize - 1.0);
         vec4 c = texture2D(uClouds, (texel + 0.5) / uLowSize);
         // Relative depth difference: sky against a ridge is huge, two points
         // of the same slope are not.
         float diff = abs(lowDepth(texel) - here) / max(here, 1.0);
-        float bilinear = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
-        float w = bilinear / (diff * 50.0 + 1e-3);
+        vec2 d = abs(o - pos);
+        float tent = max(0.0, 2.0 - d.x) * max(0.0, 2.0 - d.y);
+        float w = tent / (diff * 50.0 + 1e-3);
         sum += c * w;
         total += w;
-        if (diff < nearestDiff) {
+        if (tent > 0.0 && diff < nearestDiff) {
           nearestDiff = diff;
           nearest = c;
         }
