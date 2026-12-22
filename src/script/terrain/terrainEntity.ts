@@ -425,6 +425,19 @@ export class TerrainEntity implements Entity {
         this.power.setColliderSink(sink);
     }
 
+    /** Building walls within `radiusM` of `p`, in plan (BuildingMeshes.wallSegmentsNear). */
+    wallSegmentsNear(p: THREE.Vector3, radiusM: number): Float32Array {
+        return this.buildings.wallSegmentsNear(p, radiusM);
+    }
+
+    /** Drawn road pieces within `radiusM` of `p` (RoadStrokes.roadSegmentsNear). */
+    roadSegmentsNear(p: THREE.Vector3, radiusM: number): Float32Array {
+        return this.roads.roadSegmentsNear(p, radiusM, key => {
+            const node = this.drawnByKey.get(key);
+            return node !== undefined && !node.under;
+        });
+    }
+
     /** Switch which roads are drawn: a visibility flip on what is attached, no re-stream. */
     setRoads(mode: RoadsMode): void {
         this.roads.setMode(mode);

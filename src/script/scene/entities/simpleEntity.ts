@@ -24,7 +24,7 @@ export class SimpleEntity implements Entity {
         this.lodHelper = new LODHelper(model, lodBias);
     }
 
-    private obj: THREE.Object3D = new THREE.Object3D();
+    protected obj: THREE.Object3D = new THREE.Object3D();
 
     set position(p: THREE.Vector3) {
         this.obj.position.copy(p);

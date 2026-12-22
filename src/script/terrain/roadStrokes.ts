@@ -476,6 +476,75 @@ export class RoadStrokes {
     }
 
     /** Whether the bake wrote a sidecar for this tile. */
+    /**
+     * The drawn roads (major and minor, not rail) within `radiusM` of `p`,
+     * as straight pieces: six floats each, start x y z then end x y z, scene
+     * frame. A walk over the resident full-detail strokes: for a key press,
+     * not for every frame. `drawn` says which tiles ("z/x/y") are on screen:
+     * a coarser tile kept resident under them has its own copy of the same
+     * streets on its coarser land, metres off the one drawn.
+     */
+    roadSegmentsNear(p: THREE.Vector3, radiusM: number, drawn?: (key: string) => boolean): Float32Array {
+        const out: number[] = [];
+        const a = new THREE.Vector3();
+        const b = new THREE.Vector3();
+        const c = new THREE.Vector3();
+        const sphere = new THREE.Sphere();
+        const world = new THREE.Matrix4();
+        const local = new THREE.Matrix4();
+        const r2 = radiusM * radiusM;
+        const near = (v: THREE.Vector3) => (v.x - p.x) ** 2 + (v.z - p.z) ** 2 <= r2;
+        for (const roads of this.attached) {
+            if (roads.under === true
+                || (drawn !== undefined && !drawn(roads.group.name.slice('roads:'.length)))) {
+                continue;
+            }
+            for (const mesh of [roads.major, roads.minor]) {
+                if (mesh === undefined) {
+                    continue;
+                }
+                // The full-detail geometry: the one drawn may be a coarser
+                // level (roadLod.ts) that leaves out the street nearby.
+                const kind = roads.lod?.kinds.find(k => k.mesh === mesh);
+                const geometry = kind?.geometries.values().next().value ?? mesh.geometry;
+                const pos = geometry.getAttribute('position');
+                const index = geometry.getIndex();
+                if (pos === undefined || index === null) {
+                    continue;
+                }
+                // Tile groups keep no matrix of their own (it is set at draw
+                // time), so compose the chain from its transforms.
+                world.identity();
+                for (let o: THREE.Object3D | null = mesh; o !== null; o = o.parent) {
+                    local.compose(o.position, o.quaternion, o.scale);
+                    world.premultiply(local);
+                }
+                if (geometry.boundingSphere === null) {
+                    geometry.computeBoundingSphere();
+                }
+                sphere.copy(geometry.boundingSphere!).applyMatrix4(world);
+                if (sphere.distanceToPoint(p) > radiusM) {
+                    continue;
+                }
+                for (let i = 0; i + 2 < index.count; i += 3) {
+                    a.fromBufferAttribute(pos, index.getX(i)).applyMatrix4(world);
+                    b.fromBufferAttribute(pos, index.getX(i + 1)).applyMatrix4(world);
+                    c.fromBufferAttribute(pos, index.getX(i + 2)).applyMatrix4(world);
+                    // Strokes are centrelines widened in the shader: a
+                    // triangle's corners sit in pairs on the line, so its
+                    // non-zero edges are the road's own pieces.
+                    for (const [u, v] of [[a, b], [b, c], [c, a]] as const) {
+                        if ((v.x - u.x) ** 2 + (v.z - u.z) ** 2 < 1e-6 || (!near(u) && !near(v))) {
+                            continue;
+                        }
+                        out.push(u.x, u.y, u.z, v.x, v.y, v.z);
+                    }
+                }
+            }
+        }
+        return new Float32Array(out);
+    }
+
     has(id: TileKey): boolean {
         if (id.z < this.minZoom || id.z > this.maxZoom) {
             return false;

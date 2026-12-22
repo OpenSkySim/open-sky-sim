@@ -113,6 +113,9 @@ import { buildSurfaceExclusion } from '../terrain/surfaceExclusion';
 import { SceneryField, SceneryFieldSettings } from '../scene/entities/sceneryField';
 import { CLOUD_SCALE } from '../scene/models/lib/cloudModelBuilder';
 import { SimpleEntity } from '../scene/entities/simpleEntity';
+import { PARKED_CAR_MODEL_URL, ParkedCarEntity, parkedCarSpots } from '../scene/airfield/airfieldCars';
+import { nearestSegment } from '../scene/entities/roadSnap';
+import { PlayerCarEntity } from '../scene/entities/playerCar';
 import { StaticSceneryEntity } from '../scene/entities/staticScenery';
 import { ENTITY_TAGS, Entity } from '../scene/entity';
 import { SceneMaterialManager } from "../scene/materials/materials";
@@ -504,6 +507,20 @@ const KUZ_HULL = perCarrier({
 const KUZ_DECK_MID_X = (KUZ_HULL.minX + KUZ_HULL.maxX) * 0.5;
 /** Approximate flat-deck height for approach altitude planning (m). */
 const CARRIER_DECK_Y = 14;
+/** Shift+F7: how far from the view point a street may be to take the car (m). */
+const SPAWN_CAR_ROAD_REACH_M = 300;
+/** At the wheel: how far round the car its road pieces reach, and how far it goes before they are taken again (m). */
+const DRIVE_ROADS_RADIUS_M = 2000;
+const DRIVE_ROADS_REFRESH_M = 800;
+/** Building walls the driven car collides with: this far round it (m), fetched again after this far (m) or this long (ms). */
+const DRIVE_WALLS_RADIUS_M = 150;
+const DRIVE_WALLS_REFRESH_M = 60;
+const DRIVE_WALLS_REFRESH_MS = 2000;
+/** The chase camera: behind the car, above it (m), and how quickly it follows (1/s). */
+const DRIVE_CAM_BEHIND_M = 9;
+const DRIVE_CAM_ABOVE_M = 3.2;
+const DRIVE_CAM_FOLLOW_PER_S = 5;
+
 /** F7 tower: how far beside the runway edge it stands, and how high (m). */
 const TOWER_RUNWAY_OFFSET_M = 250;
 const TOWER_HEIGHT_M = 25;
@@ -1883,6 +1900,22 @@ export class Game {
     private coverTooltipClient = { x: 0, y: 0 };
     private coverTooltipNdc = new THREE.Vector2();
     private coverTooltipRaycaster = new THREE.Raycaster();
+    private readonly spawnCarRaycaster = new THREE.Raycaster();
+    /** The car the player is driving (Shift+F7), undefined when not at a wheel. */
+    private drivenCar: PlayerCarEntity | undefined;
+    private readonly heldDriveKeys = new Set<string>();
+    /** Where the car's road pieces were last taken round. */
+    private readonly driveRoadsAt = new THREE.Vector3();
+    /** Where and when the driven car last took the building walls round it. */
+    private readonly driveWallsAt = new THREE.Vector3();
+    private driveWallsTime = 0;
+    /** Airfield buildings' boxes (their collider pads): walls for the car too. */
+    private buildingPads: SurfacePadCollider[] = [];
+    /** The chase camera's place, eased after the car. */
+    private readonly driveCam = new THREE.Vector3();
+    private readonly _driveCamWant = new THREE.Vector3();
+    private driveCamReady = false;
+    private driveCamAt = 0;
 
     private onCoverTooltipMove(event: MouseEvent): void {
         this.coverTooltipMoveAt = performance.now();
@@ -4154,6 +4187,7 @@ export class Game {
                 && (this.viewYaw !== 0 || this.viewPitch !== 0 || this.viewZoom !== 1)) {
                 this.orbitCameraAroundAircraft();
             }
+            this.placeDriveCamera();
             this.applyCameraBlend();
             this.playerCamera.update();
             this.applyAltitudeCameraFar();
@@ -4865,6 +4899,42 @@ export class Game {
     }
 
     private setupControls() {
+        // Ctrl+arrows swing the camera like the numpad's 4/6/8/2 (keyboards
+        // without a numpad): re-sent as those keys, so every view treats them alike.
+        const CTRL_ARROW_TO_NUMPAD: Record<string, { code: string, key: string }> = {
+            ArrowLeft: { code: 'Numpad4', key: '4' },
+            ArrowRight: { code: 'Numpad6', key: '6' },
+            ArrowUp: { code: 'Numpad8', key: '8' },
+            ArrowDown: { code: 'Numpad2', key: '2' },
+        };
+        const swingArrows = new Map<string, { code: string, key: string }>();
+        const resend = (type: 'keydown' | 'keyup', original: KeyboardEvent, to: { code: string, key: string }) => {
+            original.preventDefault();
+            original.stopImmediatePropagation();
+            document.dispatchEvent(new KeyboardEvent(type, {
+                code: to.code, key: to.key, location: KeyboardEvent.DOM_KEY_LOCATION_NUMPAD,
+                repeat: original.repeat, bubbles: true, cancelable: true,
+            }));
+        };
+        window.addEventListener('keydown', (event: KeyboardEvent) => {
+            const target = event.target;
+            if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+                return;
+            }
+            const to = swingArrows.get(event.code)
+                ?? (event.ctrlKey && !event.altKey && !event.metaKey ? CTRL_ARROW_TO_NUMPAD[event.code] : undefined);
+            if (!to) return;
+            swingArrows.set(event.code, to);
+            resend('keydown', event, to);
+        }, true);
+        window.addEventListener('keyup', (event: KeyboardEvent) => {
+            const to = swingArrows.get(event.code);
+            if (!to) return;
+            swingArrows.delete(event.code);
+            resend('keyup', event, to);
+        }, true);
+        window.addEventListener('blur', () => swingArrows.clear());
+
         document.addEventListener('keydown', (event: KeyboardEvent) => {
             if (isOverlayKeyEvent(event)) {
                 return;
@@ -4900,6 +4970,20 @@ export class Game {
                 if (!event.repeat) {
                     this.openTerrainView();
                 }
+                return;
+            }
+            if (event.code === 'F7' && event.shiftKey) {
+                event.preventDefault();
+                if (!event.repeat) {
+                    if (this.drivenCar) this.endDriving();
+                    else this.spawnCarAtView();
+                }
+                return;
+            }
+            if (this.drivenCar && (ON_FOOT_KEYS.has(event.code) || event.code === 'Space')) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.heldDriveKeys.add(event.code);
                 return;
             }
             if (event.code === 'F4' && event.shiftKey) {
@@ -4945,42 +5029,6 @@ export class Game {
                 }
                 return;
             }
-        // Ctrl+arrows swing the camera like the numpad's 4/6/8/2 (keyboards
-        // without a numpad): re-sent as those keys, so every view treats them alike.
-        const CTRL_ARROW_TO_NUMPAD: Record<string, { code: string, key: string }> = {
-            ArrowLeft: { code: 'Numpad4', key: '4' },
-            ArrowRight: { code: 'Numpad6', key: '6' },
-            ArrowUp: { code: 'Numpad8', key: '8' },
-            ArrowDown: { code: 'Numpad2', key: '2' },
-        };
-        const swingArrows = new Map<string, { code: string, key: string }>();
-        const resend = (type: 'keydown' | 'keyup', original: KeyboardEvent, to: { code: string, key: string }) => {
-            original.preventDefault();
-            original.stopImmediatePropagation();
-            document.dispatchEvent(new KeyboardEvent(type, {
-                code: to.code, key: to.key, location: KeyboardEvent.DOM_KEY_LOCATION_NUMPAD,
-                repeat: original.repeat, bubbles: true, cancelable: true,
-            }));
-        };
-        window.addEventListener('keydown', (event: KeyboardEvent) => {
-            const target = event.target;
-            if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
-                return;
-            }
-            const to = swingArrows.get(event.code)
-                ?? (event.ctrlKey && !event.altKey && !event.metaKey ? CTRL_ARROW_TO_NUMPAD[event.code] : undefined);
-            if (!to) return;
-            swingArrows.set(event.code, to);
-            resend('keydown', event, to);
-        }, true);
-        window.addEventListener('keyup', (event: KeyboardEvent) => {
-            const to = swingArrows.get(event.code);
-            if (!to) return;
-            swingArrows.delete(event.code);
-            resend('keyup', event, to);
-        }, true);
-        window.addEventListener('blur', () => swingArrows.clear());
-
             if (this.state !== GameState.PLAYER) {
                 return;
             }
@@ -5166,10 +5214,12 @@ export class Game {
             this.heldOrbitKeys.delete(event.code);
             this.heldFixedCameraKeys.delete(event.code);
             this.heldWalkKeys.delete(event.code);
+            this.heldDriveKeys.delete(event.code);
         });
 
         window.addEventListener('blur', () => {
             this.heldWalkKeys.clear();
+            this.heldDriveKeys.clear();
             this.heldOrbitKeys.clear();
             this.heldFixedCameraKeys.clear();
             this.clearShowcasePickingState();
@@ -7875,6 +7925,7 @@ export class Game {
             landuseReveal: this.configService.landuseReveal,
             triangleBudget: this.configService.triangleBudget,
             farTileTextures: this.configService.farTileTextures,
+            adaptiveDetail: this.configService.adaptiveDetail,
             buildings: this.configService.buildings,
             roads: this.configService.roads,
             treeDensity: this.configService.treeDensity,
@@ -7976,7 +8027,6 @@ export class Game {
                 'osmSkiJump', collider.length, collider.height, collider.halfWidth * 2,
             ).build(this.materials));
             ramp.position.set(collider.originX, collider.originY, collider.originZ);
-            adaptiveDetail: this.configService.adaptiveDetail,
             ramp.quaternion.setFromAxisAngle(UP, collider.heading);
             scene.add(ramp);
             if (!source.runUpFound) {
@@ -8003,6 +8053,7 @@ export class Game {
             this.addRunwayPad(runway);
         }
         this.osmBuildings = [];
+        this.buildingPads = [];
         // The rest - pavement, buildings, the target - only near the spawn;
         // the others stream in as the aircraft comes within range.
         const centre = this.activeRunway?.center;
@@ -8110,6 +8161,183 @@ export class Game {
                 built.solidPavement, built.origin, AIRFIELD_SURFACE_EPS_M));
         }
         this.addBuildingColliders(airfield);
+        this.addParkedCars(airfield);
+    }
+
+    /** At the wheel: the aircraft held where it is, the camera behind the car. */
+    private beginDriving(car: PlayerCarEntity, roadsAt: THREE.Vector3): void {
+        this.drivenCar = car;
+        (globalThis as Record<string, unknown>).__drivenCar = car;
+        this.driveRoadsAt.copy(roadsAt);
+        this.driveWallsTime = -Infinity;
+        this.heldDriveKeys.clear();
+        this.driveCamReady = false;
+        if (this.state === GameState.PLAYER) {
+            this.player.setSimulationPaused(true);
+            if (this.view !== PlayerViewState.EXTERIOR_BEHIND) {
+                this.setExteriorView(PlayerViewState.EXTERIOR_BEHIND);
+            }
+        }
+        this.showOnFootHint('W S: gas / brake / reverse   A D: steer   Space: handbrake   Shift+F7: get out', 8);
+    }
+
+    /** Building walls within DRIVE_WALLS_RADIUS_M of `p`: the terrain's, then the airfields' boxes. */
+    private driveWallsNear(p: THREE.Vector3): Float32Array {
+        const terrain = this.planetTerrain.wallSegmentsNear(p, DRIVE_WALLS_RADIUS_M);
+        const boxes: number[] = [];
+        for (const pad of this.buildingPads) {
+            const reach = DRIVE_WALLS_RADIUS_M + pad.halfLength + pad.halfWidth;
+            if ((pad.centerX - p.x) ** 2 + (pad.centerZ - p.z) ** 2 > reach * reach) continue;
+            const sh = Math.sin(pad.heading), ch = Math.cos(pad.heading);
+            const corner = (l: number, w: number): [number, number] =>
+                [pad.centerX + sh * l * pad.halfLength + ch * w * pad.halfWidth,
+                    pad.centerZ + ch * l * pad.halfLength - sh * w * pad.halfWidth];
+            const c = [corner(1, 1), corner(1, -1), corner(-1, -1), corner(-1, 1)];
+            const y = pad.surfaceY - 100; // a box's walls reach the ground, whatever its roof
+            for (let i = 0; i < 4; i++) {
+                const [ax, az] = c[i], [bx, bz] = c[(i + 1) % 4];
+                boxes.push(ax, y, az, bx, y, bz);
+            }
+        }
+        const out = new Float32Array(terrain.length + boxes.length);
+        out.set(terrain);
+        out.set(boxes, terrain.length);
+        return out;
+    }
+
+    /** Out of the car (Shift+F7): it stays parked where it stopped, the aircraft goes on. */
+    private endDriving(): void {
+        const car = this.drivenCar;
+        if (!car) return;
+        car.input.throttle = 0;
+        car.input.steer = 0;
+        car.input.handbrake = true;
+        car.state.speed = 0;
+        this.drivenCar = undefined;
+        this.heldDriveKeys.clear();
+        if (this.state === GameState.PLAYER) {
+            this.player.setSimulationPaused(false);
+        }
+        this.showOnFootHint('', 0);
+    }
+
+    /** Each frame at the wheel: the keys to the car, fresh roads ahead, the camera behind it. */
+    private placeDriveCamera(): void {
+        const car = this.drivenCar;
+        if (!car) return;
+        const held = (keys: Set<string>) => [...keys].some(k => this.heldDriveKeys.has(k));
+        car.input.throttle = (held(ON_FOOT_FORWARD_KEYS) ? 1 : 0) - (held(ON_FOOT_BACK_KEYS) ? 1 : 0);
+        car.input.steer = (held(ON_FOOT_RIGHT_KEYS) ? 1 : 0) - (held(ON_FOOT_LEFT_KEYS) ? 1 : 0);
+        car.input.handbrake = this.heldDriveKeys.has('Space');
+
+        const p = car.position;
+        if ((p.x - this.driveRoadsAt.x) ** 2 + (p.z - this.driveRoadsAt.z) ** 2 > DRIVE_ROADS_REFRESH_M ** 2) {
+            this.driveRoadsAt.copy(p);
+            car.setRoads(this.planetTerrain.roadSegmentsNear(p, DRIVE_ROADS_RADIUS_M));
+        }
+        // Walls nearer and fresher: buildings stream in as the car goes.
+        const wallsNow = performance.now();
+        if (wallsNow - this.driveWallsTime > DRIVE_WALLS_REFRESH_MS
+            || (p.x - this.driveWallsAt.x) ** 2 + (p.z - this.driveWallsAt.z) ** 2 > DRIVE_WALLS_REFRESH_M ** 2) {
+            this.driveWallsAt.copy(p);
+            this.driveWallsTime = wallsNow;
+            car.setWalls(this.driveWallsNear(p));
+        }
+
+        const h = car.state.heading;
+        const want = this._driveCamWant.set(
+            p.x - Math.sin(h) * DRIVE_CAM_BEHIND_M, p.y + DRIVE_CAM_ABOVE_M, p.z - Math.cos(h) * DRIVE_CAM_BEHIND_M);
+        const now = performance.now();
+        const dt = this.driveCamReady ? Math.min(0.1, (now - this.driveCamAt) / 1000) : 1;
+        this.driveCamAt = now;
+        if (!this.driveCamReady) {
+            this.driveCam.copy(want);
+            this.driveCamReady = true;
+        } else {
+            this.driveCam.lerp(want, 1 - Math.exp(-DRIVE_CAM_FOLLOW_PER_S * dt));
+        }
+        // Not inside a house: drawn in toward the car, short of a wall between.
+        const clear = car.clearTo(this.driveCam.x, this.driveCam.z, 0.5);
+        if (clear < 1) {
+            this.driveCam.x = p.x + (this.driveCam.x - p.x) * clear;
+            this.driveCam.z = p.z + (this.driveCam.z - p.z) * clear;
+        }
+        const ground = car.surfaceAt(this.driveCam.x, this.driveCam.z);
+        if (ground !== undefined) {
+            this.driveCam.y = Math.max(this.driveCam.y, ground + 1.5);
+        }
+        const camera = this.playerCamera.main;
+        camera.position.copy(this.driveCam);
+        camera.up.copy(UP);
+        camera.lookAt(p.x, p.y + 1.2, p.z);
+        this.showOnFootHint(`${car.kmh.toFixed(0)} km/h`, 1);
+    }
+
+    /**
+     * Shift+F7: a car on the street nearest to where the middle of the view
+     * meets the ground (or on the ground there, with no street within
+     * SPAWN_CAR_ROAD_REACH_M), and the player at its wheel (playerCar.ts).
+     */
+    private spawnCarAtView(): void {
+        const camera = this.playerCamera.main;
+        this.spawnCarRaycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+        const { origin, direction } = this.spawnCarRaycaster.ray;
+        const terrain = this.planetTerrain;
+        const below = (t: number) => {
+            const h = terrain.heightAtWorld(origin.x + direction.x * t, origin.z + direction.z * t);
+            return Number.isFinite(h) && origin.y + direction.y * t < h;
+        };
+        let lo = 0;
+        let hi = -1;
+        for (let t = 2; t <= 20_000; t += Math.max(2, t * 0.02)) {
+            if (below(t)) {
+                hi = t;
+                break;
+            }
+            lo = t;
+        }
+        if (hi < 0) {
+            console.info('spawn car: the view does not meet the ground');
+            return;
+        }
+        for (let i = 0; i < 20; i++) {
+            const mid = (lo + hi) / 2;
+            if (below(mid)) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        const hit = origin.clone().addScaledVector(direction, hi);
+        const segments = terrain.roadSegmentsNear(hit, DRIVE_ROADS_RADIUS_M);
+        const look = new THREE.Vector3(direction.x, 0, direction.z).normalize();
+        const road = nearestSegment(segments, hit.x, hit.z, look.x, look.z, SPAWN_CAR_ROAD_REACH_M)
+            ?? nearestSegment(segments, hit.x, hit.z, -look.z, look.x, SPAWN_CAR_ROAD_REACH_M);
+        // On the street when there is one near, else where the view meets the ground.
+        const x = road?.x ?? hit.x;
+        const z = road?.z ?? hit.z;
+        const heading = road ? Math.atan2(road.dx, road.dz) : Math.atan2(look.x, look.z);
+        const car = new PlayerCarEntity(this.models.getModel(PARKED_CAR_MODEL_URL), x, z, heading,
+            (gx, gz) => terrain.drawnHeightAtWorld(gx, gz) ?? terrain.heightAtWorld(gx, gz), segments);
+        this.scene.add(car);
+        this.beginDriving(car, hit);
+    }
+
+    /** A few cars parked beside the field's terminals and hangars (airfieldCars.ts). */
+    private addParkedCars(airfield: Airfield): void {
+        for (const spot of parkedCarSpots(airfield.buildings)) {
+            const p = sceneFromEnu(ecefToEnu(this.planetTerrain.basis, geodeticToEcef(spot.lat, spot.lon, 0)));
+            const groundY = this.planetTerrain.heightAtWorld(p.x, p.z);
+            if (!Number.isFinite(groundY)) {
+                continue;
+            }
+            // Its own copy each: one mesh can hang in only one car's render group.
+            const car = new ParkedCarEntity(this.models.getModel(PARKED_CAR_MODEL_URL), SceneLayers.EntityFlats, SceneLayers.EntityVolumes);
+            car.position.set(p.x, groundY, p.z);
+            // Bearings turn clockwise seen from above, a +y rotation the other way.
+            car.quaternion.setFromAxisAngle(UP, -spot.headingDeg * Math.PI / 180);
+            this.scene.add(car);
+        }
     }
 
     /**
@@ -9364,6 +9592,7 @@ export class Game {
             }
             this.surfacePads.push(collider.pad);
             this.osmBuildings.push(collider.obstacle);
+            this.buildingPads.push(collider.pad);
             pads.push(collider.pad);
             const o = collider.obstacle;
             obstacles.push({
