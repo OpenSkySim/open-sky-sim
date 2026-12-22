@@ -173,7 +173,7 @@ ${HAZE_PARS_FRAGMENT}
   float shadeAt(vec3 p) { return columnShade(clusterHeight() - (heightOf(p) - uBase)); }
 
   vec3 baseColour(vec3 p) {
-    return skyAmbient() * mix(0.62, 0.74, n3((p - uAnchor) / 400.0 + vec3(0.4, 6.6, 2.8)));
+    return skyAmbient() * mix(0.42, 0.52, n3((p - uAnchor) / 400.0 + vec3(0.4, 6.6, 2.8)));
   }
 `;
 
@@ -270,7 +270,12 @@ ${COMMON_PARS}
       float toBase = 1.0 - smoothstep(0.0, 450.0, above);
       if (toBase > 0.0) col = mix(col, baseColour(hit), toBase * toBase * (3.0 - 2.0 * toBase));
     }
-    col *= shadeAt(hit);
+    // The cloud above dims what faces down; the sides take the sun straight
+    // in. Weighted by the whole cloud's facing, not the ball's: per ball it
+    // left single dark balls in a lit cloud.
+    vec3 cloudN = normalize((hit - vCluster.xyz) * vec3(1.0, 1.5, 1.0));
+    float downward = base ? 1.0 : smoothstep(0.25, -0.55, cloudN.y);
+    col *= mix(1.0, shadeAt(hit), downward);
     cloudColour = vec4(applyHaze(col, hit - camScene(), 0.0), edgeAlpha);
   }
 `;
@@ -302,7 +307,7 @@ ${COMMON_PARS}
     vec3 col = mix(skyAmbient() * 0.72, uSunColour * 0.8 + skyAmbient() * 0.3, lambert);
     float toBase = 1.0 - smoothstep(0.0, 450.0, heightOf(p) - uBase);
     col = mix(col, baseColour(p), toBase);
-    col *= shadeAt(p);
+    col *= mix(1.0, shadeAt(p), smoothstep(0.25, -0.55, nc.y));
     cloudColour = vec4(applyHaze(col, p - camScene(), 0.0), edgeAlpha);
   }
 `;
