@@ -35,6 +35,8 @@ import { TileStore } from './tileStore';
 import { TileKey } from './tiling';
 import { sphereInTile } from './tileFrameBounds';
 import { LeafZoomOf, leafZoomOf } from './leafZoom';
+import { BUILDING_TONES } from './buildingTones';
+import { PaletteCategory } from '../config/palettes/palette';
 
 /** Decoded sidecars kept; a bound tile no longer needs its record bytes. */
 const BUILDING_CACHE_BYTES = 24 * 1024 * 1024;
@@ -117,6 +119,13 @@ class Soup {
     nrm = new Int8Array(9 * 1024);
     tone = new Uint8Array(3 * 1024);
     raw = new Uint8Array(12 * 1024);
+    /**
+     * Per vertex: along the wall from its start and above the base (decimetres),
+     * the building's seed (+16384 on brick; -1: no facade) and the wall's length
+     * (decimetres); then the wall's top, the eaves (decimetres).
+     */
+    facade = new Int16Array(12 * 1024);
+    facadeTop = new Int16Array(3 * 1024);
     tris = 0;
 
     private grow(): void {
@@ -132,16 +141,31 @@ class Soup {
         const raw = new Uint8Array(this.raw.length * 2);
         raw.set(this.raw);
         this.raw = raw;
+        const facade = new Int16Array(this.facade.length * 2);
+        facade.set(this.facade);
+        this.facade = facade;
+        const facadeTop = new Int16Array(this.facadeTop.length * 2);
+        facadeTop.set(this.facadeTop);
+        this.facadeTop = facadeTop;
     }
 
     /** `rgb` is 0xRRGGBB, or negative for none. */
-    push(p: ArrayLike<number>, n: readonly [number, number, number], tone: number, rgb: number): void {
+    push(
+        p: ArrayLike<number>, n: readonly [number, number, number], tone: number, rgb: number,
+        facade: ArrayLike<number>, facadeTop: number,
+    ): void {
         if ((this.tris + 1) * 9 > this.pos.length) {
             this.grow();
         }
         const o = this.tris * 9;
         for (let k = 0; k < 9; k++) {
             this.pos[o + k] = p[k];
+        }
+        for (let k = 0; k < 12; k++) {
+            this.facade[this.tris * 12 + k] = facade[k];
+        }
+        for (let v = 0; v < 3; v++) {
+            this.facadeTop[this.tris * 3 + v] = facadeTop;
         }
         for (let v = 0; v < 3; v++) {
             this.nrm[o + v * 3] = Math.round(n[0] * 127);
@@ -180,11 +204,50 @@ function extrude(job: PendingBuild, to: number): void {
     const { tile, soup } = job;
     const { a, b, up } = tile.frame;
     const p = new Float64Array(9);
+    const facade = new Int16Array(12);
+    const along = new Float64Array(3);
     let tone = 0;
+    // The walls of the building being extruded that get a door: a point on
+    // each (its middle) and its direction.
+    const doors: Array<[number, number, number, number]> = [];
+    const isDoorWall = (q: ArrayLike<number>, tu: number, tw: number, start: number, end: number): boolean => {
+        for (const [mu, mw, du, dw] of doors) {
+            if (Math.abs(du * tu + dw * tw) < 0.999) {
+                continue; // not parallel
+            }
+            // On the wall's line, and within this piece of it.
+            const off = (mu - q[0]) * -tw + (mw - q[1]) * tu;
+            const at = mu * tu + mw * tw;
+            if (Math.abs(off) < 0.3 && at > start && at < end) {
+                return true;
+            }
+        }
+        return false;
+    };
     const emit = (
         q: ArrayLike<number>, n: readonly [number, number, number], roof: boolean, roofTone: number, wallTone: number,
-        roofRgb: number,
+        roofRgb: number, baseM: number, eaveM: number, seed: number, brick: boolean,
     ) => {
+        // Windows and doors (constantFP): walls only; the shader keeps them
+        // under the eaves, so a gable end gets them in its lower part.
+        const plain = roof || Math.abs(n[2]) > 0.1;
+        const len = Math.hypot(n[0], n[1]) || 1;
+        const tu = -n[1] / len, tw = n[0] / len;
+        // Measured from the wall's own start, so windows fit between its corners.
+        for (let v = 0; v < 3; v++) {
+            along[v] = q[v * 3] * tu + q[v * 3 + 1] * tw;
+        }
+        const start = Math.min(along[0], along[1], along[2]);
+        const length = Math.max(along[0], along[1], along[2]) - start;
+        for (let v = 0; v < 3; v++) {
+            facade[v * 4] = clampInt16(Math.round((along[v] - start) * 10));
+            facade[v * 4 + 1] = clampInt16(Math.round((q[v * 3 + 2] - baseM) * 10));
+            facade[v * 4 + 2] = plain ? -1 : (seed & 0x3fff) + (brick ? 16384 : 0);
+            facade[v * 4 + 3] = clampInt16(Math.round(length * 10));
+        }
+        // Negative: this wall has the building's door (or one of them).
+        const door = !plain && isDoorWall(q, tu, tw, start, start + length);
+        const top = clampInt16(Math.round((eaveM - baseM) * 10)) * (door ? -1 : 1);
         for (let v = 0; v < 3; v++) {
             const u = q[v * 3], w = q[v * 3 + 1], h = q[v * 3 + 2];
             p[v * 3] = u * a[0] + w * b[0] + h * up[0];
@@ -195,7 +258,7 @@ function extrude(job: PendingBuild, to: number): void {
         const ny = n[0] * a[1] + n[1] * b[1] + n[2] * up[1];
         const nz = n[0] * a[2] + n[1] * b[2] + n[2] * up[2];
         tone = roof ? roofTone : wallTone;
-        soup.push(p, [nx, ny, nz], tone, roof ? roofRgb : -1);
+        soup.push(p, [nx, ny, nz], tone, roof ? roofRgb : -1, facade, top);
     };
     for (let i = job.next; i < to; i++) {
         const bld = tile.buildings[i];
@@ -206,11 +269,27 @@ function extrude(job: PendingBuild, to: number): void {
             area += (outer[j][0] - outer[k][0]) * (outer[j][1] + outer[k][1]);
         }
         job.prominence[i] = buildingProminence(Math.abs(area / 2), bld.ridgeM - bld.baseM);
+        // Doors: a house has one, on its longest wall; a big building
+        // (over 200 m²) two or three, on its longest walls.
+        const edges: Array<[number, number, number, number, number]> = [];
+        for (let k = 0; k < outer.length; k++) {
+            const p0 = outer[k], p1 = outer[(k + 1) % outer.length];
+            const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+            if (len >= 2.5) {
+                edges.push([len, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len]);
+            }
+        }
+        edges.sort((x, y) => y[0] - x[0]);
+        const doorCount = Math.abs(area / 2) < 200 ? 1 : 2 + ((i * 2654435761) >>> 31);
+        doors.length = 0;
+        for (const [, mu, mw, du, dw] of edges.slice(0, doorCount)) {
+            doors.push([mu, mw, du, dw]);
+        }
         buildingTriangles({
             rings, baseM: bld.baseM, eaveM: bld.eaveM, ridgeM: bld.ridgeM, form: bld.form,
             ridgeAngle: bld.ridgeAngle, noWalls: (bld.flags & PBH_FLAG_NO_WALLS) !== 0,
         }, (q, n, roof) => emit(q, n, roof, bld.roofTone, bld.wallTone,
-            (bld.flags & PBH_FLAG_ROOF_RGB) !== 0 ? bld.roofRgb : -1));
+            (bld.flags & PBH_FLAG_ROOF_RGB) !== 0 ? bld.roofRgb : -1, bld.baseM, bld.eaveM, i, BUILDING_TONES[bld.wallTone] === PaletteCategory.SCENERY_WALL_BRICK));
         job.prefix[i] = soup.tris;
     }
     job.next = to;
@@ -239,6 +318,55 @@ const patchSphere = new THREE.Sphere();
 
 function clampInt16(v: number): number {
     return Math.max(-32768, Math.min(32767, Math.round(v)));
+}
+
+/** Per building geometry, its walls in plan (wallsOf). Built once: the geometry never changes. */
+const wallCache = new WeakMap<THREE.BufferGeometry, Float32Array>();
+
+/**
+ * The upright triangles of `geometry` as lines in plan, six floats each,
+ * start x y z then end x y z (y the triangle's lowest), in its own frame.
+ * The tile frame is level up to the curve of a tile, so "upright" is read there.
+ */
+function wallsOf(geometry: THREE.BufferGeometry): Float32Array {
+    const cached = wallCache.get(geometry);
+    if (cached) {
+        return cached;
+    }
+    const pos = geometry.getAttribute('position');
+    const out: number[] = [];
+    const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const e1 = new THREE.Vector3();
+    const e2 = new THREE.Vector3();
+    for (let t = 0; pos !== undefined && t + 2 < pos.count; t += 3) {
+        for (let k = 0; k < 3; k++) {
+            v[k].fromBufferAttribute(pos, t + k);
+        }
+        // A wall stands upright: its normal is level.
+        e1.subVectors(v[1], v[0]);
+        e2.subVectors(v[2], v[0]);
+        e1.cross(e2);
+        const n = e1.length();
+        if (n < 1e-9 || Math.abs(e1.y) > 0.2 * n) {
+            continue;
+        }
+        // In plan the triangle is a line: its two corners furthest apart.
+        let best = -1, ia = 0, ib = 1;
+        for (const [i, j] of [[0, 1], [1, 2], [2, 0]] as const) {
+            const d = (v[i].x - v[j].x) ** 2 + (v[i].z - v[j].z) ** 2;
+            if (d > best) {
+                best = d; ia = i; ib = j;
+            }
+        }
+        if (best < 1e-4) {
+            continue;
+        }
+        const y = Math.min(v[0].y, v[1].y, v[2].y);
+        out.push(v[ia].x, y, v[ia].z, v[ib].x, y, v[ib].z);
+    }
+    const walls = new Float32Array(out);
+    wallCache.set(geometry, walls);
+    return walls;
 }
 
 export class BuildingMeshes {
@@ -457,6 +585,7 @@ export class BuildingMeshes {
             // Per vertex, its building's centre (whole metres) and prominence
             // (decimetres): the shader's own cut (prominenceCut).
             const site = new Int16Array(tris * 3 * 4);
+            const facade = new Int16Array(tris * 12), facadeTop = new Int16Array(tris * 3);
             const patchPrefix = new Uint32Array(list.length), patchProminence = new Float32Array(list.length);
             let at = 0;
             list.forEach((i, k) => {
@@ -465,6 +594,8 @@ export class BuildingMeshes {
                 nrm.set(soup.nrm.subarray(a * 9, b * 9), at * 9);
                 tone.set(soup.tone.subarray(a * 3, b * 3), at * 3);
                 raw.set(soup.raw.subarray(a * 12, b * 12), at * 12);
+                facade.set(soup.facade.subarray(a * 12, b * 12), at * 12);
+                facadeTop.set(soup.facadeTop.subarray(a * 3, b * 3), at * 3);
                 let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
                 for (let o = a * 9; o < b * 9; o += 3) {
                     const x = soup.pos[o], y = soup.pos[o + 1], z = soup.pos[o + 2];
@@ -490,6 +621,8 @@ export class BuildingMeshes {
             geometry.setAttribute('tone', new THREE.BufferAttribute(tone, 1));
             geometry.setAttribute('rawColor', new THREE.BufferAttribute(raw, 4, true));
             geometry.setAttribute('site', new THREE.BufferAttribute(site, 4, false));
+            geometry.setAttribute('facade', new THREE.BufferAttribute(facade, 4, false));
+            geometry.setAttribute('facadeTop', new THREE.BufferAttribute(facadeTop, 1, false));
             const mesh = new THREE.Mesh(geometry, this.material);
             // Culled by the budget pass (endFrame), against its own bounds.
             mesh.frustumCulled = false;
@@ -502,6 +635,56 @@ export class BuildingMeshes {
             patches.push({ mesh, prefix: patchPrefix, prominence: patchProminence, shown: tris, count: 0 });
         }
         return patches;
+    }
+
+    /**
+     * The walls of the built buildings within `radiusM` of `p`, as their
+     * footprint in plan: six floats each, start x y z then end x y z (y the
+     * lower of the two), scene frame. Every built building, whatever its
+     * draw range. A walk over the resident meshes: not for every frame.
+     */
+    wallSegmentsNear(p: THREE.Vector3, radiusM: number): Float32Array {
+        const out: number[] = [];
+        const a = new THREE.Vector3();
+        const b = new THREE.Vector3();
+        const local = new THREE.Vector3();
+        const sphere = new THREE.Sphere();
+        const world = new THREE.Matrix4();
+        const inverse = new THREE.Matrix4();
+        const part = new THREE.Matrix4();
+        for (const set of this.attached) {
+            for (const patch of set.patches) {
+                const mesh = patch.mesh;
+                // Tile groups keep no matrix of their own: compose the chain.
+                world.identity();
+                for (let o: THREE.Object3D | null = mesh; o !== null; o = o.parent) {
+                    part.compose(o.position, o.quaternion, o.scale);
+                    world.premultiply(part);
+                }
+                if (mesh.geometry.boundingSphere === null) {
+                    mesh.geometry.computeBoundingSphere();
+                }
+                sphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(world);
+                if (sphere.distanceToPoint(p) > radiusM) {
+                    continue;
+                }
+                const walls = wallsOf(mesh.geometry);
+                // Near in the mesh's own frame (scaled the same on every axis).
+                local.copy(p).applyMatrix4(inverse.copy(world).invert());
+                const r = radiusM / world.getMaxScaleOnAxis();
+                const r2 = r * r;
+                for (let i = 0; i + 5 < walls.length; i += 6) {
+                    if ((walls[i] - local.x) ** 2 + (walls[i + 2] - local.z) ** 2 > r2
+                        && (walls[i + 3] - local.x) ** 2 + (walls[i + 5] - local.z) ** 2 > r2) {
+                        continue;
+                    }
+                    a.set(walls[i], walls[i + 1], walls[i + 2]).applyMatrix4(world);
+                    b.set(walls[i + 3], walls[i + 4], walls[i + 5]).applyMatrix4(world);
+                    out.push(a.x, Math.min(a.y, b.y), a.z, b.x, Math.min(a.y, b.y), b.z);
+                }
+            }
+        }
+        return new Float32Array(out);
     }
 
     /** A tile is being released; drop its buildings. */

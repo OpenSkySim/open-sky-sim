@@ -82,6 +82,13 @@ export const ShadedVertProgram: string = `
   attribute vec4 site;
   uniform float uProminencePerM;
   uniform float uProminenceRangeM;
+  // Along the wall from its start and above the base, the building's seed
+  // (+16384 on brick, -1 on roofs and gables) and the wall's length; the
+  // eaves. Decimetres in, metres out: windows, doors and bricks in constantFP.
+  attribute vec4 facade;
+  attribute float facadeTop;
+  varying vec4 vFacade;
+  varying float vFacadeTop;
 #endif
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
@@ -96,6 +103,8 @@ ${LAMP_PARS_VERTEX}
       gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
       return;
     }
+    vFacade = vec4(facade.xy * 0.1, facade.z, facade.w * 0.1);
+    vFacadeTop = facadeTop * 0.1;
 #endif
 #ifdef VERTEX_TONES
     int toneIndex = int(tone + 0.5);
