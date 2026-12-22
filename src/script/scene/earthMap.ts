@@ -132,11 +132,18 @@ export function mergeWaterIntoAlpha(rgba: Uint8Array | Uint8ClampedArray, mask: 
     }
 }
 
+/** A fetch that came back with an error status. */
+class HttpError extends Error {
+    constructor(url: string, readonly status: number) {
+        super(`${url}: HTTP ${status}`);
+    }
+}
+
 /** An image's RGBA bytes, as stored: no colour conversion, no premultiplying. */
 async function decodeImage(url: string, width: number, height: number): Promise<Uint8ClampedArray> {
     const response = await fetch(url);
     if (!response.ok) {
-        throw new Error(`${url}: HTTP ${response.status}`);
+        throw new HttpError(url, response.status);
     }
     const bitmap = await createImageBitmap(await response.blob(),
         { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
@@ -155,6 +162,13 @@ class DetailLevel {
     private readonly layerTile: Int32Array;
     private readonly inflight = new Set<number>();
     private readonly failed = new Set<number>();
+    /**
+     * Whether this level's tiles were baked (level 2 is optional, see
+     * tools/prep_earth_tiles.py): undefined until the first tile answers, and
+     * only that one tile is asked for till then, so a missing level costs one
+     * 404 and not a block of them.
+     */
+    private present: boolean | undefined;
     private originCol = -1;
     private originRow = -1;
     /** Tiles of the current block, nearest the camera first. */
@@ -189,7 +203,7 @@ class DetailLevel {
 
     /** Re-centre the block under the camera, geodetic degrees, and keep it filling. */
     update(latDeg: number, lonDeg: number, heightM: number): void {
-        if (heightM > this.spec.maxHeightM) {
+        if (this.present === false || heightM > this.spec.maxHeightM) {
             return;
         }
         const { cols, rows, window } = this.spec;
@@ -245,14 +259,22 @@ class DetailLevel {
 
     private pump(): void {
         for (const key of this.wanted) {
-            if (this.inflight.size >= MAX_INFLIGHT) {
+            if (this.inflight.size >= (this.present ? MAX_INFLIGHT : 1)) {
                 return;
             }
             if (this.inflight.has(key) || this.failed.has(key) || this.layerTile.includes(key)) {
                 continue;
             }
             this.inflight.add(key);
-            this.load(key).catch(err => {
+            this.load(key).then(() => {
+                this.present = true;
+            }, err => {
+                if (this.present === undefined && err instanceof HttpError && err.status === 404) {
+                    this.present = false;
+                    console.info(`earth map: level ${this.spec.name} not baked, using the coarser levels`);
+                    return;
+                }
+                this.present ??= true;
                 this.failed.add(key);
                 console.warn(`earth map tile ${this.spec.name}/${key} failed`, err);
             }).finally(() => this.inflight.delete(key));
@@ -263,10 +285,12 @@ class DetailLevel {
         const row = Math.floor(key / this.spec.cols);
         const col = key % this.spec.cols;
         const stem = `assets/earth/${this.spec.name}/r${row}c${col}`;
-        const [pixels, water] = await Promise.all([
-            decodeImage(`${stem}.jpg`, TILE_PX, TILE_PX),
-            decodeImage(`${stem}_water.png`, TILE_PX, TILE_PX).catch(() => null),
-        ]);
+        const loadWater = () => decodeImage(`${stem}_water.png`, TILE_PX, TILE_PX).catch(() => null);
+        // While probing whether the level exists, ask for the mask only once
+        // the colour tile is known to be there: one 404 for a missing level.
+        const [pixels, water] = this.present
+            ? await Promise.all([decodeImage(`${stem}.jpg`, TILE_PX, TILE_PX), loadWater()])
+            : [await decodeImage(`${stem}.jpg`, TILE_PX, TILE_PX), await loadWater()];
         if (water) {
             mergeWaterIntoAlpha(pixels, water);
         } else if (await this.masked) {
