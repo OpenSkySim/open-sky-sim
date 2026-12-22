@@ -92,15 +92,15 @@ export class TileHeightIndex {
     private readonly rotation = new THREE.Quaternion();
     private readonly inverseRotation = new THREE.Quaternion();
     private readonly scale: number;
+    /** Bytes of the positions turned into scene orientation, 0 when the tile needed none. */
+    private readonly turnedBytes: number = 0;
 
-    private readonly _local = new THREE.Vector3();
 
     /**
      * @param zoom The quadtree level of the tile, reported with its cover.
      */
     constructor(mesh: THREE.Mesh, group: THREE.Object3D, readonly zoom = 0) {
         const attr = mesh.geometry.getAttribute('position');
-        this.positions = attr.array;
         this.coverClass = mesh.geometry.getAttribute('coverClass');
         this.coverColor = mesh.geometry.getAttribute('coverColor');
         // Land geometry is non-indexed: triangles are consecutive triples.
@@ -110,6 +110,25 @@ export class TileHeightIndex {
         this.rotation.copy(group.quaternion);
         this.inverseRotation.copy(group.quaternion).invert();
         this.scale = group.scale.x;
+        // A tile far from the bake's centre is tilted in the scene: up to a
+        // third of a right angle at Potsdam for a Garmisch-centred bake. Its
+        // own XZ is then no plan view, and a point looked up there lands on a
+        // facet metres away. Turned into the scene's orientation (not moved,
+        // not scaled) once, plan is XZ and height is Y for every tile.
+        const q = group.quaternion;
+        if (1 - Math.abs(q.w) > 1e-12) {
+            const src = attr.array;
+            const out = new Float32Array(attr.count * 3);
+            const v = new THREE.Vector3();
+            for (let i = 0; i < attr.count; i++) {
+                v.set(src[i * 3], src[i * 3 + 1], src[i * 3 + 2]).applyQuaternion(q);
+                out[i * 3] = v.x; out[i * 3 + 1] = v.y; out[i * 3 + 2] = v.z;
+            }
+            this.positions = out;
+            this.turnedBytes = out.byteLength;
+        } else {
+            this.positions = attr.array;
+        }
 
         let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
         for (let i = 0; i < attr.count; i++) {
@@ -149,7 +168,7 @@ export class TileHeightIndex {
 
     /** Bytes held by the index, for the caller's budget. */
     get bytes(): number {
-        return this.cellStart.byteLength + this.cellTriangles.byteLength;
+        return this.cellStart.byteLength + this.cellTriangles.byteLength + this.turnedBytes;
     }
 
     /**
@@ -161,10 +180,8 @@ export class TileHeightIndex {
         if (this.surfaceTriangleAt(x, z) < 0) {
             return undefined;
         }
-        this._local.set(this._lx, this._surfaceY, this._lz)
-            .multiplyScalar(this.scale)
-            .applyQuaternion(this.rotation);
-        return this._local.y + this.origin.y;
+        // Positions are in scene orientation (see the constructor).
+        return this._surfaceY * this.scale + this.origin.y;
     }
 
     /**
@@ -204,15 +221,9 @@ export class TileHeightIndex {
      * scratch fields.
      */
     private surfaceTriangleAt(x: number, z: number): number {
-        // World -> local. The rotation is identity whenever the session flies
-        // in the area the bake was centred on, and a fraction of a degree
-        // otherwise, so treating local XZ containment as plan-view containment
-        // is exact in practice.
-        this._local.set(x - this.origin.x, 0, z - this.origin.z)
-            .applyQuaternion(this.inverseRotation)
-            .divideScalar(this.scale);
-        const lx = this._local.x;
-        const lz = this._local.z;
+        // Scene -> the positions' frame: scene orientation, tile units.
+        const lx = (x - this.origin.x) / this.scale;
+        const lz = (z - this.origin.z) / this.scale;
         this._lx = lx;
         this._lz = lz;
 

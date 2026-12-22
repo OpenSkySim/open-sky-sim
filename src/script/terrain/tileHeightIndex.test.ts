@@ -142,3 +142,23 @@ describe('TileHeightIndex', () => {
         assert.ok(index.heightAtWorld(40, 10)! > bilinearOf40Spacing);
     });
 });
+
+describe('TileHeightIndex on a tilted tile', () => {
+    it('reads the land straight below a scene point', () => {
+        // A slope in the scene, y = 5 + x / 2, stored in a tile frame tilted 30°
+        // about X: the vertices are the plane turned back by the inverse.
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 1).normalize(), Math.PI / 6);
+        const inv = q.clone().invert();
+        const corners = [[-100, 5, -100], [100, 5, -100], [100, 5, 100], [-100, 5, -100], [100, 5, 100], [-100, 5, 100]]
+            .map(([x, , z]) => new THREE.Vector3(x, 5 + x / 2, z).applyQuaternion(inv));
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(corners.flatMap(v => [v.x, v.y, v.z])), 3));
+        const group = new THREE.Group();
+        group.quaternion.copy(q);
+        const index = new TileHeightIndex(new THREE.Mesh(g), group);
+        for (const [x, z] of [[0, 0], [40, -70], [-90, 90]]) {
+            const h = index.heightAtWorld(x, z);
+            assert.ok(h !== undefined && Math.abs(h - (5 + x / 2)) < 1e-3, `(${x}, ${z}) -> ${h}`);
+        }
+    });
+});
