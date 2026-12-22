@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cloud lab</title>
+<style>
+  .dual { position: relative; flex: 1; height: 18px; min-width: 100px; }
+  .dual .track, .dual .fill { position: absolute; top: 7px; height: 4px; border-radius: 2px; }
+  .dual .track { left: 0; right: 0; background: #555; }
+  .dual .fill { background: #4a9eff; }
+  .dual input { position: absolute; left: 0; width: 100%; margin: 0; top: 0; height: 18px;
+    background: none; pointer-events: none; -webkit-appearance: none; appearance: none; }
+  .dual input::-webkit-slider-runnable-track { background: none; }
+  .dual input::-webkit-slider-thumb { pointer-events: auto; -webkit-appearance: none; width: 14px; height: 14px;
+    border-radius: 50%; background: #e8e8e8; border: 1px solid #333; cursor: pointer; }
+  .dual input::-moz-range-thumb { pointer-events: auto; width: 14px; height: 14px; border-radius: 50%;
+    background: #e8e8e8; border: 1px solid #333; cursor: pointer; }
+  .dual input::-moz-range-track { background: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font: 12px/1.4 system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  #panel {
+    position: fixed; top: 8px; left: 8px; width: 250px; padding: 10px 12px;
+    background: rgba(16, 20, 28, 0.82); color: #e6e9ef; border-radius: 6px;
+    max-height: calc(100% - 16px); overflow-y: auto;
+  }
+  #panel h1 { font-size: 13px; margin: 0 0 8px; }
+  #panel label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; }
+  #panel input[type=range] { width: 120px; }
+  #panel select { width: 140px; }
+  #panel .sep { border-top: 1px solid #3a4150; margin: 8px 0; }
+  #panel .hint { color: #9aa3b2; margin: 4px 0; }
+  #panel .row { display: flex; flex-wrap: wrap; gap: 4px; }
+  #panel button { background: #2d3442; color: #e6e9ef; border: 1px solid #485063; border-radius: 4px; padding: 3px 6px; cursor: pointer; }
+  #panel button:hover { background: #3a4356; }
+  #hud { position: fixed; top: 8px; right: 8px; padding: 6px 10px; background: rgba(0, 0, 0, 0.6); color: #9f9; font: 12px monospace; white-space: pre; border-radius: 4px; }
+  .only { display: none; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="panel">
+  <h1>Cloud lab</h1>
+  <label>Option
+    <select id="mode">
+      <option value="A">A: Grey sky and fog</option>
+      <option value="B">B: Stratus shell</option>
+      <option value="C">C: Volumetric</option>
+      <option value="D">D: Impostors</option>
+    </select>
+  </label>
+  <label>Cover <input id="cover" type="range" min="0" max="1" step="0.05"><span id="coverOut"></span></label>
+  <label>Height <span class="dual"><span class="track"></span><span id="heightFill" class="fill"></span><input id="cloudBase" type="range" min="500" max="10000" step="100"><input id="cloudTop" type="range" min="500" max="10000" step="100"></span><span id="heightOut"></span></label>
+  <label>Weather map <input id="weather" type="checkbox"></label>
+  <label>Wind 12 m/s <input id="wind" type="checkbox"></label>
+  <label>Dim light under cover <input id="gloom" type="checkbox"></label>
+  <label>Ground shadows <input id="shadows" type="checkbox"></label>
+  <label>Dither edges <input id="stipple" type="checkbox"></label>
+  <div class="only" data-mode="C">
+    <div class="sep"></div>
+    <label>Resolution
+      <select id="scale">
+        <option value="1">Full</option>
+        <option value="0.5">Half</option>
+        <option value="0.25">Quarter</option>
+      </select>
+    </label>
+    <label>Average over frames <input id="temporal" type="checkbox"></label>
+    <label>Upscale
+      <select id="upscale">
+        <option value="bilinear">Sharp (bilinear)</option>
+        <option value="tent">Soft (tent)</option>
+      </select>
+    </label>
+    <label>Edge sharpness <input id="edge" type="range" min="3" max="20" step="1"><span id="edgeOut"></span></label>
+    <label>Detail reach <input id="detailKm" type="range" min="5" max="50" step="5"><span id="detailKmOut"></span></label>
+    <label>Billow depth <input id="detailAmp" type="range" min="0" max="0.3" step="0.02"><span id="detailAmpOut"></span></label>
+    <label>Rim sharpness <input id="vRimSharp" type="range" min="0" max="1" step="0.1"><span id="vRimSharpOut"></span></label>
+    <label>Impostor fluff on top <input id="cFluff" type="checkbox"></label>
+    <p class="hint">Uses the fluff sliders below.</p>
+  </div>
+  <div class="only" data-mode="D">
+    <div class="sep"></div>
+    <label>Top detail <input id="bump" type="range" min="0" max="2" step="0.1"><span id="bumpOut"></span></label>
+    <label>Lower detail <input id="lowDetail" type="range" min="0" max="1" step="0.1"><span id="lowDetailOut"></span></label>
+    <label>Seam softness <input id="soft" type="range" min="0" max="1" step="0.1"><span id="softOut"></span></label>
+    <label>Cloud edge sharpness <input id="cloudSharp" type="range" min="0" max="1" step="0.1"><span id="cloudSharpOut"></span></label>
+  </div>
+  <div class="only" data-mode="CD">
+    <div class="sep"></div>
+    <label>Fluff density <input id="fluffDensity" type="range" min="0" max="1" step="0.05"><span id="fluffDensityOut"></span></label>
+    <label>Fluff size <input id="fluffSize" type="range" min="0.05" max="0.6" step="0.05"><span id="fluffSizeOut"></span></label>
+    <label>Fluff quantity <input id="fluffCount" type="range" min="0" max="60" step="2"><span id="fluffCountOut"></span></label>
+    <label>Fluff distance <input id="fluffDist" type="range" min="0" max="1" step="0.1"><span id="fluffDistOut"></span></label>
+    <label>Fluff edge sharpness <input id="fluffSharp" type="range" min="0" max="1" step="0.1"><span id="fluffSharpOut"></span></label>
+  </div>
+  <div class="sep"></div>
+  <label>Sun height <input id="sunEl" type="range" min="-5" max="80" step="1"><span id="sunElOut"></span></label>
+  <label>Sun direction <input id="sunAz" type="range" min="0" max="360" step="5"><span id="sunAzOut"></span></label>
+  <div class="sep"></div>
+  <div class="row">
+    <button data-alt="600">600 m</button>
+    <button data-alt="1800">1800 m</button>
+    <button data-alt="3800">3800 m (in layer)</button>
+    <button data-alt="7500">7500 m</button>
+  </div>
+  <p class="hint">Drag to look. W/S forward and back, A/D sideways, R/F up and down, Shift faster, mouse wheel sets speed.</p>
+</div>
+<div id="hud"></div>
+<script type="module" src="./out/cloudLab.js"></script>
+</body>
+</html>

@@ -1,3 +1,4 @@
+import { CloudSettings, sameCloudSettings, sanitizeCloudSettings } from "./cloudSettings";
 import { FlightModel } from "../physics/model/flightModel";
 import {
     COLOUR_ADJUST_GROUPS, ColourAdjust, ColourAdjustGroup, ColourTweak, clampColourAdjust,
@@ -154,6 +155,8 @@ export class ConfigService {
     readonly overcast: Setting<number>;
     /** Resolution the overcast is marched at, per axis: 1, 0.5 or 0.25. Applies at once. */
     readonly overcastQuality: Setting<number>;
+    /** Cloud style, layer height, detail and fluff (cloudSettings.ts). Applies at once. */
+    readonly clouds: Setting<CloudSettings>;
     /**
      * Which baked roads are drawn (see RoadStrokes). Off is how a pyramid baked
      * without roads always looks; on costs nothing where there are none.
@@ -224,6 +227,7 @@ export class ConfigService {
         initialAdaptiveDetail?: boolean,
         initialOvercast?: number,
         initialOvercastQuality?: number,
+        initialClouds?: CloudSettings,
     ) {
         this.techProfiles = new ConfigSet(profiles, initialTechProfile);
         this.flightModels = new ConfigSet(flightModels, initialFlightModel);
@@ -246,6 +250,8 @@ export class ConfigService {
             { normalize: v => Math.min(100, Math.max(0, Math.round(v))) });
         this.overcastQuality = new Setting(initialOvercastQuality ?? 0.5,
             { accepts: v => [1, 0.5, 0.25].includes(v) });
+        this.clouds = new Setting(sanitizeCloudSettings(initialClouds),
+            { normalize: sanitizeCloudSettings, same: sameCloudSettings });
         this.roads = new Setting(initialRoads ?? RoadsMode.ALL);
         const renderScale = initialRenderScale ?? 1;
         this.renderScale = new Setting(RENDER_SCALES.includes(renderScale) ? renderScale : 1,

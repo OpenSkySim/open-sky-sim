@@ -28,7 +28,9 @@ const SUN_SKYLINE_RANGE_M = 100_000;
 const SUN_SKYLINE_EVERY_FRAMES = 4;
 import { fitToGamut, GLARE_CLOUD_T, makeSkyPainter, paintSkyDome, SkyDome, skyDomeOf } from '../scene/models/lib/skyDomeModelBuilder';
 import { paintSunBloom } from '../scene/models/lib/sunModelBuilder';
-import { OVERCAST_SCALE, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
+import { CloudSettings } from '../config/cloudSettings';
+import { IMPOSTOR_UNIFORMS, impostorStats, updateImpostorLayout } from '../scene/models/lib/overcastImpostorModelBuilder';
+import { OVERCAST_SCALE, OVERCAST_TEMPORAL, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
 import { ATMOSPHERE_SHELL_UNIFORMS, SHELL_MAX_AREAS, bakedInsideRadiusM } from '../scene/models/lib/atmosphereShellModelBuilder';
 import { earthMap } from '../scene/earthMap';
 import { SPACE_FOG } from '../scene/materials/shaders/spaceFog';
@@ -933,6 +935,10 @@ export class Game {
      * still moves it; while on, the puffy cumulus deck is hidden.
      */
     private overcast: SimpleEntity | undefined;
+    /** Impostor clouds (style D) and the fluff round them or round the volumetric clouds. */
+    private overcastImpostors: SimpleEntity | undefined;
+    /** When the overcast's wind drift was last advanced (performance.now). */
+    private overcastWindAt: number | undefined;
     /** Cover, 0 to 1; 0 is off. */
     private get overcastCover(): number {
         return this.configService.overcast.getActive() / 100;
@@ -4380,10 +4386,46 @@ export class Game {
         const u = OVERCAST_UNIFORMS;
         u.uCoverage.value = this.overcastCover;
         OVERCAST_SCALE.value = this.configService.overcastQuality.getActive();
+        const clouds = this.configService.clouds.getActive();
+        u.uMode.value = 'ABCD'.indexOf(clouds.mode);
+        u.uBase.value = clouds.base;
+        u.uTop.value = clouds.top;
+        u.uEdge.value = clouds.edge;
+        u.uDetailAmp.value = clouds.detailAmp;
+        u.uDetailFar.value = clouds.detailKm * 1000;
+        u.uWeatherOn.value = clouds.weather ? 1 : 0;
+        u.uShadowsOn.value = clouds.shadows ? 1 : 0;
+        u.uGloom.value = clouds.gloom ? 1 : 0;
+        u.uStipple.value = clouds.stipple ? 1 : 0;
+        u.uRimSharp.value = clouds.rimSharp;
+        u.uTent.value = clouds.upscale === 'tent' ? 1 : 0;
+        OVERCAST_TEMPORAL.value = clouds.temporal;
+        const iu = IMPOSTOR_UNIFORMS;
+        iu.uBump.value = clouds.bump;
+        iu.uSoft.value = clouds.soft;
+        iu.uLowDetail.value = clouds.lowDetail;
+        iu.uEdgeSharp.value = clouds.cloudSharp;
+        iu.uFluffDensity.value = clouds.fluffDensity;
+        iu.uFluffSharp.value = clouds.fluffSharp;
         u.uCamPos.value.copy(this.playerCamera.main.position);
+        // Scene y = 0 is where the frame was based, not sea level: the cloud
+        // heights are above the ellipsoid, so the shader adds this back.
+        u.uOriginAlt.value = this.planetTerrain.geodeticAltitudeAtWorld(0, 0, 0);
         u.uSun.value.copy(SUN_DIRECTION);
-        // A steady westerly, 12 m/s.
-        u.uDrift.value.set(-performance.now() * 0.012, 0, 0);
+        // A steady westerly, 12 m/s; it holds still with the wind off.
+        const now = performance.now();
+        if (clouds.wind && this.overcastWindAt !== undefined) {
+            u.uDrift.value.x -= (now - this.overcastWindAt) * 0.012;
+        }
+        this.overcastWindAt = now;
+        const puffs = clouds.mode === 'D';
+        const fluff = puffs || (clouds.mode === 'C' && clouds.cFluff);
+        if (this.overcastImpostors) {
+            this.overcastImpostors.enabled = fluff;
+            if (fluff) {
+                updateImpostorLayout(clouds, this.overcastCover, puffs);
+            }
+        }
         const light = this.palette.light ?? [1, 1, 1];
         const day = THREE.MathUtils.smoothstep(SUN_DIRECTION.y, -0.1, 0.25);
         const l = (i: number) => light[i] * THREE.MathUtils.lerp(0.04, 1, day);
@@ -4413,6 +4455,9 @@ export class Game {
         }
         if (this.overcast) {
             this.overcast.enabled = cloudsShown && !this.mapDrawn && this.overcastOn;
+        }
+        if (this.overcastImpostors && !this.overcast?.enabled) {
+            this.overcastImpostors.enabled = false;
         }
         if (this.cirrusField) {
             this.cirrusField.enabled = cloudsShown;
@@ -7710,6 +7755,10 @@ export class Game {
             this.models.getModel('lib:overcast'), SceneLayers.ForegroundSky, SceneLayers.ForegroundSky);
         this.overcast.enabled = false;
         this.scene.add(this.overcast);
+        this.overcastImpostors = new SimpleEntity(
+            this.models.getModel('lib:overcastImpostors'), SceneLayers.EntityVolumes, SceneLayers.EntityVolumes);
+        this.overcastImpostors.enabled = false;
+        this.scene.add(this.overcastImpostors);
 
         // Same layer as the billboard, so it rides the rotation-only background
         // camera and the terrain pass paints over it where the ground is.
@@ -9762,10 +9811,18 @@ export class Game {
             this.refreshDaytimePalette();
             this.updateSunEntity();
         };
-        (globalThis as Record<string, unknown>).__overcast = () => ({ ...overcastDebug(), enabled: this.overcast?.enabled });
+        (globalThis as Record<string, unknown>).__overcast = () => ({
+            ...overcastDebug(), enabled: this.overcast?.enabled,
+            camY: OVERCAST_UNIFORMS.uCamPos.value.y, originAlt: OVERCAST_UNIFORMS.uOriginAlt.value,
+        });
         (globalThis as Record<string, unknown>).__setOvercast = (cover: number, quality: number) => {
             this.configService.overcast.setActive(cover);
             this.configService.overcastQuality.setActive(quality);
+        };
+        (globalThis as Record<string, unknown>).__impostors = impostorStats;
+        (globalThis as Record<string, unknown>).__setClouds = (patch: Partial<CloudSettings>) => {
+            this.configService.clouds.setActive({ ...this.configService.clouds.getActive(), ...patch });
+            return this.configService.clouds.getActive();
         };
         (globalThis as Record<string, unknown>).__sunVisibility = () => SUN_VISIBILITY.value;
         (globalThis as Record<string, unknown>).__sunModel = this.sunModel;

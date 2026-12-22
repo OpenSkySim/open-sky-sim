@@ -51,21 +51,16 @@ const COARSE_STEP_SCALE = '0.04';
 const COARSE_STEP_MIN_M = 200;
 const COARSE_STEP_MAX_M = 2000;
 /** In-cloud steps: this share of the distance, within these bounds (m). */
-const FINE_STEP_SCALE = '0.012';
-const FINE_STEP_MIN_M = 80;
-const FINE_STEP_MAX_M = 500;
+const FINE_STEP_SCALE = '0.008';
+const FINE_STEP_MIN_M = 50;
+const FINE_STEP_MAX_M = 400;
 /** Loop cap for the view march, coarse and fine steps together; VIEW_STEPS caps the shaded ones. */
 const MARCH_ITERATIONS = 128;
 /** The finer shape octave fades to its mean between these view distances (m). */
 const FAR_SHAPE_NEAR_M = 20000;
 const FAR_SHAPE_FAR_M = 50000;
-/** The billow octave fades out between these distances along the view ray (m). */
-const DETAIL_NEAR_M = 6000;
-const DETAIL_FAR_M = 15000;
 /** Height-dependent rise of the cover threshold: clouds narrow upward into domes. */
 const DOME_LIFT = 0.35;
-/** Offset for the density gradient that gives the cloud surface its normal (m). */
-const GRADIENT_STEP_M = 400;
 /** Brightness of a cloud surface facing away from the sun, and towards it. */
 const SURFACE_DARK = 0.5;
 const SURFACE_LIT = 1.25;
@@ -77,9 +72,6 @@ const SUN_GAIN = 1.0;
 const SELF_SHADOW = 2.5;
 /** Samples towards the sun from a terrain hit, for the deck's shadow. */
 const SHADOW_STEPS = 4;
-/** Cloud alpha below this is not drawn at all; above STIPPLE_TO it is solid. */
-const STIPPLE_FROM = 0.2;
-const STIPPLE_TO = 0.35;
 /** Sunlight left on the ground under the thickest cloud: the sky still lights it. */
 const SHADOW_FLOOR = 0.55;
 /** No march past this distance (m); the far deck is faded into the haze colour. */
@@ -92,7 +84,9 @@ const NOISE_TEXELS_PER_CELL = 4;
 const NOISE_TEXELS = NOISE_CELLS * NOISE_TEXELS_PER_CELL;
 /** Size of one noise cell (m) for the two shape octaves and the edge detail. */
 const SHAPE_CELL_M = [5200, 1900] as const;
-const DETAIL_CELL_M = 520;
+const DETAIL_CELL_M = 600;
+/** The second, finer billow octave near the camera (m). */
+const DETAIL_NEAR_CELL_M = 230;
 /** Offsets (cells) that keep the octaves, which share one texture, apart. */
 const OCTAVE_OFFSETS = [[0, 0, 0], [5.3, 1.7, 9.1], [2.9, 7.3, 3.1]] as const;
 
@@ -123,6 +117,9 @@ const COMMON_PARS = `
   uniform vec3 uHazeColour;
   uniform float uBase;
   uniform float uTop;
+  // Height above the ellipsoid of the scene's origin: scene y = 0 is not sea
+  // level but wherever the frame was last based, near the aircraft.
+  uniform float uOriginAlt;
   /** 0 = clear, 1 = solid. Heavy overcast is about 0.85 to 0.95. */
   uniform float uCoverage;
   /** Extinction per metre at full density. */
@@ -132,6 +129,22 @@ const COMMON_PARS = `
   /** Frame counter, for the jitter's per-frame offset. */
   uniform float uFrame;
   uniform highp sampler3D uNoise;
+  /** Cloud style: 0 A grey sky, 1 B stratus layer, 2 C volumetric, 3 D impostors. */
+  uniform float uMode;
+  /** How hard the density rises at a cloud's edge. */
+  uniform float uEdge;
+  /** How deep the billows carve the shape. */
+  uniform float uDetailAmp;
+  /** The billows fade out towards this distance (m). */
+  uniform float uDetailFar;
+  uniform float uWeatherOn;
+  uniform float uShadowsOn;
+  uniform float uGloom;
+  uniform float uStipple;
+  /** How hard the rim is cut, 0 soft to 1 hard. */
+  uniform float uRimSharp;
+  /** Upscale: 1 soft tent, 0 sharper bilinear. */
+  uniform float uTent;
 ${SCENE_DEPTH_PARS_FRAGMENT}
 ${HAZE_PARS_FRAGMENT}
 
@@ -149,7 +162,7 @@ ${HAZE_PARS_FRAGMENT}
   // Height above the ellipsoid of a scene point: the scene's y less the
   // earth's drop with distance from the origin.
   float heightOf(vec3 p) {
-    return p.y + dot(p.xz, p.xz) * (0.5 / A);
+    return p.y + uOriginAlt + dot(p.xz, p.xz) * (0.5 / A);
   }
 
   // Large, cheap shape: two octaves. Used by the light march too.
@@ -157,11 +170,6 @@ ${HAZE_PARS_FRAGMENT}
   // octave gives way to its mean, so distant clouds are the big shapes only
   // and stay whole, rather than breaking into specks smaller than a pixel.
   float gFar = 0.0;
-
-  float shape(vec3 q) {
-    float fine = mix(noise3(q * (1.0 / ${SHAPE_CELL_M[1].toFixed(1)}) + vec3(${OCTAVE_OFFSETS[1].join(', ')})), 0.5, gFar);
-    return noise3(q * (1.0 / ${SHAPE_CELL_M[0].toFixed(1)})) * 0.65 + fine * 0.35;
-  }
 
   // How much of the fine billow octave the current sample gets: the view
   // march sets it by distance, as its steps there are too long to resolve
@@ -174,6 +182,7 @@ ${HAZE_PARS_FRAGMENT}
   // fields with clear gaps between; y is how high the clouds there reach, as
   // a share of the layer: flat stratus in some areas, towers in others.
   vec2 weather(vec3 q) {
+    if (uWeatherOn < 0.5) return vec2(uCoverage, 1.0);
     float wc = noise3(vec3(q.x * ${(1 / WEATHER_CELL_M).toExponential(6)}, ${WEATHER_PLANE[0].toFixed(1)}, q.z * ${(1 / WEATHER_CELL_M).toExponential(6)}));
     float wt = noise3(vec3(q.x * ${(1 / TYPE_CELL_M).toExponential(6)}, ${WEATHER_PLANE[1].toFixed(1)}, q.z * ${(1 / TYPE_CELL_M).toExponential(6)}));
     // Near full cover the gaps close: heavy overcast stays a deck.
@@ -183,32 +192,46 @@ ${HAZE_PARS_FRAGMENT}
     return vec2(cov, top);
   }
 
-  float density(vec3 p, bool detail) {
+  // How far inside the large cloud shape a point is (above 0: cloud), and
+  // the profile that shapes it (flat base, soft top) as a 0..1 factor. hh is
+  // the height within this area's clouds, which may stop well below the top.
+  float shapeField(vec3 p, out float hh, out float profile) {
+    hh = 0.0;
+    profile = 0.0;
     float h = (heightOf(p) - uBase) / (uTop - uBase);
-    if (h <= 0.0 || h >= 1.0) {
-      return 0.0;
-    }
+    if (h <= 0.0 || h >= 1.0) return 0.0;
     vec3 q = p - uAnchor + uDrift;
     vec2 w = weather(q);
-    // Height within this area's clouds, which may stop well below the top.
-    float hc = h / w.y;
-    if (w.x <= 0.0 || hc >= 1.0) {
-      return 0.0;
+    hh = h / w.y;
+    if (hh >= 1.0) return 0.0;
+    float fine = mix(noise3(q * (1.0 / ${SHAPE_CELL_M[1].toFixed(1)}) + vec3(${OCTAVE_OFFSETS[1].join(', ')})), 0.5, gFar);
+    float s = noise3(q * (1.0 / ${SHAPE_CELL_M[0].toFixed(1)})) * 0.65 + fine * 0.35;
+    // Narrower upwards (domes), a flat base, a soft top.
+    float threshold = 1.0 - w.x + ${DOME_LIFT.toFixed(2)} * hh * hh;
+    profile = smoothstep(0.0, 0.03, hh) * (1.0 - smoothstep(0.8, 1.0, hh));
+    return s - threshold;
+  }
+
+  // Density: the large shape, and with detail the billows (gDetail fades
+  // them out far away). The billows carve the shape itself, before the edge
+  // is sharpened: the outline turns lumpy (cauliflower) instead of only
+  // thinning at the rim. Without detail it is the shape only, which never
+  // misses cloud the billows would add: the coarse march's probe.
+  float density(vec3 p, bool detail) {
+    float hh, profile;
+    float f = shapeField(p, hh, profile);
+    float amp = detail ? uDetailAmp * gDetail : 0.0;
+    if (profile <= 0.0 || f <= -amp) return 0.0;
+    if (amp > 0.0) {
+      vec3 q = p - uAnchor + uDrift;
+      // Puffy, not wavy: folded noise has round lumps and sharp creases.
+      float b1 = 1.0 - abs(noise3(q * (1.0 / ${DETAIL_CELL_M.toFixed(1)}) + vec3(${OCTAVE_OFFSETS[2].join(', ')})) * 2.0 - 1.0);
+      float nearW = clamp(gDetail * 2.0 - 1.0, 0.0, 1.0);
+      float b2 = nearW > 0.0 ? 1.0 - abs(noise3(q * (1.0 / ${DETAIL_NEAR_CELL_M.toFixed(1)}) + vec3(8.1, 0.7, 4.4)) * 2.0 - 1.0) : 0.5;
+      float billow = mix(b1, b1 * 0.65 + b2 * 0.35, nearW);
+      f += (billow - 0.6) * amp * (0.6 + 0.8 * hh);
     }
-    float cover = w.x;
-    // Cumulus form: a sharp, flat base, and a threshold that climbs with
-    // height so each cloud narrows upward into domes rather than a slab.
-    float profile = smoothstep(0.0, 0.02, hc) * smoothstep(1.0, 0.7, hc);
-    float s = shape(q);
-    float lift = ${DOME_LIFT.toFixed(2)} * hc * hc;
-    float d = clamp((s - (1.0 - cover) - lift) / max(0.05, 1.0 - (1.0 - cover) * 0.6), 0.0, 1.0) * profile;
-    if (detail && d > 0.0) {
-      // Billows: a finer octave eats into the edges, more so up the cloud,
-      // where cauliflower lumps stand out; the base stays clean.
-      float billow = noise3(q * (1.0 / ${DETAIL_CELL_M.toFixed(1)}) + vec3(${OCTAVE_OFFSETS[2].join(', ')}));
-      d -= (1.0 - d) * billow * mix(0.15, 0.4, hc) * gDetail;
-    }
-    return max(d, 0.0);
+    return clamp(f * uEdge, 0.0, 1.0) * profile;
   }
 
   float henyeyGreenstein(float cosTheta, float g) {
@@ -348,7 +371,7 @@ ${COMMON_PARS}
         continue;
       }
       float dt = min(clamp(t * ${FINE_STEP_SCALE}, ${FINE_STEP_MIN_M.toFixed(1)}, ${FINE_STEP_MAX_M.toFixed(1)}), tEnd - t);
-      gDetail = 1.0 - smoothstep(${DETAIL_NEAR_M.toFixed(1)}, ${DETAIL_FAR_M.toFixed(1)}, t);
+      gDetail = 1.0 - smoothstep(uDetailFar * 0.4, uDetailFar, t);
       float d = density(p, true);
       t += dt;
       tWalked = t;
@@ -362,14 +385,13 @@ ${COMMON_PARS}
       clear = 0;
       shaded++;
       if (surfaceShade < 0.0) {
-        float e = ${GRADIENT_STEP_M.toFixed(1)};
-        // From the large shape only: the billows differ between neighbouring
-        // pixels' jittered entry points, and as a normal they speckled.
-        float d0 = density(p, false);
+        // The surface's facing from the full density nearby, so the lumps
+        // shade themselves; the step shrinks with the lumps near the camera.
+        float e = mix(400.0, 120.0, gDetail) * clamp(t / 8000.0, 0.5, 1.0);
         vec3 grad = vec3(
-          density(p + vec3(e, 0.0, 0.0), false) - d0,
-          density(p + vec3(0.0, e, 0.0), false) - d0,
-          density(p + vec3(0.0, 0.0, e), false) - d0);
+          density(p + vec3(e, 0.0, 0.0), true) - density(p - vec3(e, 0.0, 0.0), true),
+          density(p + vec3(0.0, e, 0.0), true) - density(p - vec3(0.0, e, 0.0), true),
+          density(p + vec3(0.0, 0.0, e), true) - density(p - vec3(0.0, 0.0, e), true));
         float gl = length(grad);
         // Inside a flat, even cloud there is no surface: no extra shading.
         vec3 n = gl > 1e-4 ? -grad / gl : -dir;
@@ -436,13 +458,27 @@ export const OVERCAST_UNIFORMS = {
     uAmbientBase: { value: new THREE.Vector3(0.32, 0.34, 0.37) },
     uHazeColour: { value: new THREE.Vector3(0.62, 0.65, 0.69) },
     uBase: { value: 2500 },
+    uOriginAlt: { value: 0 },
     uTop: { value: 5000 },
     uCoverage: { value: 0.9 },
     uExtinction: { value: 0.012 },
     uLowSize: { value: new THREE.Vector2(1, 1) },
     uFrame: { value: 0 },
     uNoise: { value: null as THREE.Data3DTexture | null },
+    uMode: { value: 2 },
+    uEdge: { value: 10 },
+    uDetailAmp: { value: 0.12 },
+    uDetailFar: { value: 25000 },
+    uWeatherOn: { value: 1 },
+    uShadowsOn: { value: 1 },
+    uGloom: { value: 1 },
+    uStipple: { value: 1 },
+    uRimSharp: { value: 0.4 },
+    uTent: { value: 0 },
 };
+
+/** Whether the march is averaged over frames. Written by the game from the player's setting. */
+export const OVERCAST_TEMPORAL = { value: true };
 
 /**
  * Fraction of the view's resolution the clouds are marched at, per axis: 1,
@@ -556,9 +592,14 @@ export function overcastSunTransmittance(): number {
     if (cov <= 0) {
         return 1;
     }
+    if (u.uMode.value === 0) {
+        // A: a grey sky, as the composite greys it.
+        return 1 - 0.92 * cov * cov * (3 - 2 * cov);
+    }
     const c = u.uCamPos.value, s = u.uSun.value, a = u.uAnchor.value, dr = u.uDrift.value;
     const base = u.uBase.value, top = u.uTop.value;
-    const heightOf = (x: number, y: number, z: number) => y + (x * x + z * z) * (0.5 / WGS84_A);
+    const originAlt = u.uOriginAlt.value;
+    const heightOf = (x: number, y: number, z: number) => y + originAlt + (x * x + z * z) * (0.5 / WGS84_A);
     // Enter and leave the flat slab, as the shader does.
     const y0 = heightOf(c.x, c.y, c.z);
     let t0 = 0, t1 = SUN_MARCH_MAX_M;
@@ -584,19 +625,23 @@ export function overcastSunTransmittance(): number {
         const h = (heightOf(px, py, pz) - base) / (top - base);
         if (h <= 0 || h >= 1) continue;
         const qx = px - a.x + dr.x, qy = py - a.y + dr.y, qz = pz - a.z + dr.z;
-        // The weather map, as the shader's weather().
-        const wc = overcastNoise(qx / WEATHER_CELL_M, WEATHER_PLANE[0], qz / WEATHER_CELL_M);
-        const wt = overcastNoise(qx / TYPE_CELL_M, WEATHER_PLANE[1], qz / TYPE_CELL_M);
-        const spread = WEATHER_SPREAD * (1 - 0.8 * smooth(0.75, 1, cov));
-        const cover = Math.min(1, Math.max(0, cov + (wc - 0.5) * spread));
-        const hc = h / (TYPE_MIN_TOP + (1 - TYPE_MIN_TOP) * smooth(0.3, 0.7, wt));
-        if (cover <= 0 || hc >= 1) continue;
+        // The weather map and shape field, as the shader's shapeField().
+        let cover = cov, typeTop = 1;
+        if (u.uWeatherOn.value > 0.5) {
+            const wc = overcastNoise(qx / WEATHER_CELL_M, WEATHER_PLANE[0], qz / WEATHER_CELL_M);
+            const wt = overcastNoise(qx / TYPE_CELL_M, WEATHER_PLANE[1], qz / TYPE_CELL_M);
+            const spread = WEATHER_SPREAD * (1 - 0.8 * smooth(0.75, 1, cov));
+            cover = Math.min(1, Math.max(0, cov + (wc - 0.5) * spread));
+            typeTop = TYPE_MIN_TOP + (1 - TYPE_MIN_TOP) * smooth(0.3, 0.7, wt);
+        }
+        const hc = h / typeTop;
+        if (hc >= 1) continue;
         const [a0, a1] = SHAPE_CELL_M;
         const o = OCTAVE_OFFSETS[1];
         const sh = overcastNoise(qx / a0, qy / a0, qz / a0) * 0.65
             + overcastNoise(qx / a1 + o[0], qy / a1 + o[1], qz / a1 + o[2]) * 0.35;
-        const profile = smooth(0, 0.02, hc) * smooth(1, 0.7, hc);
-        const d = Math.min(1, Math.max(0, (sh - (1 - cover) - DOME_LIFT * hc * hc) / Math.max(0.05, 1 - (1 - cover) * 0.6))) * profile;
+        const profile = smooth(0, 0.03, hc) * (1 - smooth(0.8, 1, hc));
+        const d = Math.min(1, Math.max(0, (sh - (1 - cover + DOME_LIFT * hc * hc)) * u.uEdge.value)) * profile;
         od += d * dt;
     }
     let tr = Math.exp(-od * u.uExtinction.value);
@@ -617,15 +662,34 @@ ${COMMON_PARS}
     return sceneDistance(uViewport.xy + (texel + 0.5) / uLowSize * uViewport.zw);
   }
 
-  void main() {
-    float here = sceneDistance(gl_FragCoord.xy);
+  float bayer4() {
+    ivec2 b = ivec2(mod(gl_FragCoord.xy, 4.0));
+    int index = b.x + b.y * 4;
+    float threshold = 0.0;
+    ${[0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+        .map((v, i) => `if (index == ${i}) threshold = ${((v + 0.5) / 16).toFixed(5)};`).join('\n    ')}
+    return threshold;
+  }
+
+  // B: the stratus layer's 2D cover at a point of the cloud base.
+  float shellShape(vec3 q) {
+    return noise3(vec3(q.x / 5200.0, 7.7, q.z / 5200.0)) * 0.6
+      + noise3(vec3(q.x / 1900.0, 2.3, q.z / 1900.0)) * 0.28
+      + noise3(vec3(q.x / 600.0, 9.1, q.z / 600.0)) * 0.12;
+  }
+  float shellAlpha(vec3 q, out float s, out float cov) {
+    cov = weather(q).x;
+    s = shellShape(q);
+    return smoothstep(1.0 - cov - 0.03, 1.0 - cov + 0.12, s);
+  }
+
+  // C: the march, upsampled. A 4x4-texel tent (or a 2x2 bilinear, sharper)
+  // over the low-resolution clouds, each tap weighted by how close its depth
+  // is to this pixel's, so clouds stop at ridges and aircraft.
+  vec4 marched(float here) {
     vec2 pos = (gl_FragCoord.xy - uViewport.xy) / uViewport.zw * uLowSize - 0.5;
     vec2 base = floor(pos);
-    vec2 f = pos - base;
-    // A 4x4-texel tent over the low-resolution clouds, each tap weighted by
-    // how close its depth is to this pixel's. The wide tent evens out the
-    // march's per-pixel jitter, which cut sharp by the stipple gave ragged,
-    // splattered clouds; the depth weight keeps clouds stopping at ridges.
+    float radius = uTent > 0.5 ? 2.0 : 1.0;
     vec4 sum = vec4(0.0);
     float total = 0.0;
     vec4 nearest = vec4(0.0);
@@ -633,58 +697,131 @@ ${COMMON_PARS}
     for (int j = -1; j < 3; j++) {
       for (int i = -1; i < 3; i++) {
         vec2 o = base + vec2(float(i), float(j));
+        vec2 d = abs(o - pos);
+        float tent = max(0.0, radius - d.x) * max(0.0, radius - d.y);
+        if (tent <= 0.0) continue;
         vec2 texel = clamp(o, vec2(0.0), uLowSize - 1.0);
         vec4 c = texture2D(uClouds, (texel + 0.5) / uLowSize);
-        // Relative depth difference: sky against a ridge is huge, two points
-        // of the same slope are not.
         float diff = abs(lowDepth(texel) - here) / max(here, 1.0);
-        vec2 d = abs(o - pos);
-        float tent = max(0.0, 2.0 - d.x) * max(0.0, 2.0 - d.y);
         float w = tent / (diff * 50.0 + 1e-3);
         sum += c * w;
         total += w;
-        if (tent > 0.0 && diff < nearestDiff) {
+        if (diff < nearestDiff) {
           nearestDiff = diff;
           nearest = c;
         }
       }
     }
-    // No neighbour on this pixel's surface: take the closest in depth.
-    vec4 c = nearestDiff > 0.05 ? nearest : sum / max(total, 1e-6);
+    return nearestDiff > 0.05 ? nearest : sum / max(total, 1e-6);
+  }
 
-    // Retro stipple: a 4x4 ordered (Bayer) dither turns the cloud's coverage
-    // into whole pixels, drawn opaque or not at all, as the low-poly sky is.
-    ivec2 b = ivec2(mod(gl_FragCoord.xy, 4.0));
-    int index = b.x + b.y * 4;
-    float threshold = 0.0;
-    ${[0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
-        .map((v, i) => `if (index == ${i}) threshold = ${((v + 0.5) / 16).toFixed(5)};`).join('\n    ')}
-    // Thin fringe (a few percent of cover) would scatter a halo of lone
-    // dots round every cloud: only the edge proper is dithered, the faint
-    // part dropped and the dense part drawn solid.
-    if (smoothstep(${STIPPLE_FROM.toFixed(2)}, ${STIPPLE_TO.toFixed(2)}, c.a) > threshold) {
-      // Opaque: the cloud's own colour, unpremultiplied.
-      gl_FragColor = vec4(c.rgb / max(c.a, 1e-3), 1.0);
+  // The cover's rim: rim sharpness narrows the band the alpha fades over,
+  // down to a hard cut; with the dither on, that band is the dithered rim.
+  // Returns the colour to draw, premultiplied, or alpha 0 for none.
+  vec4 rimmed(vec4 c) {
+    float lo = mix(0.06, 0.275, uRimSharp), hi = mix(0.5, 0.285, uRimSharp);
+    float a = smoothstep(lo, hi, c.a);
+    vec3 own = min(c.rgb / max(c.a, 1e-3), vec3(1.2));
+    // One return, no branch out: D3D's compiler (ANGLE) otherwise warns the
+    // result may be uninitialised.
+    float stippled = a > bayer4() ? 1.0 : 0.0;
+    float alpha = uStipple > 0.5 ? stippled : a;
+    return vec4(own * alpha, alpha);
+  }
+
+  void main() {
+    float here = sceneDistance(gl_FragCoord.xy);
+    bool terrain = here < uSceneFar * float(${SCENE_DEPTH_SKY_CUT});
+    vec3 viewDir;
+    vec3 dir = viewRay((gl_FragCoord.xy - uViewport.xy) / uViewport.zw, viewDir);
+    float sceneT = terrain ? here / max(1e-4, -viewDir.z) : 1e9;
+    float camH = heightOf(uCamPos);
+
+    vec4 cloud = vec4(0.0);
+    if (uMode < 0.5) {
+      // A: no bodies, a grey sky. The cover greys the sky out.
+      if (!terrain) {
+        float a = smoothstep(0.0, 1.0, uCoverage) * 0.92;
+        // A dull, neutral grey: the haze colour is the sky's blue.
+        vec3 grey = vec3(dot(uHazeColour, vec3(0.3, 0.55, 0.15))) * 1.15;
+        cloud = vec4(grey * a, a);
+      }
+    } else if (uMode < 1.5) {
+      // B: one textured layer at the cloud base.
+      float tp = abs(dir.y) > 1e-4 ? (uBase - camH) / dir.y : -1.0;
+      if (tp > 0.0 && tp < min(sceneT, MAX_T)) {
+        vec3 hit = uCamPos + dir * tp;
+        vec3 q = hit - uAnchor + uDrift;
+        float s, cov;
+        float a = shellAlpha(q, s, cov);
+        if (a > 0.0) {
+          vec3 col;
+          if (camH > uBase) {
+            // From above: sunlit, its lumps shaded by the shape's slope.
+            float e = 150.0;
+            float sx = shellShape(q + vec3(e, 0.0, 0.0)) - shellShape(q - vec3(e, 0.0, 0.0));
+            float sz = shellShape(q + vec3(0.0, 0.0, e)) - shellShape(q - vec3(0.0, 0.0, e));
+            vec3 n = normalize(vec3(-sx * 14.0, 1.0, -sz * 14.0));
+            float lambert = clamp(dot(n, uSun) * 0.6 + 0.4, 0.0, 1.0);
+            col = uSunColour * lambert * 0.75 + uAmbientTop * 0.8;
+          } else {
+            // From below: grey, darker where the layer is thick.
+            float thick = smoothstep(0.0, 0.25, s - (1.0 - cov));
+            col = mix(uAmbientTop * 1.5, uAmbientBase, thick);
+          }
+          col = applyHaze(col, dir * tp, 0.0);
+          cloud = vec4(col * a, a);
+        }
+      }
+      // Inside the layer: fog.
+      float inside = 1.0 - smoothstep(60.0, 220.0, abs(camH - uBase));
+      if (inside > 0.0) {
+        float f = inside * smoothstep(0.1, 0.8, uCoverage) * 0.9;
+        cloud = cloud * (1.0 - f) + vec4(uAmbientTop * 1.4 * f, f);
+      }
+    } else if (uMode < 2.5) {
+      cloud = marched(here);
+    }
+
+    if (uMode > 0.5 && cloud.a > 0.0) {
+      cloud = rimmed(cloud);
+    }
+    if (cloud.a >= 0.999) {
+      gl_FragColor = cloud;
       return;
     }
 
-    // No cloud here: the deck's shadow on the ground, smooth and at full
-    // resolution. The pixel is ground seen through haze, G T + I; in shadow it
-    // is G T s + I. With the inscatter I known, that is the pixel times s plus
-    // I (1 - s): only the ground darkens, the haze in front stays lit, and far
-    // shadows fade with the ground.
-    if (here >= uSceneFar * float(${SCENE_DEPTH_SKY_CUT})) {
-      discard;
+    // Ground: the cover's shadow and gloom, smooth and at full resolution.
+    // The pixel is ground seen through haze, G T + I; darkened by s it is
+    // G T s + I. With the inscatter I known, that is the pixel times s plus
+    // I (1 - s): only the ground darkens, the haze in front stays lit.
+    float s = 1.0;
+    if (terrain) {
+      vec3 hit = uCamPos + dir * sceneT;
+      if (uShadowsOn > 0.5 && uMode > 0.5) {
+        if (uMode < 1.5) {
+          if (uSun.y > 0.03 && heightOf(hit) < uBase) {
+            vec3 p = hit + uSun * ((uBase - heightOf(hit)) / uSun.y);
+            float sh, cov;
+            s = 1.0 - shellAlpha(p - uAnchor + uDrift, sh, cov) * (1.0 - ${SHADOW_FLOOR.toFixed(2)});
+          }
+        } else {
+          s = deckShadow(hit);
+        }
+      }
+      if (uGloom > 0.5 && heightOf(hit) < uBase) {
+        s *= 1.0 - 0.45 * smoothstep(0.2, 1.0, uCoverage);
+      }
     }
-    vec3 viewDir;
-    vec3 dir = viewRay((gl_FragCoord.xy - uViewport.xy) / uViewport.zw, viewDir);
-    float sceneT = here / max(1e-4, -viewDir.z);
-    float s = deckShadow(uCamPos + dir * sceneT);
     if (s >= 0.999) {
-      discard;
+      if (cloud.a <= 0.0) discard;
+      gl_FragColor = cloud;
+      return;
     }
     vec3 inscatter = applyHaze(vec3(0.0), dir * sceneT, 0.0);
-    gl_FragColor = vec4(inscatter * (1.0 - s), 1.0 - s);
+    vec4 shade = vec4(inscatter * (1.0 - s), 1.0 - s);
+    // Cloud over darkened ground: one premultiplied over the other.
+    gl_FragColor = cloud + shade * (1.0 - cloud.a);
   }
 `;
 
@@ -846,7 +983,8 @@ function marchOvercast(this: THREE.Object3D, renderer: THREE.WebGLRenderer, scen
     const height = Math.max(1, Math.round(u.uViewport.value.w * scale));
     u.uLowSize.value.set(width, height);
 
-    if (marchMesh) {
+    // Only the volumetric style marches; the others draw in the composite alone.
+    if (marchMesh && u.uMode.value === 2) {
         marchCount++;
         lastRenderer = renderer;
         lastUpsample = material as THREE.ShaderMaterial;
@@ -862,7 +1000,7 @@ function marchOvercast(this: THREE.Object3D, renderer: THREE.WebGLRenderer, scen
         renderer.setRenderTarget(target);
         renderer.render(marchMesh, marchCamera);
         let result: THREE.Texture = target.texture;
-        if (resolveMesh) {
+        if (resolveMesh && OVERCAST_TEMPORAL.value) {
             const history = historyFor(width, height);
             const write = history.targets[history.next];
             const read = history.targets[1 - history.next];

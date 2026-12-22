@@ -22,6 +22,12 @@ import {
     ConfigService, FOVEA_SIZE_MAX, FOVEA_SIZE_MIN, FOVEATION_OUTER_SCALES, RENDER_SCALES,
 } from '../../config/configService';
 import { loadSettings, updateSettings } from '../../config/settingsStorage';
+import { CLOUD_MIN_DEPTH_M, CloudMode, CloudSettings } from '../../config/cloudSettings';
+
+type CloudFlag = 'weather' | 'wind' | 'gloom' | 'shadows' | 'stipple' | 'temporal' | 'cFluff';
+type CloudNumber = 'edge' | 'detailKm' | 'detailAmp' | 'rimSharp' | 'bump' | 'lowDetail' | 'soft' | 'cloudSharp'
+    | 'fluffDensity' | 'fluffSize' | 'fluffCount' | 'fluffDist' | 'fluffSharp';
+interface CloudSlider { key: CloudNumber; label: string; min: number; max: number; step: number; digits: number; unit: string }
 import { JoystickControlDevice } from '../../input/devices/joystickControlDevice';
 import { TouchControlDevice } from '../../input/devices/touchControlDevice';
 import {
@@ -56,10 +62,10 @@ import { homeArea, terrainAreas } from '../../terrain/playArea';
 import { MultiRangeSlider } from './multiRangeSlider';
 import { VIEW_BAND_MAX_KM, VIEW_LAYER_MAX_KM, ViewLayer, ViewRanges } from '../../config/viewRanges';
 
-export type SettingsTab = 'Flight' | 'Graphics' | 'Colours' | 'World' | 'Simulation' | 'General' | 'Help' | 'About';
+export type SettingsTab = 'Flight' | 'Graphics' | 'Colours' | 'World' | 'Simulation' | 'Clouds' | 'General' | 'Help' | 'About';
 
 /** In display order. */
-const TABS: SettingsTab[] = ['Flight', 'Graphics', 'Colours', 'World', 'Simulation', 'General', 'Help', 'About'];
+const TABS: SettingsTab[] = ['Flight', 'Graphics', 'Colours', 'World', 'Simulation', 'Clouds', 'General', 'Help', 'About'];
 
 /**
  * Below this viewport width the eight tab links do not fit the dialog, and the
@@ -1046,30 +1052,6 @@ function sliderValue(event: Event): number {
                         </section>
 
                         <section>
-                            <h3 class="m-0 mb-1 text-base font-medium">Overcast</h3>
-                            <p class="m-0 mb-2 text-sm opacity-70">
-                                A cloud deck between about 2500 and 5000 m, drawn as volumetric cloud
-                                in place of the scattered cumulus: broken at low cover, closed and grey
-                                from below near 100 %, a sunlit sea of cloud from above. 0 % is off,
-                                with the cumulus back. Costs frame rate on slower GPUs.
-                            </p>
-                            <div class="flex items-center gap-4">
-                                <mat-slider class="flex-1" [min]="0" [max]="100" [step]="5">
-                                    <input matSliderThumb [value]="overcast()" (input)="setOvercast($event)">
-                                </mat-slider>
-                                <output class="w-16 text-right tabular-nums">{{ overcast() === 0 ? 'Off' : overcast() + ' %' }}</output>
-                            </div>
-                            <mat-form-field class="w-48 mt-2" subscriptSizing="dynamic">
-                                <mat-label>Cloud resolution</mat-label>
-                                <mat-select [value]="overcastQuality()" (selectionChange)="setOvercastQuality($event.value)">
-                                    @for (option of overcastQualities; track option.value) {
-                                        <mat-option [value]="option.value">{{ option.label }}</mat-option>
-                                    }
-                                </mat-select>
-                            </mat-form-field>
-                        </section>
-
-                        <section>
                             <h3 class="m-0 mb-2 text-base font-medium">Flight model</h3>
                             <mat-radio-group class="grid grid-cols-1 sm:grid-cols-2"
                                 [value]="flightModel()" (change)="setFlightModel($event.value)">
@@ -1124,6 +1106,91 @@ function sliderValue(event: Event): number {
                     </div>
                 }
 
+                @case ('Clouds') {
+                    <div class="flex flex-col gap-6">
+                        <section>
+                            <h3 class="m-0 mb-1 text-base font-medium">Cover</h3>
+                            <p class="m-0 mb-2 text-sm opacity-70">
+                                How much of the sky the clouds take. 0 % is off, with the scattered cumulus
+                                back. Changes apply at once.
+                            </p>
+                            <div class="flex items-center gap-4">
+                                <mat-slider class="flex-1" [min]="0" [max]="100" [step]="5">
+                                    <input matSliderThumb [value]="overcast()" (input)="setOvercast($event)">
+                                </mat-slider>
+                                <output class="w-24 text-right tabular-nums">{{ overcast() === 0 ? 'Off' : overcast() + ' %' }}</output>
+                            </div>
+                            <div class="flex items-center gap-4">
+                                <span class="w-36 text-sm">Height</span>
+                                <mat-slider class="flex-1" [min]="500" [max]="10000" [step]="100">
+                                    <input matSliderStartThumb [value]="clouds().base" (input)="setCloudHeight('base', $event)">
+                                    <input matSliderEndThumb [value]="clouds().top" (input)="setCloudHeight('top', $event)">
+                                </mat-slider>
+                                <output class="w-24 text-right tabular-nums">{{ clouds().base }}–{{ clouds().top }} m</output>
+                            </div>
+                        </section>
+
+                        <section>
+                            <h3 class="m-0 mb-2 text-base font-medium">Style</h3>
+                            <mat-radio-group class="grid grid-cols-1 sm:grid-cols-2"
+                                [value]="clouds().mode" (change)="setCloud('mode', $event.value)">
+                                @for (option of cloudModes; track option.value) {
+                                    <mat-radio-button [value]="option.value">{{ option.label }}</mat-radio-button>
+                                }
+                            </mat-radio-group>
+                        </section>
+
+                        <section class="flex flex-col gap-1">
+                            @for (t of cloudToggles; track t.key) {
+                                @if (t.modes.includes(clouds().mode)) {
+                                    <mat-slide-toggle [checked]="cloudFlag(t.key)" (change)="setCloud(t.key, $event.checked)">
+                                        {{ t.label }}
+                                    </mat-slide-toggle>
+                                }
+                            }
+                        </section>
+
+                        @if (clouds().mode === 'C') {
+                            <section class="flex flex-col gap-2">
+                                <h3 class="m-0 text-base font-medium">Volumetric</h3>
+                                <div class="flex gap-4">
+                                    <mat-form-field class="w-48" subscriptSizing="dynamic">
+                                        <mat-label>Cloud resolution</mat-label>
+                                        <mat-select [value]="overcastQuality()" (selectionChange)="setOvercastQuality($event.value)">
+                                            @for (option of overcastQualities; track option.value) {
+                                                <mat-option [value]="option.value">{{ option.label }}</mat-option>
+                                            }
+                                        </mat-select>
+                                    </mat-form-field>
+                                    <mat-form-field class="w-48" subscriptSizing="dynamic">
+                                        <mat-label>Upscale</mat-label>
+                                        <mat-select [value]="clouds().upscale" (selectionChange)="setCloud('upscale', $event.value)">
+                                            <mat-option value="bilinear">Sharp (bilinear)</mat-option>
+                                            <mat-option value="tent">Soft (tent)</mat-option>
+                                        </mat-select>
+                                    </mat-form-field>
+                                </div>
+                            </section>
+                        }
+
+                        @for (group of cloudSliderGroups; track group.title) {
+                            @if (group.modes.includes(clouds().mode) && (group.title !== 'Fluff' || clouds().mode === 'D' || clouds().cFluff)) {
+                                <section class="flex flex-col">
+                                    <h3 class="m-0 mb-1 text-base font-medium">{{ group.title }}</h3>
+                                    @for (c of group.sliders; track c.key) {
+                                        <div class="flex items-center gap-4">
+                                            <span class="w-36 text-sm">{{ c.label }}</span>
+                                            <mat-slider class="flex-1" [min]="c.min" [max]="c.max" [step]="c.step">
+                                                <input matSliderThumb [value]="cloudValue(c.key)" (input)="setCloudNumber(c.key, $event)">
+                                            </mat-slider>
+                                            <output class="w-24 text-right tabular-nums">{{ cloudValue(c.key).toFixed(c.digits) }}{{ c.unit }}</output>
+                                        </div>
+                                    }
+                                </section>
+                            }
+                        }
+                    </div>
+                }
                 @case ('General') {
                     <div class="flex flex-col gap-6">
                         <section>
@@ -1501,6 +1568,43 @@ export class SettingsDialog {
         { value: 0.25, label: 'Quarter (fastest)' },
     ];
     readonly overcastQuality = signal(this.config.overcastQuality.getActive());
+    readonly clouds = signal(this.config.clouds.getActive());
+    readonly cloudModes: Option<CloudMode>[] = [
+        { value: 'A', label: 'Grey sky and fog' },
+        { value: 'B', label: 'Stratus layer' },
+        { value: 'C', label: 'Volumetric' },
+        { value: 'D', label: 'Impostors' },
+    ];
+    readonly cloudToggles: { key: CloudFlag; label: string; modes: string }[] = [
+        { key: 'weather', label: 'Weather map (cloud fields and gaps)', modes: 'BCD' },
+        { key: 'wind', label: 'Drift with the wind', modes: 'BCD' },
+        { key: 'gloom', label: 'Dim the light under the cover', modes: 'ABCD' },
+        { key: 'shadows', label: 'Shadows on the ground', modes: 'BCD' },
+        { key: 'stipple', label: 'Dithered edges', modes: 'BCD' },
+        { key: 'temporal', label: 'Average over frames', modes: 'C' },
+        { key: 'cFluff', label: 'Impostor fluff on top', modes: 'C' },
+    ];
+    readonly cloudSliderGroups: { title: string; modes: string; sliders: CloudSlider[] }[] = [
+        { title: 'Volumetric detail', modes: 'C', sliders: [
+            { key: 'edge', label: 'Edge sharpness', min: 2, max: 30, step: 1, digits: 0, unit: '' },
+            { key: 'detailKm', label: 'Detail reach', min: 2, max: 60, step: 1, digits: 0, unit: ' km' },
+            { key: 'detailAmp', label: 'Billow depth', min: 0, max: 0.3, step: 0.01, digits: 2, unit: '' },
+            { key: 'rimSharp', label: 'Rim sharpness', min: 0, max: 1, step: 0.1, digits: 1, unit: '' },
+        ] },
+        { title: 'Impostor detail', modes: 'D', sliders: [
+            { key: 'bump', label: 'Top detail', min: 0, max: 2, step: 0.1, digits: 1, unit: '' },
+            { key: 'lowDetail', label: 'Lower detail', min: 0, max: 1, step: 0.1, digits: 1, unit: '' },
+            { key: 'soft', label: 'Seam softness', min: 0, max: 1, step: 0.1, digits: 1, unit: '' },
+            { key: 'cloudSharp', label: 'Edge sharpness', min: 0, max: 1, step: 0.1, digits: 1, unit: '' },
+        ] },
+        { title: 'Fluff', modes: 'CD', sliders: [
+            { key: 'fluffDensity', label: 'Density', min: 0, max: 1, step: 0.05, digits: 2, unit: '' },
+            { key: 'fluffSize', label: 'Size', min: 0.05, max: 0.6, step: 0.05, digits: 2, unit: '' },
+            { key: 'fluffCount', label: 'Quantity', min: 0, max: 60, step: 1, digits: 0, unit: '' },
+            { key: 'fluffDist', label: 'Distance', min: 0, max: 1, step: 0.1, digits: 1, unit: '' },
+            { key: 'fluffSharp', label: 'Edge sharpness', min: 0, max: 1, step: 0.1, digits: 1, unit: '' },
+        ] },
+    ];
     readonly roadsOptions = ROADS_OPTIONS;
     readonly carrierOptions = CARRIER_IDS.map(value => ({ value, label: CARRIER_LABELS[value] }));
     /** The carrier sailing now: picked on boot, so a change reloads. */
@@ -1686,6 +1790,36 @@ export class SettingsDialog {
         this.config.overcastQuality.setActive(scale);
         updateSettings({ overcastQuality: scale });
         this.overcastQuality.set(scale);
+    }
+
+    cloudValue(key: CloudNumber): number {
+        return this.clouds()[key];
+    }
+
+    cloudFlag(key: CloudFlag): boolean {
+        return this.clouds()[key];
+    }
+
+    setCloud<K extends keyof CloudSettings>(key: K, value: CloudSettings[K]) {
+        this.config.clouds.setActive({ ...this.config.clouds.getActive(), [key]: value });
+        const clouds = this.config.clouds.getActive();
+        updateSettings({ clouds });
+        this.clouds.set(clouds);
+    }
+
+    setCloudNumber(key: CloudNumber, event: Event) {
+        this.setCloud(key, sliderValue(event));
+    }
+
+    /** The two thumbs of the height slider; they keep CLOUD_MIN_DEPTH_M apart. */
+    setCloudHeight(which: 'base' | 'top', event: Event) {
+        const v = sliderValue(event);
+        const c = this.config.clouds.getActive();
+        if (which === 'base') {
+            this.setCloud('base', Math.min(v, c.top - CLOUD_MIN_DEPTH_M));
+        } else {
+            this.setCloud('top', Math.max(v, c.base + CLOUD_MIN_DEPTH_M));
+        }
     }
 
     setOvercast(event: Event) {

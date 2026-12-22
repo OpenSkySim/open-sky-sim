@@ -3,6 +3,7 @@ import { AiPersonality, clampAiPersonality } from "../ai/tunable/aiPersonality";
 import { KeyboardControlLayoutId } from "../input/devices/keyboardControlDevice";
 import { KeyboardPitchStickMode } from "../input/keyboardLayouts";
 import { ColourAdjust, clampColourAdjust } from "../scene/materials/shaders/colourAdjust";
+import { CloudSettings, DEFAULT_CLOUD_SETTINGS, sanitizeCloudSettings } from "./cloudSettings";
 import { AiPilotModels, FlightModels, RoadsMode, TechProfiles, TerrainColours, TerrainShading, UnitSystems } from "../state/gameDefs";
 import {
     LANDUSE_REVEAL_MIN_PX_MAX, LANDUSE_REVEAL_MIN_PX_MIN,
@@ -111,6 +112,8 @@ export interface AppSettings {
     overcast: number;
     /** Resolution the overcast is marched at, per axis: 1, 0.5 or 0.25. */
     overcastQuality: number;
+    /** The cloud options (style, layer height, detail, fluff); see cloudSettings.ts. */
+    clouds: CloudSettings;
     /** Opponents take off from another airfield instead of appearing in the air. */
     opponentsScramble: boolean;
     /** Which baked roads are stroked over the terrain: none, major only, or all. */
@@ -171,6 +174,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     buildings: true,
     overcast: 0,
     overcastQuality: 0.5,
+    clouds: DEFAULT_CLOUD_SETTINGS,
     opponentsScramble: false,
     roads: RoadsMode.ALL,
     renderScale: 1,
@@ -257,6 +261,7 @@ export function loadSettings(): AppSettings {
                 : (parsed.overcast as unknown) === true ? 90 : DEFAULT_SETTINGS.overcast,
             overcastQuality: [1, 0.5, 0.25].includes(parsed.overcastQuality as number)
                 ? parsed.overcastQuality as number : DEFAULT_SETTINGS.overcastQuality,
+            clouds: sanitizeCloudSettings(parsed.clouds),
             opponentsScramble: typeof parsed.opponentsScramble === 'boolean'
                 ? parsed.opponentsScramble : DEFAULT_SETTINGS.opponentsScramble,
             roads: isValidRoadsMode(parsed.roads) ? parsed.roads : DEFAULT_SETTINGS.roads,
