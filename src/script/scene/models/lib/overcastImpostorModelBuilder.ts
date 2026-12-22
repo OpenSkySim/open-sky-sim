@@ -3,7 +3,7 @@ import { CloudSettings } from '../../../config/cloudSettings';
 import { WGS84_A } from '../../../terrain/geodesy';
 import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
 import { Model, ModelLibBuilder } from '../models';
-import { OVERCAST_UNIFORMS, overcastNoise } from './overcastModelBuilder';
+import { COLUMN_SHADE_FLOOR, COLUMN_SHADE_FROM_M, COLUMN_SHADE_LENGTH_M, OVERCAST_UNIFORMS, overcastNoise } from './overcastModelBuilder';
 
 /**
  * The cloud lab's impostor clouds (style D) and their fluff, which style C can
@@ -156,6 +156,16 @@ ${HAZE_PARS_FRAGMENT}
 
   // One underside colour, from world-space noise only: the flat base and the
   // sides where they meet it get the very same colour, so no edge shows.
+  // Cloud standing above a point dims all its light: the sun and the sky
+  // reach it only through that cloud. A thin cloud keeps its base light; a
+  // tall tower goes dark underneath.
+  float columnShade(float aboveM) {
+    return clamp(exp(-max(aboveM - ${COLUMN_SHADE_FROM_M.toFixed(1)}, 0.0) / ${COLUMN_SHADE_LENGTH_M.toFixed(1)}), ${COLUMN_SHADE_FLOOR.toFixed(2)}, 1.0);
+  }
+  // The cloud's height, from its centre: the layout puts that at 0.3 of it.
+  float clusterHeight() { return max((heightOf(vCluster.xyz) - uBase) / 0.3, 0.0); }
+  float shadeAt(vec3 p) { return columnShade(clusterHeight() - (heightOf(p) - uBase)); }
+
   vec3 baseColour(vec3 p) {
     return skyAmbient() * mix(0.62, 0.74, n3((p - uAnchor) / 400.0 + vec3(0.4, 6.6, 2.8)));
   }
@@ -254,6 +264,7 @@ ${COMMON_PARS}
       float toBase = 1.0 - smoothstep(0.0, 450.0, above);
       if (toBase > 0.0) col = mix(col, baseColour(hit), toBase * toBase * (3.0 - 2.0 * toBase));
     }
+    col *= shadeAt(hit);
     cloudColour = vec4(applyHaze(col, hit - camScene(), 0.0), edgeAlpha);
   }
 `;
@@ -285,6 +296,7 @@ ${COMMON_PARS}
     vec3 col = mix(skyAmbient() * 0.72, uSunColour * 0.8 + skyAmbient() * 0.3, lambert);
     float toBase = 1.0 - smoothstep(0.0, 450.0, heightOf(p) - uBase);
     col = mix(col, baseColour(p), toBase);
+    col *= shadeAt(p);
     cloudColour = vec4(applyHaze(col, p - camScene(), 0.0), edgeAlpha);
   }
 `;

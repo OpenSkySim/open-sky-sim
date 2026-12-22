@@ -44,6 +44,12 @@ const WEATHER_PLANE = [3.7, 11.3] as const;
 const WEATHER_SPREAD = 1.6;
 /** Lowest cloud top, as a share of the layer, where the type field says stratus. */
 const TYPE_MIN_TOP = 0.5;
+/** Column darkening: cloud above a point up to this depth costs it no light... */
+export const COLUMN_SHADE_FROM_M = 1200;
+/** ...beyond it the light falls by e over this depth... */
+export const COLUMN_SHADE_LENGTH_M = 5000;
+/** ...down to this share at most. */
+export const COLUMN_SHADE_FLOOR = 0.35;
 /** Share of this frame's march in the temporal resolve; the rest is history. */
 const TEMPORAL_BLEND = 0.15;
 /** Clear-air steps: this share of the distance, within these bounds (m). */
@@ -188,6 +194,13 @@ ${HAZE_PARS_FRAGMENT}
   // there instead of twice per lookup.
   bool gWeatherHold = false;
   vec2 gWeatherHeld = vec2(0.0);
+
+  // Cloud standing above a point dims all its light: the sun and the sky
+  // reach it only through that cloud. A thin cloud keeps its base light; a
+  // tall tower goes dark underneath.
+  float columnShade(float aboveM) {
+    return clamp(exp(-max(aboveM - ${COLUMN_SHADE_FROM_M.toFixed(1)}, 0.0) / ${COLUMN_SHADE_LENGTH_M.toFixed(1)}), ${COLUMN_SHADE_FLOOR.toFixed(2)}, 1.0);
+  }
 
   vec2 weather(vec3 q) {
     if (gWeatherHold) return gWeatherHeld;
@@ -417,6 +430,9 @@ ${COMMON_PARS}
       float h = clamp((heightOf(p) - uBase) / (uTop - uBase), 0.0, 1.0);
       // A short first step catches the lump next to the sample.
       float sunOd = sunOpticalDepth(p, 60.0, ${LIGHT_STEPS}) * uExtinction;
+      // How much of this area's cloud stands above the sample.
+      float columnTop = weather(p - uAnchor + uDrift).y * (uTop - uBase);
+      float shadeAbove = columnShade(columnTop - (heightOf(p) - uBase));
       gWeatherHold = false;
       // Steeper than plain Beer: the side away from the sun goes properly dark.
       float beer = exp(-sunOd * ${SELF_SHADOW.toFixed(2)});
@@ -427,7 +443,7 @@ ${COMMON_PARS}
       // which the sun misses, read as shade rather than flat white.
       ambient *= mix(1.0, ${AMBIENT_OCCLUSION.toFixed(2)}, smoothstep(0.0, 0.8, d));
       // Kept under white: sun and sky together clipped the tops flat.
-      vec3 radiance = uSunColour * beer * mix(1.0, powder, 0.5) * phase * max(uSun.y + 0.1, 0.0) * ${SUN_GAIN.toFixed(2)} + ambient;
+      vec3 radiance = (uSunColour * beer * mix(1.0, powder, 0.5) * phase * max(uSun.y + 0.1, 0.0) * ${SUN_GAIN.toFixed(2)} + ambient) * shadeAbove;
       float ext = d * uExtinction;
       float stepT = exp(-ext * dt);
       // Energy-conserving: what the step adds, given what it takes away.
