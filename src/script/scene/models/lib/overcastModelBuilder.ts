@@ -80,6 +80,8 @@ const SELF_SHADOW = 2.5;
 const SHADOW_STEPS = 4;
 /** Sunlight left on the ground under the thickest cloud: the sky still lights it. */
 const SHADOW_FLOOR = 0.3;
+/** Beyond this distance a cloud sample's light comes from fewer, longer steps: a far cloud is a few pixels. */
+const FAR_LIGHT_M = 20000;
 /** No march past this distance (m); the far deck is faded into the haze colour. */
 const MAX_DISTANCE_M = 90_000;
 
@@ -429,7 +431,9 @@ ${COMMON_PARS}
       }
       float h = clamp((heightOf(p) - uBase) / (uTop - uBase), 0.0, 1.0);
       // A short first step catches the lump next to the sample.
-      float sunOd = sunOpticalDepth(p, 60.0, ${LIGHT_STEPS}) * uExtinction;
+      // Far away fewer, longer light steps: the cloud is too small to show the difference.
+      bool farLight = t > ${FAR_LIGHT_M.toFixed(1)};
+      float sunOd = sunOpticalDepth(p, farLight ? 150.0 : 60.0, farLight ? 2 : ${LIGHT_STEPS}) * uExtinction;
       // How much of this area's cloud stands above the sample.
       float columnTop = weather(p - uAnchor + uDrift).y * (uTop - uBase);
       float shadeAbove = columnShade(columnTop - (heightOf(p) - uBase));

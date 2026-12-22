@@ -26,6 +26,12 @@ const IMPOSTOR_CELL_M = 3000;
 const IMPOSTOR_RANGE_M = 70000;
 /** The layout is rebuilt once the camera has moved this far in cloud space (m). */
 const RELAYOUT_M = 10000;
+/** Clouds farther than this from the layout's centre lose their small puffs: a few pixels each there. */
+const PUFF_LOD_M = 20000;
+/** ...farther than this their fluff... */
+const FLUFF_LOD_M = 30000;
+/** ...and farther than this half their lobes, the rest grown to keep the cloud's size. */
+const LOBE_LOD_M = 40000;
 const SHAPE_CELL_M = [5200, 1900] as const;
 const WEATHER_CELL_M = 14000;
 const TYPE_CELL_M = 23000;
@@ -421,7 +427,8 @@ function scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, w
             const lobes = Math.round((6 + Math.floor(grow * 10)) * Math.max(1, depth / REFERENCE_DEPTH_M));
             const clusterOf = [x, base + height * 0.3, z, size];
             // Fluff: loose wisps on an ellipsoid shell round the cloud.
-            const fluffN = Math.round(clouds.fluffCount * (0.5 + 0.5 * grow));
+            const dist = Math.hypot(x - cx, z - cz);
+            const fluffN = dist > FLUFF_LOD_M ? 0 : Math.round(clouds.fluffCount * (0.5 + 0.5 * grow));
             for (let f = 0; f < fluffN; f++) {
                 const an = r() * Math.PI * 2, el = -0.1 + r();
                 const hd = Math.sqrt(Math.max(0, 1 - el * el));
@@ -434,12 +441,15 @@ function scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, w
             if (!withPuffs) {
                 continue;
             }
-            for (let k = 0; k < lobes; k++) {
+            const lobeLod = dist > LOBE_LOD_M;
+            const lobeCount = lobeLod ? Math.max(3, Math.ceil(lobes / 2)) : lobes;
+            const withSmall = dist <= PUFF_LOD_M;
+            for (let k = 0; k < lobeCount; k++) {
                 const an = r() * Math.PI * 2, d = Math.sqrt(r());
                 const up = r();
                 // Lobes higher up sit nearer the middle: a dome on a flat base.
                 const spread = size * d * (1 - 0.6 * up);
-                const lr = size * (0.35 + 0.25 * r()) * (1 - 0.35 * up);
+                const lr = size * (0.35 + 0.25 * r()) * (1 - 0.35 * up) * (lobeLod ? 1.25 : withSmall ? 1 : 1.1);
                 const lx = x + Math.cos(an) * spread, lz = z + Math.sin(an) * spread;
                 // Low lobes sink below the base, which then cuts them flat.
                 const ly = base + lr * 0.35 + up * Math.max(0, height - lr * 1.2);
@@ -447,11 +457,17 @@ function scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, w
                 radii.push(lr);
                 clusters.push(...clusterOf);
                 // Small puffs on the lobe's upper half, and with lower detail on its lower half.
+                // The random numbers are drawn either way, so a cloud's lobes stay put
+                // when it crosses PUFF_LOD_M.
                 const puffs = 2 + Math.floor(r() * 3);
                 const lowPuffs = Math.round(clouds.lowDetail * 3 * r());
                 for (let p = 0; p < puffs + lowPuffs; p++) {
                     const pa = r() * Math.PI * 2, py = p < puffs ? 0.35 + 0.6 * r() : -0.45 + 0.7 * r();
                     const ph = Math.sqrt(1 - py * py);
+                    if (!withSmall) {
+                        r();
+                        continue;
+                    }
                     centres.push(lx + Math.cos(pa) * ph * lr * 0.8, ly + py * lr * 0.8, lz + Math.sin(pa) * ph * lr * 0.8);
                     radii.push(lr * (0.3 + 0.2 * r()));
                     clusters.push(...clusterOf);
