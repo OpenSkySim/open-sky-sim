@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { PaletteCategory } from '../../../config/palettes/palette';
+import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
+import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT, LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from '../../materials/shaders/logDepth';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from "../../materials/materials";
 import { updateUniforms } from '../../utils';
 import { Model, ModelLibBuilder } from "../models";
+import { registerCloudLooks } from './softClouds';
 import { mergeGeometries } from './vegetationModelBuilder';
 
 /**
@@ -47,6 +50,61 @@ export const CIRRUS_STREAK_SHAPES: Record<string, CirrusWisp[]> = {
     ],
 };
 
+/** A soft wisp's opacity through its middle; the stipple covers about a third. */
+const SOFT_OPACITY = 0.5;
+/** Where a soft wisp has faded out, as the squared distance from its middle on the unit sphere. */
+const SOFT_RIM_2 = 0.8;
+
+const SOFT_VERTEX = `
+  precision highp float;
+  /** The vertex on its wisp's unit sphere, and the wisp's half axes, metres. */
+  attribute vec3 wispPoint;
+  attribute vec3 wispAxes;
+  varying vec3 vWispPoint;
+  varying vec3 vWispRay;
+  varying vec3 vHazeRay;
+${LOG_DEPTH_PARS_VERTEX}
+  void main() {
+  #ifdef USE_INSTANCING
+    mat4 model = modelMatrix * instanceMatrix;
+  #else
+    mat4 model = modelMatrix;
+  #endif
+    vec4 world = model * vec4(position, 1.0);
+    vHazeRay = world.xyz;
+    vWispPoint = wispPoint;
+    // Camera to vertex in the wisp's own axes (the model is only moved and
+    // turned), scaled to where the wisp is a unit sphere.
+    vWispRay = (transpose(mat3(model)) * (world.xyz - cameraPosition)) / wispAxes;
+    gl_Position = projectionMatrix * viewMatrix * world;
+${LOG_DEPTH_VERTEX}
+  }
+`;
+
+const SOFT_FRAGMENT = `
+  precision highp float;
+  uniform vec3 color;
+  uniform vec3 colorSecondary;
+  varying vec3 vWispPoint;
+  varying vec3 vWispRay;
+  varying vec3 vHazeRay;
+${LOG_DEPTH_PARS_FRAGMENT}
+${HAZE_PARS_FRAGMENT}
+  void main() {
+    // How near the ray passes the wisp's middle: 0 through it, 1 at the rim.
+    // Clear a little before the rim, inside the mesh's flat-sided outline.
+    vec3 ray = normalize(vWispRay);
+    float along = dot(vWispPoint, ray);
+    float miss2 = max(dot(vWispPoint, vWispPoint) - along * along, 0.0);
+    float body = max(1.0 - miss2 / ${SOFT_RIM_2.toFixed(3)}, 0.0);
+    float alpha = ${SOFT_OPACITY.toFixed(3)} * body * body;
+    if (alpha <= 0.004) discard;
+    // The stipple's two tones, evenly mixed.
+    gl_FragColor = vec4(applyHaze(mix(color, colorSecondary, 0.5), vHazeRay, 0.0), alpha);
+${LOG_DEPTH_FRAGMENT}
+  }
+`;
+
 export class CirrusModelLibBuilder implements ModelLibBuilder {
 
     constructor(public type: string, private wisps: CirrusWisp[]) { }
@@ -69,7 +127,19 @@ export class CirrusModelLibBuilder implements ModelLibBuilder {
             g.translate(w.x, w.y, w.z);
             return g;
         }));
-        const mesh = new THREE.Mesh(geometry, materials.build({
+        const points: number[] = [];
+        const axes: number[] = [];
+        for (const w of this.wisps) {
+            // As the merged geometry has them: unindexed, wisp after wisp.
+            const unit = new THREE.IcosahedronGeometry(1, 1).getAttribute('position');
+            for (let i = 0; i < unit.count; i++) {
+                points.push(unit.getX(i), unit.getY(i), unit.getZ(i));
+                axes.push(w.length / 2, w.height / 2, w.width / 2);
+            }
+        }
+        geometry.setAttribute('wispPoint', new THREE.Float32BufferAttribute(points, 3));
+        geometry.setAttribute('wispAxes', new THREE.Float32BufferAttribute(axes, 3));
+        const stipple = materials.build({
             type: SceneMaterialPrimitiveType.MESH,
             category: PaletteCategory.SKY_CLOUD,
             depthWrite: false,
@@ -79,8 +149,23 @@ export class CirrusModelLibBuilder implements ModelLibBuilder {
             // read as fibrous wisps rather than a flat, uniform wash.
             alphaDither: 0.35,
             colorDither: true,
-        }));
+        }) as THREE.ShaderMaterial;
+        const mesh = new THREE.Mesh(geometry, stipple);
         mesh.onBeforeRender = updateUniforms;
+        // Shares the stippled material's colours, so the palette paints both.
+        const soft = new THREE.ShaderMaterial({
+            vertexShader: SOFT_VERTEX,
+            fragmentShader: SOFT_FRAGMENT,
+            uniforms: {
+                ...HAZE_UNIFORMS,
+                color: stipple.uniforms.color,
+                colorSecondary: stipple.uniforms.colorSecondary,
+            },
+            transparent: true,
+            depthWrite: false,
+        });
+        const softMesh = new THREE.Mesh(geometry, soft);
+        registerCloudLooks(stipple, soft);
 
         let maxRadius = 0;
         let maxY = 0;
@@ -93,7 +178,7 @@ export class CirrusModelLibBuilder implements ModelLibBuilder {
         return {
             lod: [{
                 flats: [],
-                volumes: [mesh]
+                volumes: [mesh, softMesh]
             }],
             animations: [],
             maxSize: 2 * maxRadius,

@@ -4,7 +4,10 @@ import { PaletteCategory } from '../../../config/palettes/palette';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from "../../materials/materials";
 import { updateUniforms } from '../../utils';
 import { SUN_UNIFORMS, SUN_VISIBILITY } from '../../materials/shaders/sun';
+import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
+import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT, LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from '../../materials/shaders/logDepth';
 import { Model, ModelLibBuilder } from "../models";
+import { registerCloudLooks } from './softClouds';
 
 /** Share of its light a cloud keeps when the sun is wholly hidden from the viewer. */
 const HIDDEN_SUN_CLOUD_LIGHT = 0.35;
@@ -328,6 +331,8 @@ interface HazePuff {
     y: number;
     z: number;
     r: number;
+    /** Unit direction out of its lobe: which way the body below it faces. */
+    out: [number, number, number];
 }
 
 /**
@@ -361,7 +366,7 @@ function placeHazeTierPuffs(lobes: CloudPuffLobe[], tier: HazeTier, tierIndex: n
             // as holes in the underside. This keeps every puff's whole body
             // clear of it with room to spare.
             const puffY = Math.max(l.y + dirY * dist, minY + puffR * 1.6);
-            puffs.push({ x: l.x + dirX * dist, y: puffY, z: l.z + dirZ * dist, r: puffR });
+            puffs.push({ x: l.x + dirX * dist, y: puffY, z: l.z + dirZ * dist, r: puffR, out: [dirX, dirY, dirZ] });
         }
     }
     return puffs;
@@ -432,6 +437,7 @@ function buildHazeLevels(lobes: CloudPuffLobe[], solids: SolidLobe[], minY: numb
     const positions = new Float32Array(vertexCount * 3);
     const normals = new Float32Array(vertexCount * 3);
     const levels = new Float32Array(vertexCount);
+    const outs = new Float32Array(vertexCount * 3);
     const index = vertexCount > 65535
         ? new Uint32Array(puffCount * unitIndex.count)
         : new Uint16Array(puffCount * unitIndex.count);
@@ -444,6 +450,7 @@ function buildHazeLevels(lobes: CloudPuffLobe[], solids: SolidLobe[], minY: numb
                 const nx = unitPos.getX(v), ny = unitPos.getY(v), nz = unitPos.getZ(v);
                 positions.set([puff.x + nx * puff.r, puff.y + ny * puff.r, puff.z + nz * puff.r], (v0 + v) * 3);
                 normals.set([nx, ny, nz], (v0 + v) * 3);
+                outs.set(puff.out, (v0 + v) * 3);
                 levels[v0 + v] = HAZE_TIERS[ti].alphaDither;
             }
             for (let i = 0; i < unitIndex.count; i++) {
@@ -456,6 +463,7 @@ function buildHazeLevels(lobes: CloudPuffLobe[], solids: SolidLobe[], minY: numb
     const positionAttr = new THREE.BufferAttribute(positions, 3);
     const normalAttr = new THREE.BufferAttribute(normals, 3);
     const levelAttr = new THREE.BufferAttribute(levels, 1);
+    const outAttr = new THREE.BufferAttribute(outs, 3);
     const indexAttr = new THREE.BufferAttribute(index, 1);
     const bounds = new THREE.BufferGeometry();
     bounds.setAttribute('position', positionAttr);
@@ -466,6 +474,7 @@ function buildHazeLevels(lobes: CloudPuffLobe[], solids: SolidLobe[], minY: numb
         g.setAttribute('position', positionAttr);
         g.setAttribute('normal', normalAttr);
         g.setAttribute('ditherLevel', levelAttr);
+        g.setAttribute('outward', outAttr);
         g.setIndex(indexAttr);
         g.setDrawRange(0, ends[tierCount - 1]);
         g.boundingSphere = bounds.boundingSphere;
@@ -515,6 +524,142 @@ function cullBuriedTriangles(geometry: THREE.BufferGeometry, solids: SolidLobe[]
     out.computeBoundingSphere();
     out.computeBoundingBox();
     return out;
+}
+
+/** How much bigger than its lobe the soft skirt round it is. */
+const SKIRT_SCALE = 1.4;
+/** Where the skirt is full and where it has faded out, as shares of its radius: from just inside the lobe's edge. */
+const SKIRT_FULL = 0.68;
+const SKIRT_CLEAR = 0.95;
+/** Where a soft puff has faded out, squared: inside the flat faces of its icosahedron. */
+const SOFT_PUFF_RIM_2 = 0.63;
+
+/**
+ * The blended look: each puff and skirt is a sphere faded by how near the
+ * view ray passes its middle, lit as the solid body is (shadedVP), so the
+ * parts run into each other. `normal` is the vertex on its unit sphere.
+ */
+const SOFT_VERTEX = `
+  precision highp float;
+#ifndef SKIRT
+  attribute float ditherLevel;
+  attribute vec3 outward;
+  varying float vLevel;
+  varying vec3 vOutward;
+#endif
+  varying vec3 vPoint;
+  varying vec3 vRay;
+${LOG_DEPTH_PARS_VERTEX}
+  void main() {
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vRay = world.xyz - cameraPosition;
+    vPoint = mat3(modelMatrix) * normal;
+#ifndef SKIRT
+    vLevel = ditherLevel;
+    vOutward = mat3(modelMatrix) * outward;
+#endif
+    gl_Position = projectionMatrix * viewMatrix * world;
+${LOG_DEPTH_VERTEX}
+  }
+`;
+
+const SOFT_FRAGMENT = `
+  precision highp float;
+  uniform vec3 color;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunAmbient;
+  uniform vec3 uSunDirect;
+#ifndef SKIRT
+  varying float vLevel;
+  varying vec3 vOutward;
+#endif
+  varying vec3 vPoint;
+  varying vec3 vRay;
+${LOG_DEPTH_PARS_FRAGMENT}
+${HAZE_PARS_FRAGMENT}
+  void main() {
+    vec3 ray = normalize(vRay);
+    // The point of the ray nearest the sphere's middle.
+    vec3 nearest = vPoint - ray * dot(vPoint, ray);
+#ifdef SKIRT
+    float alpha = 1.0 - smoothstep(${SKIRT_FULL.toFixed(3)}, ${SKIRT_CLEAR.toFixed(3)}, length(nearest));
+    vec3 n = normalize(nearest);
+#else
+    float alpha = vLevel * smoothstep(0.0, 1.0, 1.0 - dot(nearest, nearest) / ${SOFT_PUFF_RIM_2.toFixed(3)});
+    // Mostly as the body under it: lit by its own roundness alone, a puff's
+    // shadow side read as a dark dent in the cloud.
+    vec3 n = normalize(vOutward + vPoint * 0.25);
+#endif
+    if (alpha <= 0.004) discard;
+    // The body's own light, as shadedVP has it at uShadeContrast 0.
+    float ndl = max(dot(n, uSunDir), 0.0);
+    float skyView = mix(0.5, 1.0, 0.5 + 0.5 * n.y);
+    vec3 light = uSunAmbient * skyView * mix(0.8, 1.0, ndl) + uSunDirect * ndl * 1.12;
+    gl_FragColor = vec4(applyHaze(color * light, vRay, 0.0), alpha);
+${LOG_DEPTH_FRAGMENT}
+  }
+`;
+
+/** A soft material in the colour and light of the solid body's. */
+function softMaterial(body: THREE.ShaderMaterial, skirt: boolean): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+        vertexShader: SOFT_VERTEX,
+        fragmentShader: SOFT_FRAGMENT,
+        defines: skirt ? { SKIRT: '' } : {},
+        uniforms: {
+            ...HAZE_UNIFORMS,
+            color: body.uniforms.color,
+            uSunDir: SUN_UNIFORMS.uSunDir,
+            uSunAmbient: { value: SUN_UNIFORMS.uSunAmbient.value },
+            uSunDirect: { value: SUN_UNIFORMS.uSunDirect.value },
+        },
+        // The skirt's far half only: the body hides it but round its edge.
+        side: skirt ? THREE.BackSide : THREE.FrontSide,
+        transparent: true,
+        depthWrite: false,
+    });
+}
+
+/** Follows the body's light, dimmed with the sun hidden (sunVisibleUniforms). */
+function followBodyLight(body: THREE.ShaderMaterial): BeforeRender {
+    const hook = function (this: THREE.Mesh, ...args: BeforeRenderArgs) {
+        const material = args[4] as THREE.ShaderMaterial;
+        const st = solidStates.get(body);
+        if (st !== undefined && material.uniforms.uSunDirect.value !== st.direct) {
+            material.uniforms.uSunDirect.value = st.direct;
+            material.uniforms.uSunAmbient.value = st.ambient;
+        }
+        material.uniformsNeedUpdate = true;
+    } as BeforeRender;
+    return Object.assign(hook, { keepOnClone: true });
+}
+
+/** A sphere round every lobe, cut at the lobe's own base; `normal` as SOFT_VERTEX wants it. */
+function buildSkirts(lobes: CloudPuffLobe[], cutY: (l: CloudPuffLobe) => number): THREE.BufferGeometry {
+    const unit = mergeVertices(new THREE.IcosahedronGeometry(1, 2).deleteAttribute('normal').deleteAttribute('uv'));
+    const pos = unit.getAttribute('position');
+    const unitIndex = unit.getIndex()!;
+    const positions: number[] = [];
+    const points: number[] = [];
+    const index: number[] = [];
+    lobes.forEach((l, li) => {
+        const r = l.r * SKIRT_SCALE;
+        for (let v = 0; v < pos.count; v++) {
+            const y = Math.max(l.y + pos.getY(v) * r, cutY(l));
+            positions.push(l.x + pos.getX(v) * r, y, l.z + pos.getZ(v) * r);
+            points.push(pos.getX(v), (y - l.y) / r, pos.getZ(v));
+        }
+        for (let i = 0; i < unitIndex.count; i++) {
+            index.push(li * pos.count + unitIndex.getX(i));
+        }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(points, 3));
+    g.setIndex(index);
+    g.computeBoundingSphere();
+    g.computeBoundingBox();
+    return g;
 }
 
 /** Icosphere detail of the solid body; see build(). */
@@ -570,7 +715,7 @@ export class CloudModelLibBuilder implements ModelLibBuilder {
             g.translate(l.x, l.y, l.z);
             return g;
         })), solids);
-        const mesh = new THREE.Mesh(geometry, materials.build({
+        const bodyMaterial = materials.build({
             type: SceneMaterialPrimitiveType.MESH,
             category: PaletteCategory.SKY_CLOUD,
             depthWrite: true,
@@ -579,7 +724,8 @@ export class CloudModelLibBuilder implements ModelLibBuilder {
             // per-face facets — clouds are real volumes with a sunlit top and
             // a shadowed, flat underside.
             shaded: true,
-        }));
+        }) as THREE.ShaderMaterial;
+        const mesh = new THREE.Mesh(geometry, bodyMaterial);
         mesh.onBeforeRender = sunVisibleUniforms();
 
         // Screen-space stipple discard — no real alpha blend pipeline here,
@@ -604,13 +750,22 @@ export class CloudModelLibBuilder implements ModelLibBuilder {
             colorDither: true,
         });
         const hazeLevels = buildHazeLevels(this.lobes, solids, baseY);
+        // The blended look (softClouds.ts): the same puffs, and a skirt that
+        // fades each lobe's edge out.
+        const softPuffs = softMaterial(bodyMaterial, false);
+        const skirtMaterial = softMaterial(bodyMaterial, true);
+        registerCloudLooks(hazeMaterial, softPuffs, skirtMaterial);
+        const skirt = new THREE.Mesh(buildSkirts(this.lobes, cutY), skirtMaterial);
+        skirt.onBeforeRender = followBodyLight(bodyMaterial);
         const hazeMeshes = LOD_HAZE_TIER_COUNTS.map(count => {
             if (count === 0) {
                 return undefined;
             }
             const m = new THREE.Mesh(hazeLevels(count), hazeMaterial);
             m.onBeforeRender = sunVisibleColours();
-            return m;
+            const soft = new THREE.Mesh(m.geometry, softPuffs);
+            soft.onBeforeRender = followBodyLight(bodyMaterial);
+            return [m, soft];
         });
 
         // Growth puffs reach up to ~1.6r out from a lobe's centre plus their
@@ -631,7 +786,7 @@ export class CloudModelLibBuilder implements ModelLibBuilder {
         return {
             lod: hazeMeshes.map(haze => ({
                 flats: [],
-                volumes: haze ? [mesh, haze] : [mesh],
+                volumes: haze ? [mesh, ...haze, skirt] : [mesh, skirt],
             })),
             animations: [],
             maxSize: 2 * maxRadius,

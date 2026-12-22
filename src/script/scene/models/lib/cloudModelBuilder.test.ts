@@ -5,16 +5,36 @@ import { HDNoonPalette } from '../../../config/palettes/hd-noon';
 import { DisplayShading, FogQuality } from '../../../config/profiles/profile';
 import { SceneMaterialManager } from '../../materials/materials';
 import { CLOUD_PUFF_SHAPES, CloudModelLibBuilder } from './cloudModelBuilder';
+import { setCloudsSoft } from './softClouds';
 
 function build() {
     const materials = new SceneMaterialManager(HDNoonPalette, FogQuality.HIGH, DisplayShading.FULL);
     return new CloudModelLibBuilder('large', CLOUD_PUFF_SHAPES.large).build(materials);
 }
 
+/** Meshes each level draws in the look now set. */
+function drawn(model: ReturnType<typeof build>): number[] {
+    return model.lod.map(level => level.volumes
+        .filter(o => ((o as THREE.Mesh).material as THREE.Material).visible).length);
+}
+
 describe('cloud haze', () => {
     it('draws every level as the solid body plus at most one haze mesh', () => {
-        const counts = build().lod.map(level => level.volumes.length);
-        assert.deepEqual(counts, [2, 2, 2, 1]);
+        assert.deepEqual(drawn(build()), [2, 2, 2, 1]);
+    });
+
+    it('swaps the stipple for soft puffs and a skirt with blurred edges', () => {
+        const model = build();
+        const stipple = (model.lod[0].volumes[1] as THREE.Mesh).material as THREE.Material;
+        try {
+            setCloudsSoft(true);
+            assert.deepEqual(drawn(model), [3, 3, 3, 2]);
+            assert.equal(stipple.visible, false);
+            assert.deepEqual(drawn(build()), [3, 3, 3, 2], 'a model built later too');
+        } finally {
+            setCloudsSoft(false);
+        }
+        assert.deepEqual(drawn(model), [2, 2, 2, 1]);
     });
 
     it('draws nested prefixes of one buffer, each puff at its own tier level', () => {

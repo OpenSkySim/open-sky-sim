@@ -29,6 +29,7 @@ const SUN_SKYLINE_EVERY_FRAMES = 4;
 import { fitToGamut, GLARE_CLOUD_T, makeSkyPainter, paintSkyDome, SkyDome, skyDomeOf } from '../scene/models/lib/skyDomeModelBuilder';
 import { paintSunBloom } from '../scene/models/lib/sunModelBuilder';
 import { CloudSettings } from '../config/cloudSettings';
+import { setCloudsSoft } from '../scene/models/lib/softClouds';
 import { IMPOSTOR_UNIFORMS, impostorStats, setImpostorBlur, updateImpostorLayout } from '../scene/models/lib/overcastImpostorModelBuilder';
 import { OVERCAST_SCALE, OVERCAST_TEMPORAL, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
 import { ATMOSPHERE_SHELL_UNIFORMS, SHELL_MAX_AREAS, bakedInsideRadiusM } from '../scene/models/lib/atmosphereShellModelBuilder';
@@ -4463,6 +4464,7 @@ export class Game {
         }
         if (this.cirrusField) {
             this.cirrusField.enabled = cloudsShown;
+            setCloudsSoft(this.configService.clouds.getActive().edgeStyle === 'blur');
         }
     }
 
