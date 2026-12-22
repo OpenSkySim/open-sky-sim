@@ -181,7 +181,15 @@ ${HAZE_PARS_FRAGMENT}
   // value pushed up in some areas and down in others so clouds gather in
   // fields with clear gaps between; y is how high the clouds there reach, as
   // a share of the layer: flat stratus in some areas, towers in others.
+  // A held weather value: the light march and the surface gradient sample
+  // within a few hundred metres of one point, where the
+  // weather map (cells of 14 km and more) does not change; they read it once
+  // there instead of twice per lookup.
+  bool gWeatherHold = false;
+  vec2 gWeatherHeld = vec2(0.0);
+
   vec2 weather(vec3 q) {
+    if (gWeatherHold) return gWeatherHeld;
     if (uWeatherOn < 0.5) return vec2(uCoverage, 1.0);
     float wc = noise3(vec3(q.x * ${(1 / WEATHER_CELL_M).toExponential(6)}, ${WEATHER_PLANE[0].toFixed(1)}, q.z * ${(1 / WEATHER_CELL_M).toExponential(6)}));
     float wt = noise3(vec3(q.x * ${(1 / TYPE_CELL_M).toExponential(6)}, ${WEATHER_PLANE[1].toFixed(1)}, q.z * ${(1 / TYPE_CELL_M).toExponential(6)}));
@@ -232,6 +240,13 @@ ${HAZE_PARS_FRAGMENT}
       f += (billow - 0.6) * amp * (0.6 + 0.8 * hh);
     }
     return clamp(f * uEdge, 0.0, 1.0) * profile;
+  }
+
+  // Holds the weather at p for the lookups that follow (see gWeatherHold).
+  void holdWeather(vec3 p) {
+    gWeatherHold = false;
+    gWeatherHeld = weather(p - uAnchor + uDrift);
+    gWeatherHold = true;
   }
 
   float henyeyGreenstein(float cosTheta, float g) {
@@ -384,6 +399,7 @@ ${COMMON_PARS}
       }
       clear = 0;
       shaded++;
+      holdWeather(p);
       if (surfaceShade < 0.0) {
         // The surface's facing from the full density nearby, so the lumps
         // shade themselves; the step shrinks with the lumps near the camera.
@@ -400,6 +416,7 @@ ${COMMON_PARS}
       float h = clamp((heightOf(p) - uBase) / (uTop - uBase), 0.0, 1.0);
       // A short first step catches the lump next to the sample.
       float sunOd = sunOpticalDepth(p, 60.0, ${LIGHT_STEPS}) * uExtinction;
+      gWeatherHold = false;
       // Steeper than plain Beer: the side away from the sun goes properly dark.
       float beer = exp(-sunOd * ${SELF_SHADOW.toFixed(2)});
       float powder = 1.0 - exp(-sunOd * 2.0);
@@ -690,6 +707,21 @@ ${COMMON_PARS}
     vec2 pos = (gl_FragCoord.xy - uViewport.xy) / uViewport.zw * uLowSize - 0.5;
     vec2 base = floor(pos);
     float radius = uTent > 0.5 ? 2.0 : 1.0;
+    // Empty footprint, nothing to filter: each bilinear fetch below is the
+    // mean of a 2x2 block of texels, so four times it bounds every alpha in
+    // the block. Below the rim's lower edge rimmed() draws nothing, so a
+    // footprint with no texel that high comes out exactly empty; most sky and
+    // clear ground skips the depth-weighted taps.
+    float lo = mix(0.06, 0.275, uRimSharp);
+    float blockMax;
+    if (radius < 1.5) {
+      blockMax = texture2D(uClouds, (base + 1.0) / uLowSize).a;
+    } else {
+      blockMax = max(
+        max(texture2D(uClouds, base / uLowSize).a, texture2D(uClouds, (base + vec2(2.0, 0.0)) / uLowSize).a),
+        max(texture2D(uClouds, (base + vec2(0.0, 2.0)) / uLowSize).a, texture2D(uClouds, (base + 2.0) / uLowSize).a));
+    }
+    if (blockMax * 4.0 < lo) return vec4(0.0);
     vec4 sum = vec4(0.0);
     float total = 0.0;
     vec4 nearest = vec4(0.0);
@@ -890,6 +922,11 @@ const RESOLVE_FRAGMENT_PROGRAM = `
         hi = max(hi, n);
       }
     }
+    // Nothing here or around: the history clamps to empty, so does the blend.
+    if (hi == vec4(0.0)) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
     // Where this pixel's view direction pointed last frame. Clouds are far
     // next to the camera's own travel in a frame: the direction alone will do.
     vec4 nearPoint = uProjInv * vec4(uv * 2.0 - 1.0, -1.0, 1.0);
@@ -955,8 +992,10 @@ function lowTargetFor(width: number, height: number): THREE.WebGLRenderTarget {
             // 8 bits: premultiplied cloud light stays under 1.
             type: THREE.UnsignedByteType,
             format: THREE.RGBAFormat,
-            minFilter: THREE.NearestFilter,
-            magFilter: THREE.NearestFilter,
+            // Linear for the upsample's empty-block test; every other read
+            // is at a texel centre, where linear returns the texel itself.
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
             depthBuffer: false,
             generateMipmaps: false,
         });

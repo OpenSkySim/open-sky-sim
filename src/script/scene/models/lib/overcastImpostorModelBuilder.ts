@@ -168,6 +168,9 @@ ${COMMON_PARS}
     // How near the ray passes the centre (0) or the rim (1), wobbled by noise
     // so the outline is lumpy, not a circle.
     float miss = sqrt(max(dot(oc, oc) - b * b, 0.0)) / vRadius;
+    // The wobble moves the rim by 0.11 at most: past that, nothing is drawn
+    // whatever the noise says, so skip reading it (half of each quad).
+    if (miss >= 1.11) discard;
     vec3 near = camScene() + d * max(-b, 0.0);
     float wobble = (n3((near - uAnchor) / 160.0 + vec3(1.7, 4.2, 0.3)) - 0.5) * 0.22;
     // Sharpness narrows the dithered band at the rim, down to a hard cut.
@@ -200,15 +203,18 @@ ${COMMON_PARS}
     }
     float crease = 1.0;
     vec3 hq = hit - uAnchor;
-    if (!base && uBump > 0.0) {
-      // Cauliflower: two octaves of bumps, full on top, uLowDetail of it
-      // down the sides towards the base.
-      float up = mix(uLowDetail, 1.0, smoothstep(-0.2, 0.6, n.y));
+    // Cauliflower: two octaves of bumps, full on top, uLowDetail of it down
+    // the sides towards the base. Reads whose weight is zero are skipped.
+    float up = mix(uLowDetail, 1.0, smoothstep(-0.2, 0.6, n.y));
+    if (!base && uBump > 0.0 && up > 0.0) {
       vec3 q = hq / 220.0;
       vec3 g1 = vec3(n3(q + vec3(3.1, 0.0, 0.0)), n3(q + vec3(0.0, 5.7, 0.0)), n3(q + vec3(0.0, 0.0, 9.3))) - 0.5;
-      vec3 q2 = hq / 70.0;
-      vec3 g2 = vec3(n3(q2 + vec3(7.1, 0.0, 0.0)), n3(q2 + vec3(0.0, 2.3, 0.0)), n3(q2 + vec3(0.0, 0.0, 4.9))) - 0.5;
       float nearW = 1.0 - smoothstep(4000.0, 15000.0, t);
+      vec3 g2 = vec3(0.0);
+      if (nearW > 0.0) {
+        vec3 q2 = hq / 70.0;
+        g2 = vec3(n3(q2 + vec3(7.1, 0.0, 0.0)), n3(q2 + vec3(0.0, 2.3, 0.0)), n3(q2 + vec3(0.0, 0.0, 4.9))) - 0.5;
+      }
       n = normalize(n + (g1 * 1.1 + g2 * 0.6 * nearW) * uBump * up);
       // Creases between lumps stay a little darker.
       crease = mix(1.0, mix(0.86, 1.0, smoothstep(0.3, 0.65, n3(hq / 140.0 + vec3(2.2, 8.8, 1.1)))), up * min(uBump, 1.0));
@@ -222,12 +228,11 @@ ${COMMON_PARS}
     vec3 lit = uSunColour * 0.8 + skyAmbient() * 0.3;
     vec3 shade = skyAmbient() * 0.72;
     vec3 col = mix(shade, lit, lambert * (1.0 - under)) * crease;
-    vec3 baseCol = baseColour(hit);
     if (base) {
-      col = baseCol;
+      col = baseColour(hit);
     } else {
       float toBase = 1.0 - smoothstep(0.0, 450.0, above);
-      col = mix(col, baseCol, toBase * toBase * (3.0 - 2.0 * toBase));
+      if (toBase > 0.0) col = mix(col, baseColour(hit), toBase * toBase * (3.0 - 2.0 * toBase));
     }
     cloudColour = vec4(applyHaze(col, hit - camScene(), 0.0), 1.0);
   }
