@@ -15,7 +15,8 @@
  * touching one.
  */
 import * as THREE from 'three';
-import { PtrTile, ROAD_CLASS_MASK, TRACK_FLAG_CROSSING, isRailClass } from './ptr';
+import { PtrTile, ROAD_CLASS_MASK, TRACK_FLAG_CROSSING, TRACK_FLAG_LONG_NEG, TRACK_FLAG_LONG_POS,
+    TRACK_FLAG_NO_SLEEPERS, isRailClass } from './ptr';
 
 /** How high the track stands on its ballast, metres. */
 export const BALLAST_HEIGHT_M = 0.5;
@@ -81,6 +82,16 @@ const JOIN_HEIGHT_M = 1.0;
 const SPIKE_M = 0.05;
 const SPIKE_REACH_M = 5;
 const JOINT_MERGE_M = 0.5;
+/**
+ * A diverging track with no sleepers of its own lies on the through track's
+ * long timbers, so it is brought to that track's height: the bake grades
+ * each track by itself, and the higher bed hid the other's timbers or rails.
+ * Within CARRIED_SIDE_M of the through track and CARRIED_HEIGHT_M in height;
+ * past the timbers the difference runs out at CARRIED_RAMP (rise over run).
+ */
+const CARRIED_SIDE_M = 8;
+const CARRIED_HEIGHT_M = 1.0;
+const CARRIED_RAMP = 0.015;
 
 function railVertex(tile: PtrTile, v: number): boolean {
     return isRailClass(tile.directions[v * 4 + 3] & ROAD_CLASS_MASK);
@@ -232,7 +243,82 @@ function railNetwork(tile: PtrTile, indices: Uint16Array | Uint32Array, U: THREE
             }
         }
     }
+    carryOnTimbers(tile, pieces, U, keyOf, nodeOf, members, neighbours, shift);
     return { pieces, degree, joinRise, shift, keyOf };
+}
+
+/** Adds to `shift` what brings each track without sleepers onto the timbers it lies on (see CARRIED_SIDE_M). */
+function carryOnTimbers(
+    tile: PtrTile, pieces: readonly [number, number][], U: THREE.Vector3,
+    keyOf: (v: number) => string, nodeOf: (key: string) => string,
+    members: ReadonlyMap<string, string[]>, neighbours: ReadonlyMap<string, ReadonlySet<string>>,
+    shift: Map<string, number>,
+): void {
+    const s = tile.quantScale, p = tile.positions;
+    const long = TRACK_FLAG_LONG_POS | TRACK_FLAG_LONG_NEG;
+    const timbered = pieces.filter(([u, v]) => (tile.flags[u] & long) !== 0 && (tile.flags[v] & long) !== 0);
+    if (timbered.length === 0) {
+        return;
+    }
+    // Scalars, not vectors: a station throat pairs a thousand points with as many pieces, at load.
+    const seg = new Float64Array(timbered.length * 9);
+    timbered.forEach(([u, v], i) => {
+        const o = i * 9;
+        for (let k = 0; k < 3; k++) {
+            seg[o + k] = p[u * 3 + k] * s;
+            seg[o + 3 + k] = (p[v * 3 + k] - p[u * 3 + k]) * s;
+        }
+        seg[o + 6] = Math.max(1e-9, seg[o + 3] ** 2 + seg[o + 4] ** 2 + seg[o + 5] ** 2);
+        seg[o + 7] = Math.sqrt(seg[o + 6]) + CARRIED_SIDE_M + CARRIED_HEIGHT_M;
+        // The piece's own ends as moved: a spike on the through track is gone by now.
+        seg[o + 8] = ((shift.get(keyOf(u)) ?? 0) + (shift.get(keyOf(v)) ?? 0)) / 2;
+    });
+    const carried = new Map<string, number>();
+    for (const v of new Set(pieces.flat())) {
+        if ((tile.flags[v] & TRACK_FLAG_NO_SLEEPERS) === 0 || carried.has(nodeOf(keyOf(v)))) {
+            continue;
+        }
+        const x = p[v * 3] * s, y = p[v * 3 + 1] * s, z = p[v * 3 + 2] * s;
+        let best = CARRIED_SIDE_M, off: number | undefined;
+        for (let o = 0; o < seg.length; o += 9) {
+            const ax = x - seg[o], ay = y - seg[o + 1], az = z - seg[o + 2];
+            if (Math.abs(ax) > seg[o + 7] || Math.abs(ay) > seg[o + 7] || Math.abs(az) > seg[o + 7]) {
+                continue;
+            }
+            const f = Math.max(0, Math.min(1, (ax * seg[o + 3] + ay * seg[o + 4] + az * seg[o + 5]) / seg[o + 6]));
+            const dx = ax - f * seg[o + 3], dy = ay - f * seg[o + 4], dz = az - f * seg[o + 5];
+            const h = dx * U.x + dy * U.y + dz * U.z;
+            const side = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - h * h));
+            if (side < best && Math.abs(h) < CARRIED_HEIGHT_M) {
+                best = side;
+                off = seg[o + 8] - h;
+            }
+        }
+        if (off !== undefined) {
+            carried.set(nodeOf(keyOf(v)), off);
+        }
+    }
+    // Run the difference out along the track, so its end is no step.
+    const at = (n: string) => n.split(',').map(c => Number(c) * s);
+    const ramp = new Map(carried);
+    const open = [...carried.keys()];
+    while (open.length > 0) {
+        const n = open.pop()!;
+        const from = ramp.get(n)!, a = at(n);
+        for (const m of neighbours.get(n) ?? []) {
+            const b = at(m);
+            const left = Math.abs(from) - CARRIED_RAMP * Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+            if (!carried.has(m) && left > Math.abs(ramp.get(m) ?? 0) + 1e-6) {
+                ramp.set(m, Math.sign(from) * left);
+                open.push(m);
+            }
+        }
+    }
+    for (const [n, off] of ramp) {
+        for (const k of members.get(n) ?? [n]) {
+            shift.set(k, carried.has(n) ? off : (shift.get(k) ?? 0) + off);
+        }
+    }
 }
 
 /**

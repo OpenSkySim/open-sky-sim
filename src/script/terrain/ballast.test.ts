@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { BALLAST_HEIGHT_M, CROWN_HALF_M, ballastGeometry, liftRails } from './ballast';
-import { PtrTile, RoadClass, TRACK_FLAG_CROSSING } from './ptr';
+import { PtrTile, RoadClass, TRACK_FLAG_CROSSING, TRACK_FLAG_LONG_POS, TRACK_FLAG_NO_SLEEPERS } from './ptr';
 
 const Q = 0.01;
 const UP = [0, 1, 0] as const;
@@ -41,6 +41,32 @@ describe('ballast', () => {
         assert.equal(pos.length / 9, 6 + 8, 'one piece: crown, two flanks and two sloped ends');
         assert.ok(Math.max(...ys) < BALLAST_HEIGHT_M && Math.max(...ys) > BALLAST_HEIGHT_M - 0.25);
         assert.ok(Math.min(...ys) < 0, 'the foot is under the land');
+    });
+
+    it('brings a track without sleepers to the height of the timbers it lies on, and ramps out past them', () => {
+        // The through track at height 0, z 0..20, timbered; beside it, 2 m
+        // off and 0.3 m up, a diverging one that runs on alone to z = 60.
+        const pos: number[] = [], dir: number[] = [], flags: number[] = [], idx: number[] = [];
+        const stroke = (x: number, y: number, zs: number[], flagAt: (z: number) => number) => {
+            zs.forEach((z, i) => {
+                const v = pos.length / 3;
+                for (const side of [127, -127]) {
+                    pos.push(x / Q, y / Q, z / Q);
+                    dir.push(side, 0, 0, RoadClass.Rail);
+                    flags.push(flagAt(z));
+                }
+                if (i > 0) idx.push(v - 2, v - 1, v, v - 1, v + 1, v);
+            });
+        };
+        stroke(0, 0, [0, 10, 20], () => TRACK_FLAG_LONG_POS);
+        stroke(2, 0.3, [2, 10, 18, 28, 60], z => (z < 20 ? TRACK_FLAG_NO_SLEEPERS : 0));
+        const n = flags.length;
+        const lifted = liftRails({
+            id: { z: 12, x: 0, y: 0 }, quantScale: Q, positions: Int16Array.from(pos), directions: Int8Array.from(dir),
+            halfWidths: new Uint16Array(n).fill(25), along: new Uint16Array(n), flags: Uint8Array.from(flags), indices: Uint16Array.from(idx),
+        }, UP);
+        const heights = Array.from({ length: n / 2 }, (_, i) => Math.round((lifted.positions[i * 6 + 1] * Q - BALLAST_HEIGHT_M) * 100) / 100);
+        assert.deepEqual(heights, [0, 0, 0, 0, 0, 0, 0.15, 0.3]);
     });
 
     it('keeps a crown off its neighbour, and the strip its width for the rails', () => {

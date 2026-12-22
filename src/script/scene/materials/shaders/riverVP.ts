@@ -87,6 +87,10 @@ const riverVert = (rail: boolean): string => `
   attribute float railAlong;
   // Switch-zone flags, ptr.ts TRACK_FLAG_* bits.
   attribute float railFlags;
+  uniform float uRailPass;
+  // How much nearer the sleepers and rails are drawn, of the distance: from
+  // a height h that hides a step of up to h times this between two beds.
+  const float RAIL_DETAIL_PULL = 0.005;
   // Across the drawn stroke in metres, along it in metres, true half-width.
   varying vec3 vRail;
   // The flags as 0/1: no own sleepers, long timbers +side, long timbers -side, level crossing.
@@ -144,8 +148,16 @@ ${TILE_BATCH_VERTEX}
     // vertex behind the eye then lands somewhere arbitrary on screen instead of
     // being clipped, and the stroke flashes across the whole frame — terrain,
     // sky and all — every time a river passes under the aircraft.
-    gl_Position = projectionMatrix
-        * vec4(centreView.xyz + offsetView * (halfM * stretch), 1.0);
+    vec3 drawnView = centreView.xyz + offsetView * (halfM * stretch);
+` + (rail ? `
+    // Sleepers and rails a hair nearer than any bed, so a neighbouring bed a
+    // few centimetres higher does not cover them. Scaled about the eye: the
+    // same pixels, and a flat stroke stays flat, unlike a depth push.
+    if (uRailPass > 0.5) {
+      drawnView *= 1.0 - RAIL_DETAIL_PULL;
+    }
+` : '') + `
+    gl_Position = projectionMatrix * vec4(drawnView, 1.0);
 ` + (rail ? `
     float side = riverMeta >= 64.0 ? -1.0 : 1.0;
     vRail = vec3(side * halfM * stretch, railAlong * ${RAIL_ALONG_STEP_GLSL}, halfM);
