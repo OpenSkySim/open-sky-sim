@@ -4388,7 +4388,7 @@ export class Game {
         const day = THREE.MathUtils.smoothstep(SUN_DIRECTION.y, -0.1, 0.25);
         const l = (i: number) => light[i] * THREE.MathUtils.lerp(0.04, 1, day);
         u.uSunColour.value.set(l(0) * 1.1, l(1) * 1.05, l(2) * 0.95);
-        u.uAmbientTop.value.set(l(0) * 0.78, l(1) * 0.82, l(2) * 0.9);
+        u.uAmbientTop.value.set(l(0) * 0.45, l(1) * 0.5, l(2) * 0.6);
         u.uAmbientBase.value.set(l(0) * 0.38, l(1) * 0.4, l(2) * 0.45);
         GLARE_CLOUD_T.value = overcastSunTransmittance();
         const fog = OVERCAST_FOG.set(PaletteColor(this.palette, PaletteCategory.FOG_SKY));
