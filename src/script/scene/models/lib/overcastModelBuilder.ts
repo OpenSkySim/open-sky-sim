@@ -79,7 +79,7 @@ const SELF_SHADOW = 2.5;
 /** Samples towards the sun from a terrain hit, for the deck's shadow. */
 const SHADOW_STEPS = 4;
 /** Sunlight left on the ground under the thickest cloud: the sky still lights it. */
-const SHADOW_FLOOR = 0.55;
+const SHADOW_FLOOR = 0.3;
 /** No march past this distance (m); the far deck is faded into the haze colour. */
 const MAX_DISTANCE_M = 90_000;
 
