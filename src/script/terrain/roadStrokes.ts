@@ -24,6 +24,7 @@ import { RAIL_DETAIL_FADE_M } from '../scene/materials/shaders/depthFP';
 import { RoadsMode } from '../state/gameDefs';
 import { TerrainManifest, roadTileUrl } from './manifest';
 import { PtrTile, ROAD_CLASS_MASK, ROAD_MAJOR_MAX_CLASS, decodePtr, isRailClass } from './ptr';
+import { ballastGeometry, liftRails } from './ballast';
 import { RoadLevels } from './roadLod';
 import { TileIndex } from './tileIndex';
 import { TileMeshes } from './tileMesh';
@@ -50,6 +51,8 @@ export interface RoadMeshes {
     railDetail?: THREE.Mesh;
     /** The rail stroke's rail pass, over every sleeper: shares `rail`'s geometry. */
     railTop?: THREE.Mesh;
+    /** The tracks' ballast beds (ballast.ts). */
+    ballast?: THREE.Mesh;
     /** Set by RoadStrokes.showTrackDetail; the two passes above hide when false. */
     trackDetailInReach?: boolean;
     /** Set by RoadStrokes.setUnder: a parent under its dissolving leaves. */
@@ -116,6 +119,11 @@ export interface RoadStrokesOptions {
      * levels keep strokes above (see roadLod.ts). Without it there are none.
      */
     localUp?: (meshes: TileMeshes) => readonly [number, number, number];
+    /**
+     * The tracks' ballast beds (ballast.ts), lit; needs localUp. Absent:
+     * tracks lie on the land as baked.
+     */
+    ballastMaterial?: THREE.Material;
 }
 
 export interface RoadStrokesStats {
@@ -362,6 +370,7 @@ export class RoadStrokes {
     private readonly prepare?: (id: TileKey, meshes: TileMeshes, tile: PtrTile) => Promise<PtrTile>;
     private readonly onBeforeRender: THREE.Mesh['onBeforeRender'] | undefined;
     private readonly localUp: RoadStrokesOptions['localUp'];
+    private readonly ballastMaterial: THREE.Material | undefined;
     /** Tiles that want a road level not built yet; see buildPendingLevel. */
     private readonly lodPending = new Set<RoadMeshes>();
     private index: TileIndex | undefined;
@@ -382,6 +391,7 @@ export class RoadStrokes {
         this.prepare = opts.prepare;
         this.onBeforeRender = opts.onBeforeRender;
         this.localUp = opts.localUp;
+        this.ballastMaterial = opts.ballastMaterial;
         this.store = spec === undefined ? undefined : new TileStore<PtrTile>({
             baseUrl: opts.baseUrl,
             url: (id) => roadTileUrl(opts.manifest, id.z, id.x, id.y, opts.baseUrl),
@@ -423,6 +433,9 @@ export class RoadStrokes {
         }
         if (roads.rail) {
             roads.rail.visible = this.mode !== RoadsMode.OFF;
+        }
+        if (roads.ballast) {
+            roads.ballast.visible = this.mode !== RoadsMode.OFF;
         }
         this.applyTrackDetail(roads);
     }
@@ -514,13 +527,32 @@ export class RoadStrokes {
         });
     }
 
-    private finishBind(meshes: TileMeshes, tile: PtrTile): void {
+    private finishBind(meshes: TileMeshes, baked: PtrTile): void {
+        const up = this.localUp?.(meshes);
+        // On its ballast: the track lifted onto the prism's crown.
+        const ballasted = up !== undefined && this.ballastMaterial !== undefined;
+        const tile = ballasted ? liftRails(baked, up) : baked;
         const roads = buildRoadMeshes(
             tile, meshes.group.scale.x, this.materials, this.onBeforeRender,
         );
+        const railIndex = roads.rail?.geometry.getIndex()?.array;
+        if (ballasted && railIndex instanceof Uint16Array) {
+            const geometry = ballastGeometry(baked, railIndex, up);
+            if (geometry) {
+                const mesh = new THREE.Mesh(geometry, this.ballastMaterial);
+                mesh.name = 'ballast';
+                mesh.frustumCulled = false;
+                mesh.matrixAutoUpdate = false;
+                if (this.onBeforeRender) {
+                    mesh.onBeforeRender = this.onBeforeRender;
+                }
+                roads.group.add(mesh);
+                roads.ballast = mesh;
+                roads.bytes += geometry.getAttribute('position').array.byteLength * 2;
+            }
+        }
         this.applyMode(roads);
-        if (this.localUp) {
-            const up = this.localUp(meshes);
+        if (up !== undefined) {
             const kinds: RoadLod['kinds'] = [];
             // A rail bed too: its sleeper and rail passes keep the full
             // geometry they were given, and only they read the spacing.
@@ -617,6 +649,7 @@ export class RoadStrokes {
             roads.major?.geometry.dispose();
             roads.minor?.geometry.dispose();
             roads.rail?.geometry.dispose();
+            roads.ballast?.geometry.dispose();
             for (const byMinor of roads.bothGeometries?.values() ?? []) {
                 for (const geometry of byMinor.values()) {
                     geometry.dispose();

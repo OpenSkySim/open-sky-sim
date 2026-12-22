@@ -151,7 +151,7 @@ ${TILE_BATCH_VERTEX}
     vRail = vec3(side * halfM * stretch, railAlong * ${RAIL_ALONG_STEP_GLSL}, halfM);
     vTrack = vec4(mod(railFlags, 2.0), mod(floor(railFlags / 2.0), 2.0), mod(floor(railFlags / 4.0), 2.0),
         mod(floor(railFlags / 8.0), 2.0));
-    vReach = mod(floor(railFlags / 16.0), 4.0);
+    vReach = mod(floor(railFlags / 16.0), 16.0);
 ` : '') + `
 ${LOG_DEPTH_VERTEX}
   }

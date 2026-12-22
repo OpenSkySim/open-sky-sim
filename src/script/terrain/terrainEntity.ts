@@ -741,6 +741,8 @@ export class TerrainEntity implements Entity {
     private lastFrame = 0;
     private frameEmaMs = 16;
     private detailScale = 1;
+    /** The player's switch for the governor; see TerrainEntityOptions.adaptiveDetail. */
+    private readonly adaptiveDetail: Setting<boolean> | undefined;
     /**
      * How far out full detail is kept, from the *Terrain detail distance*
      * setting. Read on every reconcile rather than cached into the quadtree, so
@@ -754,8 +756,6 @@ export class TerrainEntity implements Entity {
     private triangleBudget = TERRAIN_TRIANGLE_BUDGET;
     private drawList: QuadNode[] = [];
     private drawnTriangles = 0;
-    /** The player's switch for the governor; see TerrainEntityOptions.adaptiveDetail. */
-    private readonly adaptiveDetail: Setting<boolean> | undefined;
     /** As drawnTriangles but at what each tile draws, far land included. */
     private shownTriangleCount = 0;
     /** Set for a frame where TERRAIN_TRIANGLE_BUDGET cut the draw list short. */
@@ -1074,6 +1074,18 @@ export class TerrainEntity implements Entity {
             onBeforeRender: tileBeforeRender,
             // Up at the tile, turned into its own axes: what a far road level
             // keeps its strokes above. Rebases move both alike.
+            ballastMaterial: (() => {
+                // The tracks' ballast beds (ballast.ts): lit, in the rail stroke's brown.
+                const m = opts.materials.build({
+                    type: SceneMaterialPrimitiveType.MESH,
+                    category: PaletteCategory.SCENERY_RAIL,
+                    depthWrite: true,
+                    shaded: true as const,
+                }) as THREE.ShaderMaterial;
+                m.side = THREE.DoubleSide;
+                trackTerrainMaterial(m);
+                return m;
+            })(),
             localUp: meshes => {
                 const up = new THREE.Vector3().subVectors(meshes.group.position, this.earthCenter).normalize()
                     .applyQuaternion(meshes.group.quaternion.clone().invert());
@@ -1190,6 +1202,7 @@ export class TerrainEntity implements Entity {
             bakeBasis: makeEnuBasis(baked.lat, baked.lon, baked.height ?? 0),
         });
         noCoverTexture = this.landMaterial.uniforms.uCoverTex?.value ?? null;
+        this.adaptiveDetail = opts.adaptiveDetail;
         if (opts.farTileTextures) {
             this.setFarTileTextures(opts.farTileTextures.getActive());
             opts.farTileTextures.addChangeListener(on => this.setFarTileTextures(on));
@@ -1215,7 +1228,6 @@ export class TerrainEntity implements Entity {
             tileSagM: (id) => this.streamer.get(id)?.sagM,
             isOcean: (id) => this.meshStore.isAbsent(id),
             earthCenter: this.earthCenter,
-        this.adaptiveDetail = opts.adaptiveDetail;
             maxZoom: opts.maxZoom ?? opts.manifest.mesh.maxZoom,
         });
     }
@@ -2319,6 +2331,14 @@ export class TerrainEntity implements Entity {
         this.quadtree.coarseBeyond = bands && this.textureNearZoom !== undefined && bands.coarseTextureFromM < Infinity
             ? { zoom: this.textureNearZoom, fromM: bands.coarseTextureFromM }
             : undefined;
+        const tex = this.manifest.texture;
+        this.quadtree.texelRefine = tex && this.cover.enabled && this.landMaterial.uniforms.uCoverEnabled.value > 0.5
+            ? {
+                minZoom: tex.minZoom,
+                maxZoom: tex.maxZoom,
+                texelsAt: (z) => (tex.nearSize !== undefined && tex.nearZoom !== undefined && z >= tex.nearZoom ? tex.nearSize : tex.size),
+            }
+            : undefined;
         const r = this.quadtree.update(
             camera,
             this.viewportHeightPx,
@@ -2344,14 +2364,6 @@ export class TerrainEntity implements Entity {
         }
         camera.updateMatrixWorld();
         this.edgeFillView.frustum.setFromProjectionMatrix(
-        const tex = this.manifest.texture;
-        this.quadtree.texelRefine = tex && this.cover.enabled && this.landMaterial.uniforms.uCoverEnabled.value > 0.5
-            ? {
-                minZoom: tex.minZoom,
-                maxZoom: tex.maxZoom,
-                texelsAt: (z) => (tex.nearSize !== undefined && tex.nearZoom !== undefined && z >= tex.nearZoom ? tex.nearSize : tex.size),
-            }
-            : undefined;
             this.edgeFillView.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
             THREE.WebGLCoordinateSystem, camera.reversedDepth,
         );

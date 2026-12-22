@@ -1,0 +1,148 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { BALLAST_HEIGHT_M, CROWN_HALF_M, ballastGeometry, liftRails } from './ballast';
+import { PtrTile, RoadClass, TRACK_FLAG_CROSSING } from './ptr';
+
+const Q = 0.01;
+const UP = [0, 1, 0] as const;
+
+/** One straight stroke along +z of class `cls`, 10 m, both sides of each point a vertex. */
+function straight(cls: number, flags: number[] = [0, 0, 0, 0]): PtrTile {
+    const positions = Int16Array.from([0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 1000]);
+    const directions = new Int8Array(16);
+    for (let v = 0; v < 4; v++) {
+        directions[v * 4] = v % 2 === 0 ? 127 : -127;
+        directions[v * 4 + 3] = cls;
+    }
+    return {
+        id: { z: 12, x: 0, y: 0 }, quantScale: Q, positions, directions,
+        halfWidths: Uint16Array.from([8, 8, 8, 8]), along: new Uint16Array(4),
+        flags: Uint8Array.from(flags), indices: Uint16Array.from([0, 1, 2, 1, 3, 2]),
+    };
+}
+
+describe('ballast', () => {
+    it('lifts rail points onto the crown, not crossings and not roads', () => {
+        const rail = liftRails(straight(RoadClass.Rail), UP);
+        assert.equal(rail.positions[1] * Q, BALLAST_HEIGHT_M);
+        const crossing = liftRails(straight(RoadClass.Rail, [TRACK_FLAG_CROSSING, TRACK_FLAG_CROSSING, 0, 0]), UP);
+        assert.equal(crossing.positions[1], 0);
+        assert.equal(crossing.positions[7] * Q, BALLAST_HEIGHT_M);
+        const road = straight(RoadClass.Residential);
+        assert.equal(liftRails(road, UP), road);
+    });
+
+    it('builds a crown under the lifted track and flanks into the land', () => {
+        const t = straight(RoadClass.Rail);
+        const g = ballastGeometry(t, t.indices, UP)!;
+        const pos = g.getAttribute('position').array;
+        const ys: number[] = [];
+        for (let i = 1; i < pos.length; i += 3) ys.push(pos[i] * Q);
+        assert.equal(pos.length / 9, 6 + 8, 'one piece: crown, two flanks and two sloped ends');
+        assert.ok(Math.max(...ys) < BALLAST_HEIGHT_M && Math.max(...ys) > BALLAST_HEIGHT_M - 0.25);
+        assert.ok(Math.min(...ys) < 0, 'the foot is under the land');
+    });
+
+    it('keeps a crown off its neighbour, and the strip its width for the rails', () => {
+        const crownHalf = (half: number) => {
+            const t = { ...straight(RoadClass.Rail), halfWidths: Uint16Array.from([half, half, half, half]) };
+            assert.deepEqual(Array.from(liftRails(t, UP).halfWidths), [half, half, half, half]);
+            const pos = ballastGeometry(t, t.indices, UP)!.getAttribute('position').array;
+            let x = 0;
+            for (let i = 0; i < pos.length; i += 3) {
+                if (pos[i + 1] * Q > BALLAST_HEIGHT_M - 0.25) x = Math.max(x, Math.abs(pos[i] * Q));
+            }
+            return x;
+        };
+        assert.ok(Math.abs(crownHalf(25) - CROWN_HALF_M) < 1e-3, 'one track: sleeper and shoulder');
+        assert.ok(Math.abs(crownHalf(74) - 6.6) < 1e-3, 'a wide strip is covered but for the margin');
+    });
+
+    it('joins a branch ending on another track: no sloped end, crown under its rails', () => {
+        // A through track along +z at x=0, and a branch along +x ending on it, 0.1 m higher.
+        const positions = Int16Array.from([
+            0, 0, 0, 0, 0, 0, 0, 0, 2000, 0, 0, 2000,
+            1000, 10, 1000, 1000, 10, 1000, 30, 10, 1000, 30, 10, 1000]);
+        const directions = new Int8Array(32);
+        for (let v = 0; v < 8; v++) directions[v * 4 + 3] = RoadClass.Rail;
+        const t: PtrTile = {
+            id: { z: 12, x: 0, y: 0 }, quantScale: Q, positions, directions,
+            halfWidths: new Uint16Array(8).fill(25), along: new Uint16Array(8), flags: new Uint8Array(8),
+            indices: Uint16Array.from([0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6]),
+        };
+        const pos = ballastGeometry(t, t.indices, UP)!.getAttribute('position').array;
+        assert.equal(pos.length / 9, 2 * 6 + 2 * 4 + 4, 'two pieces, one sloped end each but the joined one');
+        let topNearThrough = -Infinity;
+        for (let i = 0; i < pos.length; i += 3) {
+            if (Math.abs(pos[i] * Q) < 1 && Math.abs(pos[i + 2] * Q - 10) < 3) topNearThrough = Math.max(topNearThrough, pos[i + 1] * Q);
+        }
+        assert.ok(topNearThrough < BALLAST_HEIGHT_M, `crown over the through track at ${topNearThrough}`);
+        const lifted = liftRails(t, UP);
+        assert.ok(Math.abs(lifted.positions[19] * Q - BALLAST_HEIGHT_M) < 0.011, 'the branch end comes down to the through track');
+        assert.ok(Math.abs(lifted.positions[1] * Q - BALLAST_HEIGHT_M) < 0.011, 'the through track stays');
+        assert.ok(Math.abs(lifted.positions[13] * Q - BALLAST_HEIGHT_M - 0.1) < 0.011, 'the branch beyond the joint keeps its own height');
+    });
+
+    it('builds no piece over a few centimetres between two points, which would lie any way', () => {
+        // Along +z, a 3 cm step sideways at z=10 between two 10 m pieces.
+        const positions = Int16Array.from([
+            0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 1000,
+            3, 0, 1000, 3, 0, 1000, 3, 0, 2000, 3, 0, 2000]);
+        const directions = new Int8Array(32);
+        for (let v = 0; v < 8; v++) directions[v * 4 + 3] = RoadClass.Rail;
+        const t: PtrTile = {
+            id: { z: 12, x: 0, y: 0 }, quantScale: Q, positions, directions,
+            halfWidths: new Uint16Array(8).fill(25), along: new Uint16Array(8), flags: new Uint8Array(8),
+            indices: Uint16Array.from([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6, 5, 7, 6]),
+        };
+        const pos = ballastGeometry(t, t.indices, UP)!.getAttribute('position').array;
+        assert.equal(pos.length / 9, 2 * 6 + 2 * 4, 'the two long pieces and their sloped ends, nothing across');
+    });
+
+    it('builds no piece across the track, where the bake joins two strokes', () => {
+        // Two points of one stroke along +z, and an edge from the first to a
+        // point 2 m across it, as a joining triangle has.
+        const t = straight(RoadClass.Rail);
+        const positions = Int16Array.from([...t.positions, 200, 0, 0, 200, 0, 0]);
+        const directions = Int8Array.from([...t.directions, 127, 0, 0, RoadClass.Rail, -127, 0, 0, RoadClass.Rail]);
+        const j: PtrTile = {
+            ...t, positions, directions,
+            halfWidths: new Uint16Array(6).fill(8), along: new Uint16Array(6), flags: new Uint8Array(6),
+            indices: Uint16Array.from([0, 1, 2, 1, 3, 2, 0, 4, 1]),
+        };
+        const pos = ballastGeometry(j, j.indices, UP)!.getAttribute('position').array;
+        assert.equal(pos.length / 9, 6 + 8, 'the one piece along the track, none across');
+    });
+
+    it('smooths a spike where two strokes of one track meet, track and crown', () => {
+        // One track along +z as two strokes meeting at z=10, both ends 0.25 m
+        // over their neighbours a metre away.
+        const positions = Int16Array.from([
+            0, 0, 900, 0, 0, 900, 0, 25, 1000, 0, 25, 1000,
+            0, 25, 1000, 0, 25, 1000, 0, 0, 1100, 0, 0, 1100]);
+        const directions = new Int8Array(32);
+        for (let v = 0; v < 8; v++) {
+            directions[v * 4] = v % 2 === 0 ? 127 : -127;
+            directions[v * 4 + 3] = RoadClass.Rail;
+        }
+        const t: PtrTile = {
+            id: { z: 12, x: 0, y: 0 }, quantScale: Q, positions, directions,
+            halfWidths: new Uint16Array(8).fill(25), along: new Uint16Array(8), flags: new Uint8Array(8),
+            indices: Uint16Array.from([0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6]),
+        };
+        const lifted = liftRails(t, UP);
+        assert.ok(Math.abs(lifted.positions[7] * Q - BALLAST_HEIGHT_M) < 0.011, `joint track at ${lifted.positions[7] * Q}`);
+        assert.ok(Math.abs(lifted.positions[13] * Q - BALLAST_HEIGHT_M) < 0.011, 'both ends of the joint');
+        const pos = ballastGeometry(t, t.indices, UP)!.getAttribute('position').array;
+        let top = -Infinity;
+        for (let i = 1; i < pos.length; i += 3) top = Math.max(top, pos[i] * Q);
+        assert.ok(top < BALLAST_HEIGHT_M, `crown peaks at ${top}`);
+    });
+
+    it('leaves roads and crossings without ballast', () => {
+        const road = straight(RoadClass.Residential);
+        assert.equal(ballastGeometry(road, road.indices, UP), undefined);
+        const c = straight(RoadClass.Rail, [TRACK_FLAG_CROSSING, TRACK_FLAG_CROSSING, 0, 0]);
+        assert.equal(ballastGeometry(c, c.indices, UP), undefined);
+    });
+});

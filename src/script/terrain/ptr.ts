@@ -78,18 +78,21 @@ export const TRACK_FLAG_LONG_NEG = 4;
 /** A level crossing: no bed and no sleepers, so the road shows with the rails over it. */
 export const TRACK_FLAG_CROSSING = 8;
 /**
- * Two bits: how much farther than TRACK_LONG_TIMBER_EXTRA_M the long timbers
- * reach, in TRACK_LONG_TIMBER_STEP_M steps. Where switch zones overlap (a
- * siding off a siding) one through track carries the timbers for all of
- * them, out to the farthest diverging track.
+ * Four bits: how much farther than TRACK_LONG_TIMBER_EXTRA_M the long
+ * timbers reach, in TRACK_LONG_TIMBER_STEP_M steps, out to just past the
+ * diverging track at that point: short by the switch toe, longer as the
+ * tracks part, as in a real turnout (the shader interpolates between
+ * points). Where switch zones overlap (a siding off a siding) one through
+ * track carries the timbers for all of them, out to the farthest diverging
+ * track.
  */
 export const TRACK_FLAG_REACH_SHIFT = 4;
-export const TRACK_FLAG_REACH_MASK = 0x30;
-export const TRACK_REACH_LEVELS = 3;
+export const TRACK_FLAG_REACH_MASK = 0xf0;
+export const TRACK_REACH_LEVELS = 15;
 /** How far a long timber reaches past an ordinary sleeper at reach level 0, metres. */
-export const TRACK_LONG_TIMBER_EXTRA_M = 2.9;
+export const TRACK_LONG_TIMBER_EXTRA_M = 0.3;
 /** How much farther each reach level takes it, metres. */
-export const TRACK_LONG_TIMBER_STEP_M = 1.5;
+export const TRACK_LONG_TIMBER_STEP_M = 0.5;
 
 /**
  * Road classes, most important first, as the fourth byte of `dir`. The

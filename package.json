@@ -35,6 +35,7 @@
         "eval:buildings": "node --import tsx tools/eval_buildings.ts",
         "bake:lidar": "node --import tsx tools/py_leaf_pool.ts --stage lidar",
         "bake:grade": "node --import tsx tools/bake_planet_grade.ts",
+        "bake:street-drape": "node --import tsx tools/bake_planet_street_drape.ts",
         "bake:farland": "node --import tsx tools/bake_planet_farland.ts",
         "build:satellite": "node --import tsx tools/build_satellite.ts",
         "verify:satellite": "node --import tsx tools/verify_satellite.ts",

@@ -118,9 +118,9 @@ const RAIL_FRAGMENT = `
       float pitch = width / tracks;
       float local = acrossM + halfM;
       float off = local - (floor(local / pitch) + 0.5) * pitch;
-      // Rounded: the level is constant across a zone, but a varying
-      // interpolates across the vertex where a zone starts.
-      float reach = ${glsl(LONG_TIMBER_EXTRA_M)} + ${glsl(TRACK_LONG_TIMBER_STEP_M)} * floor(vReach + 0.5);
+      // Interpolated between points, so the timbers lengthen smoothly as
+      // the tracks part, from the shortest at the switch toe.
+      float reach = ${glsl(LONG_TIMBER_EXTRA_M)} + ${glsl(TRACK_LONG_TIMBER_STEP_M)} * vReach;
       float lo = -${glsl(SLEEPER_HALF_LENGTH_M)} - reach * longNeg;
       float hi = ${glsl(SLEEPER_HALF_LENGTH_M)} + reach * longPos;
       float sleeper = sleeperCoverage(alongM, ${glsl(RAIL_SLEEPER_PITCH_M)}, ${glsl(SLEEPER_HALF_WIDTH_M)}, fpL)

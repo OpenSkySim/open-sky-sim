@@ -261,6 +261,56 @@ describe('layRailBeds keeping clear', () => {
     });
 });
 
+describe('layRailBeds: a branch beside a switch', () => {
+    /** The main track, and a branch drawn on the ground from 12 m beside it at x = 20 out along +z. */
+    const withBranch = (): PtrTile => {
+        const main = track();
+        const zs = [12, 30, 50, 70, 90];
+        const base = main.positions.length / 3;
+        const n = base + zs.length * 2;
+        const positions = new Int16Array(n * 3);
+        positions.set(main.positions);
+        const directions = new Int8Array(n * 4);
+        directions.set(main.directions);
+        const indices = Array.from(main.indices);
+        zs.forEach((z, i) => {
+            for (const k of [0, 1]) {
+                const v = base + i * 2 + k;
+                positions[v * 3] = Math.round(20 / Q);
+                positions[v * 3 + 1] = Math.round((groundAt(20) + LIFT) / Q);
+                positions[v * 3 + 2] = Math.round(z / Q);
+                directions[v * 4] = k === 0 ? -127 : 127;
+                directions[v * 4 + 3] = RoadClass.Rail | (k === 1 ? ROAD_SIDE_BIT : 0);
+            }
+            if (i > 0) {
+                const l0 = base + (i - 1) * 2, l1 = l0 + 2;
+                indices.push(l0, l0 + 1, l1 + 1, l0, l1 + 1, l1);
+            }
+        });
+        return {
+            ...main, positions, directions, indices: Uint16Array.from(indices),
+            halfWidths: new Uint16Array(n).fill(25), along: new Uint16Array(n), flags: new Uint8Array(n),
+        };
+    };
+
+    it("holds the branch's free end to the line it leaves, not to its own drawn height", () => {
+        const strokes = withBranch();
+        assert.equal(railChains(strokes).length, 2);
+        const result = layRailBeds({
+            land: soup(), quantScale: Q, strokes, up: [0, 1, 0], liftM: LIFT, pinned: new Set(),
+        });
+        assert.ok(result);
+        const sp = result.strokePositions;
+        const hOf = (v: number) => sp[v * 3 + 1] * Q;
+        // The main track at x = 20 (vertex pair 20), cut down through the hump.
+        const main = hOf(20 * 2);
+        assert.ok(main < groundAt(20) + LIFT - 1, `main ${main.toFixed(2)} is in its cutting`);
+        // The branch's first point: with it, not left up on the hump.
+        const branch = hOf(strokes.positions.length / 3 - 10);
+        assert.ok(Math.abs(branch - main) < 0.5, `branch ${branch.toFixed(2)} vs main ${main.toFixed(2)}`);
+    });
+});
+
 describe('retainingWalls', () => {
     /** A straight 2.5 m bed along x at h 10, its ground dropping 6 m 4.5 m off it on +z: an embankment held by a wall. */
     const embankment = () => {

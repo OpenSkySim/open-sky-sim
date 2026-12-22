@@ -132,6 +132,16 @@ const HELD_SNAP_M = 1;
 const HELD_CELL_M = 2;
 /** Drawn this far apart in height, two points at one place are not a junction, metres. */
 const HELD_DRAWN_M = 2;
+/**
+ * A track's free end - no junction at a shared vertex, not on the border or
+ * at a bridge - this close to a track graded before, drawn at about its
+ * height, is held to that track's height there, metres. The two halves of a
+ * switch are often separate strokes whose ends do not meet: a branch's end
+ * 18 m from the line it leaves, free, kept a lidar profile's 3.7 m hump in
+ * its vertical curve, while the line beside it went down into its cutting -
+ * the branch started 3.5 m up in the air over the land that cutting left.
+ */
+const RAIL_END_JOIN_M = 25;
 /** Spacing of the profile samples, metres. */
 const PROFILE_STEP_M = 5;
 /** Height quantum of the profile, metres: 3 quanta per step is exactly 3 %. */
@@ -868,6 +878,21 @@ export function layRailBeds(input: RailBedInput): RailBedResult | undefined {
                         s.weight = HOLD_WEIGHT;
                         s.off = false;
                         junctions.set(k, i);
+                    }
+                }
+                if (tier === RAIL_TIER) {
+                    for (const [i, k] of [[0, 0], [pts.length - 1, n - 1]]) {
+                        const s = samples[k];
+                        if (junctions.has(k) || s.weight >= HOLD_WEIGHT || s.off
+                            || endHeld(pts[i].u, pts[i].v, pts[i], pts[i === 0 ? 1 : pts.length - 2])) {
+                            continue;
+                        }
+                        const h = held.at(pts[i].u, pts[i].v, pts[i].h, RAIL_END_JOIN_M);
+                        if (h !== undefined) {
+                            s.ground = h;
+                            s.weight = HOLD_WEIGHT;
+                            junctions.set(k, i);
+                        }
                     }
                 }
                 // Passing a road deck end of its tier along the span - the
@@ -4716,12 +4741,13 @@ class HeldPoints {
      * grade-separated crossing (an overpass with no deck baked), not a
      * junction.
      */
-    at(u: number, v: number, drawn: number): number | undefined {
+    at(u: number, v: number, drawn: number, reach = HELD_SNAP_M): number | undefined {
         const cu = Math.floor(u / HELD_CELL_M), cv = Math.floor(v / HELD_CELL_M);
         let best: number | undefined;
-        let bestD = HELD_SNAP_M;
-        for (let du = -1; du <= 1; du++) {
-            for (let dv = -1; dv <= 1; dv++) {
+        let bestD = reach;
+        const cells = Math.ceil(reach / HELD_CELL_M);
+        for (let du = -cells; du <= cells; du++) {
+            for (let dv = -cells; dv <= cells; dv++) {
                 const list = this.cells.get(cellKey(cu + du, cv + dv));
                 for (let i = 0; list && i < list.length; i += 4) {
                     const d = Math.hypot(list[i] - u, list[i + 1] - v);
