@@ -830,7 +830,9 @@ ${COMMON_PARS}
     float s = 1.0;
     if (terrain) {
       vec3 hit = uCamPos + dir * sceneT;
-      if (uShadowsOn > 0.5 && uMode > 0.5) {
+      // Only ground under the deck takes the shadow: the impostor clouds write
+      // depth too, and shading them by the deck above greyed the clouds.
+      if (uShadowsOn > 0.5 && uMode > 0.5 && heightOf(hit) < uBase) {
         if (uMode < 1.5) {
           if (uSun.y > 0.03 && heightOf(hit) < uBase) {
             vec3 p = hit + uSun * ((uBase - heightOf(hit)) / uSun.y);
