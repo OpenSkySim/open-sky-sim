@@ -327,6 +327,9 @@ export function updateImpostorLayout(clouds: CloudSettings, cover: number, withP
     scatter(Math.round(qx / RELAYOUT_M) * RELAYOUT_M, Math.round(qz / RELAYOUT_M) * RELAYOUT_M, clouds, cover, withPuffs);
 }
 
+/** Layer thickness (top - base) the lobe count is tuned for; thicker layers get more lobes. */
+const REFERENCE_DEPTH_M = 2500;
+
 function scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, withPuffs: boolean): void {
     const base = clouds.base, depth = clouds.top - clouds.base;
     const centres: number[] = [], radii: number[] = [], clusters: number[] = [];
@@ -360,7 +363,9 @@ function scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, w
             const grow = Math.min(1, margin / 0.12);
             const size = (700 + 1100 * grow) * (0.7 + 0.3 * top);
             const height = depth * top * (0.35 + 0.65 * grow);
-            const lobes = 6 + Math.floor(grow * 10);
+            // A thicker layer stacks more lobes up the cloud, so tall clouds
+            // stay as dense as at the default 2500 m layer instead of thinning out.
+            const lobes = Math.round((6 + Math.floor(grow * 10)) * Math.max(1, depth / REFERENCE_DEPTH_M));
             const clusterOf = [x, base + height * 0.3, z, size];
             // Fluff: loose wisps on an ellipsoid shell round the cloud.
             const fluffN = Math.round(clouds.fluffCount * (0.5 + 0.5 * grow));
