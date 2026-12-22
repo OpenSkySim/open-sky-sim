@@ -1147,8 +1147,12 @@ export class TerrainEntity implements Entity {
         const wireMaterial = opts.materials.build({
             type: SceneMaterialPrimitiveType.LINE,
             category: PaletteCategory.SCENERY_TREE_SHADOW,
-            // Fading out with distance (POWER_WIRE_FADE_M): blended, so no depth write.
-            depthWrite: false,
+            // Fading out with distance (POWER_WIRE_FADE_M), so blended, but
+            // writing depth all the same: the ray-marched overcast clips its
+            // march to the resolved scene depth, and a wire missing from it is
+            // covered by the cloud behind it. A wire is a pixel wide, so the
+            // depth it writes hides nothing blended after it worth keeping.
+            depthWrite: true,
             rawColor: '#2a2a2a',
             fadeM: POWER_WIRE_FADE_M,
         });
