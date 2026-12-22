@@ -141,6 +141,7 @@ const COMMON_PARS = `
   uniform float uShadowsOn;
   uniform float uGloom;
   uniform float uStipple;
+  uniform float uNoiseDither;
   /** How hard the rim is cut, 0 soft to 1 hard. */
   uniform float uRimSharp;
   /** Upscale: 1 soft tent, 0 sharper bilinear. */
@@ -490,6 +491,7 @@ export const OVERCAST_UNIFORMS = {
     uShadowsOn: { value: 1 },
     uGloom: { value: 1 },
     uStipple: { value: 1 },
+    uNoiseDither: { value: 0 },
     uRimSharp: { value: 0.4 },
     uTent: { value: 0 },
 };
@@ -680,6 +682,13 @@ ${COMMON_PARS}
   }
 
   float bayer4() {
+    if (uNoiseDither > 0.5) {
+      // Random noise instead of the ordered pattern: a fixed white-noise
+      // threshold per screen pixel, so edges grain without a grid.
+      vec3 q = fract(vec3(gl_FragCoord.xyx) * 0.1031);
+      q += dot(q, q.yzx + 33.33);
+      return fract((q.x + q.y) * q.z);
+    }
     ivec2 b = ivec2(mod(gl_FragCoord.xy, 4.0));
     int index = b.x + b.y * 4;
     float threshold = 0.0;

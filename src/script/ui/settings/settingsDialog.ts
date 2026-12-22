@@ -24,7 +24,7 @@ import {
 import { loadSettings, updateSettings } from '../../config/settingsStorage';
 import { CLOUD_MIN_DEPTH_M, CloudMode, CloudSettings } from '../../config/cloudSettings';
 
-type CloudFlag = 'weather' | 'wind' | 'gloom' | 'shadows' | 'stipple' | 'temporal' | 'cFluff';
+type CloudFlag = 'weather' | 'wind' | 'gloom' | 'shadows' | 'temporal' | 'cFluff';
 type CloudNumber = 'edge' | 'detailKm' | 'detailAmp' | 'rimSharp' | 'bump' | 'lowDetail' | 'soft' | 'cloudSharp'
     | 'fluffDensity' | 'fluffSize' | 'fluffCount' | 'fluffDist' | 'fluffSharp';
 interface CloudSlider { key: CloudNumber; label: string; min: number; max: number; step: number; digits: number; unit: string }
@@ -1150,6 +1150,17 @@ function sliderValue(event: Event): number {
                             }
                         </section>
 
+                        @if ('BCD'.includes(clouds().mode)) {
+                            <mat-form-field class="w-64" subscriptSizing="dynamic">
+                                <mat-label>Edges</mat-label>
+                                <mat-select [value]="clouds().edgeStyle" (selectionChange)="setCloud('edgeStyle', $event.value)">
+                                    <mat-option value="pattern">Dither (pattern)</mat-option>
+                                    <mat-option value="noise">Dither (random noise)</mat-option>
+                                    <mat-option value="blur">Blur (soft)</mat-option>
+                                </mat-select>
+                            </mat-form-field>
+                        }
+
                         @if (clouds().mode === 'C') {
                             <section class="flex flex-col gap-2">
                                 <h3 class="m-0 text-base font-medium">Volumetric</h3>
@@ -1580,7 +1591,6 @@ export class SettingsDialog {
         { key: 'wind', label: 'Drift with the wind', modes: 'BCD' },
         { key: 'gloom', label: 'Dim the light under the cover', modes: 'ABCD' },
         { key: 'shadows', label: 'Shadows on the ground', modes: 'BCD' },
-        { key: 'stipple', label: 'Dithered edges', modes: 'BCD' },
         { key: 'temporal', label: 'Average over frames', modes: 'C' },
         { key: 'cFluff', label: 'Impostor fluff on top', modes: 'C' },
     ];

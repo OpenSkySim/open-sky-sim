@@ -9,6 +9,8 @@
  */
 export type CloudMode = 'A' | 'B' | 'C' | 'D';
 
+export type CloudEdgeStyle = 'pattern' | 'noise' | 'blur';
+
 export interface CloudSettings {
     mode: CloudMode;
     /** Cloud layer base and top above the ellipsoid, metres. */
@@ -22,8 +24,8 @@ export interface CloudSettings {
     gloom: boolean;
     /** Clouds shade the ground. */
     shadows: boolean;
-    /** Dithered (Bayer) cloud edges. */
-    stipple: boolean;
+    /** Cloud edges: ordered (Bayer) dither, random-noise dither, or a soft blur. */
+    edgeStyle: CloudEdgeStyle;
     /** C: average the march over frames. */
     temporal: boolean;
     /** C: upscale from a reduced march: soft tent or sharper bilinear. */
@@ -58,7 +60,7 @@ export interface CloudSettings {
 }
 
 export const DEFAULT_CLOUD_SETTINGS: CloudSettings = {
-    mode: 'C', base: 2500, top: 5000, weather: true, wind: true, gloom: true, shadows: true, stipple: true,
+    mode: 'C', base: 2500, top: 5000, weather: true, wind: true, gloom: true, shadows: true, edgeStyle: 'pattern',
     temporal: true, upscale: 'bilinear', edge: 10, detailKm: 25, detailAmp: 0.12, rimSharp: 0.4, cFluff: false,
     bump: 0.7, lowDetail: 0.5, soft: 0.6, cloudSharp: 0,
     fluffDensity: 0.5, fluffSize: 0.25, fluffCount: 12, fluffDist: 0.3, fluffSharp: 0,
@@ -84,7 +86,9 @@ export function sanitizeCloudSettings(raw: unknown): CloudSettings {
         wind: bool(r.wind, d.wind),
         gloom: bool(r.gloom, d.gloom),
         shadows: bool(r.shadows, d.shadows),
-        stipple: bool(r.stipple, d.stipple),
+        // Saved before edgeStyle: dithered edges off meant soft ones.
+        edgeStyle: r.edgeStyle === 'pattern' || r.edgeStyle === 'noise' || r.edgeStyle === 'blur'
+            ? r.edgeStyle : (r as Record<string, unknown>).stipple === false ? 'blur' : d.edgeStyle,
         temporal: bool(r.temporal, d.temporal),
         upscale: r.upscale === 'tent' || r.upscale === 'bilinear' ? r.upscale : d.upscale,
         edge: num(r.edge, 2, 30, d.edge),

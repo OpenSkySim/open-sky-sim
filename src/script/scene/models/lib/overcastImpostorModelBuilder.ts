@@ -95,6 +95,8 @@ const COMMON_PARS = /* glsl */`
   uniform float uBase;
   uniform float uOriginAlt;
   uniform float uStipple;
+  uniform float uNoiseDither;
+  uniform float uRimPass;
   varying vec3 vQuadWorld;
   varying vec3 vCentre;
   varying float vRadius;
@@ -117,6 +119,13 @@ ${HAZE_PARS_FRAGMENT}
   }
 
   float bayer4() {
+    if (uNoiseDither > 0.5) {
+      // Random noise instead of the ordered pattern: a fixed white-noise
+      // threshold per screen pixel, so edges grain without a grid.
+      vec3 q = fract(vec3(gl_FragCoord.xyx) * 0.1031);
+      q += dot(q, q.yzx + 33.33);
+      return fract((q.x + q.y) * q.z);
+    }
     ivec2 b = ivec2(mod(gl_FragCoord.xy, 4.0));
     int index = b.x + b.y * 4;
     float threshold = 0.0;
@@ -176,7 +185,18 @@ ${COMMON_PARS}
     // Sharpness narrows the dithered band at the rim, down to a hard cut.
     float rim = smoothstep(1.0, 1.0 - mix(0.4, 0.01, uEdgeSharp), miss + wobble);
     if (h < 0.0 && rim <= 0.0) discard;
-    if (uStipple > 0.5 ? rim <= bayer4() : rim < 0.5) discard;
+    // Dithered: a pixel is cloud or not. Blurred: an opaque core that writes
+    // depth, then a second, blended pass for the soft rim alone that writes
+    // none, so a half-clear rim never hides the lobes behind it.
+    float edgeAlpha = 1.0;
+    if (uStipple > 0.5) {
+      if (rim <= bayer4()) discard;
+    } else if (uRimPass > 0.5) {
+      if (rim <= 0.02 || rim >= 0.5) discard;
+      edgeAlpha = rim * 2.0;
+    } else if (rim < 0.5) {
+      discard;
+    }
 
     float t = -b - sqrt(max(h, 0.0));
     vec3 hit = camScene() + d * t;
@@ -234,7 +254,7 @@ ${COMMON_PARS}
       float toBase = 1.0 - smoothstep(0.0, 450.0, above);
       if (toBase > 0.0) col = mix(col, baseColour(hit), toBase * toBase * (3.0 - 2.0 * toBase));
     }
-    cloudColour = vec4(applyHaze(col, hit - camScene(), 0.0), 1.0);
+    cloudColour = vec4(applyHaze(col, hit - camScene(), 0.0), edgeAlpha);
   }
 `;
 
@@ -256,7 +276,8 @@ ${COMMON_PARS}
     // Sharpness squeezes the soft fade into a hard edge round each wisp.
     float w = mix(0.5, 0.01, uFluffSharp);
     alpha = smoothstep(0.5 - w, 0.5 + w, alpha);
-    if (alpha <= bayer4()) discard;
+    if (uStipple > 0.5 ? alpha <= bayer4() : alpha <= 0.02) discard;
+    float edgeAlpha = uStipple > 0.5 ? 1.0 : alpha;
     writeDepth(p);
     // Lit as part of its cloud, so a wisp matches the side it floats by.
     vec3 nc = normalize((p - vCluster.xyz) * vec3(1.0, 1.5, 1.0));
@@ -264,18 +285,38 @@ ${COMMON_PARS}
     vec3 col = mix(skyAmbient() * 0.72, uSunColour * 0.8 + skyAmbient() * 0.3, lambert);
     float toBase = 1.0 - smoothstep(0.0, 450.0, heightOf(p) - uBase);
     col = mix(col, baseColour(p), toBase);
-    cloudColour = vec4(applyHaze(col, p - camScene(), 0.0), 1.0);
+    cloudColour = vec4(applyHaze(col, p - camScene(), 0.0), edgeAlpha);
   }
 `;
 
-function material(fragment: string): THREE.ShaderMaterial {
+function material(fragment: string, rimPass = 0): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
         glslVersion: THREE.GLSL3,
         vertexShader: VERTEX_PROGRAM,
         fragmentShader: fragment,
-        uniforms: { ...OVERCAST_UNIFORMS, ...HAZE_UNIFORMS, ...IMPOSTOR_UNIFORMS },
+        uniforms: { ...OVERCAST_UNIFORMS, ...HAZE_UNIFORMS, ...IMPOSTOR_UNIFORMS, uRimPass: { value: rimPass } },
         side: THREE.DoubleSide,
     });
+}
+
+/** What blurred edges switch: the blended fluff material and the rim-pass meshes. */
+const blurFluff: THREE.ShaderMaterial[] = [];
+// Materials, not meshes: entities draw clones of the model's meshes, which share them.
+const rimMaterials: THREE.ShaderMaterial[] = [];
+let blurOn = false;
+/** Blurred edges: blended fluff that writes no depth, and the soft-rim pass shown. */
+export function setImpostorBlur(on: boolean): void {
+    blurOn = on;
+    for (const m of blurFluff) {
+        if (m.transparent !== on) {
+            m.transparent = on;
+            m.depthWrite = !on;
+            m.needsUpdate = true;
+        }
+    }
+    for (const m of rimMaterials) {
+        m.visible = on;
+    }
 }
 
 /** Geometry shared by reference with every clone of the model, rewritten in place. */
@@ -445,14 +486,26 @@ export class OvercastImpostorModelLibBuilder implements ModelLibBuilder {
     constructor(public type: string) { }
 
     build(_materials: unknown): Model {
-        const puffs = new THREE.Mesh(impostorGeometry, material(IMPOSTOR_FRAGMENT));
+        const puffMaterial = material(IMPOSTOR_FRAGMENT), fluffMaterial = material(FLUFF_FRAGMENT);
+        // The soft rim of blurred edges: blended over the opaque cores, no depth.
+        const rimMaterial = material(IMPOSTOR_FRAGMENT, 1);
+        rimMaterial.transparent = true;
+        rimMaterial.depthWrite = false;
+        const rim = new THREE.Mesh(impostorGeometry, rimMaterial);
+        rim.name = 'overcastImpostorRims';
+        rim.frustumCulled = false;
+        rim.renderOrder = 1;
+        blurFluff.push(fluffMaterial);
+        rimMaterials.push(rimMaterial);
+        setImpostorBlur(blurOn);
+        const puffs = new THREE.Mesh(impostorGeometry, puffMaterial);
         puffs.name = 'overcastImpostors';
         puffs.frustumCulled = false;
-        const fluff = new THREE.Mesh(fluffGeometry, material(FLUFF_FRAGMENT));
+        const fluff = new THREE.Mesh(fluffGeometry, fluffMaterial);
         fluff.name = 'overcastFluff';
         fluff.frustumCulled = false;
         return {
-            lod: [{ flats: [], volumes: [puffs, fluff] }],
+            lod: [{ flats: [], volumes: [puffs, fluff, rim] }],
             animations: [],
             // No LOD: the layout spans the whole view.
             maxSize: 0,
