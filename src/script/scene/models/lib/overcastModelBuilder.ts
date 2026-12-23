@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SCENE_DEPTH_PARS_FRAGMENT, SCENE_DEPTH_SKY_CUT, SCENE_DEPTH_UNIFORMS } from '../../materials/shaders/sceneDepth';
-import { WGS84_A } from '../../../terrain/geodesy';
+import { EnuBasis, WGS84_A } from '../../../terrain/geodesy';
 import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
 import { Model, ModelLibBuilder } from '../models';
 import { updateUniforms } from '../../utils';
@@ -43,7 +43,7 @@ const WEATHER_PLANE = [3.7, 11.3] as const;
 /** How far the local cover strays from the slider's value, scaled by the field's spread. */
 const WEATHER_SPREAD = 1.6;
 /** Lowest cloud top, as a share of the layer, where the type field says stratus. */
-const TYPE_MIN_TOP = 0.5;
+export const TYPE_MIN_TOP = 0.5;
 /** Column darkening: cloud above a point up to this depth costs it no light... */
 export const COLUMN_SHADE_FROM_M = 1200;
 /** ...beyond it the light falls by e over this depth... */
@@ -83,7 +83,7 @@ const SHADOW_FLOOR = 0.3;
 /** Beyond this distance a cloud sample's light comes from fewer, longer steps: a far cloud is a few pixels. */
 const FAR_LIGHT_M = 20000;
 /** No march past this distance (m); the far deck is faded into the haze colour. */
-const MAX_DISTANCE_M = 90_000;
+const MAX_DISTANCE_M = 160_000;
 
 /** Noise lattice cells across the tiling texture, per axis. */
 const NOISE_CELLS = 16;
@@ -115,7 +115,15 @@ const COMMON_PARS = `
   /** Camera position, scene axes, metres. Scene y is height above the ellipsoid at the origin. */
   uniform vec3 uCamPos;
   /** Where the noise's origin lies in the scene frame, so a re-base does not move the clouds. */
+  // View distance (m) over which the scene's clouds hand over to the globe's
+  // layer: that one fades in over the first half, these out over the second,
+  // so there is no thin ring between them. Huge: no handover by distance.
+  uniform vec2 uHandover;
   uniform vec3 uAnchor;
+  // Scene to planet (ECEF) frame: the cloud field is tied to the planet, so
+  // the clouds round the camera and those seen from orbit are one field.
+  uniform vec3 uEcefOrigin;
+  uniform mat3 uEcefRot;
   /** Wind drift of the noise, metres. */
   uniform vec3 uDrift;
   uniform vec3 uSun;
@@ -204,11 +212,20 @@ ${HAZE_PARS_FRAGMENT}
     return clamp(exp(-max(aboveM - ${COLUMN_SHADE_FROM_M.toFixed(1)}, 0.0) / ${COLUMN_SHADE_LENGTH_M.toFixed(1)}), ${COLUMN_SHADE_FLOOR.toFixed(2)}, 1.0);
   }
 
+  // The cloud field's point for a scene point: planet (ECEF) metres, moved
+  // with the wind.
+  vec3 fieldPoint(vec3 p) {
+    return uEcefOrigin + uEcefRot * (p + uDrift);
+  }
+
+  // The weather map is two-dimensional, on the planet's surface: read on the
+  // sphere under the point, whatever its height.
   vec2 weather(vec3 q) {
     if (gWeatherHold) return gWeatherHeld;
     if (uWeatherOn < 0.5) return vec2(uCoverage, 1.0);
-    float wc = noise3(vec3(q.x * ${(1 / WEATHER_CELL_M).toExponential(6)}, ${WEATHER_PLANE[0].toFixed(1)}, q.z * ${(1 / WEATHER_CELL_M).toExponential(6)}));
-    float wt = noise3(vec3(q.x * ${(1 / TYPE_CELL_M).toExponential(6)}, ${WEATHER_PLANE[1].toFixed(1)}, q.z * ${(1 / TYPE_CELL_M).toExponential(6)}));
+    vec3 g = normalize(q) * A;
+    float wc = noise3(g * ${(1 / WEATHER_CELL_M).toExponential(6)} + vec3(0.0, ${WEATHER_PLANE[0].toFixed(1)}, 0.0));
+    float wt = noise3(g * ${(1 / TYPE_CELL_M).toExponential(6)} + vec3(0.0, ${WEATHER_PLANE[1].toFixed(1)}, 0.0));
     // Near full cover the gaps close: heavy overcast stays a deck.
     float spread = ${WEATHER_SPREAD.toFixed(2)} * (1.0 - 0.8 * smoothstep(0.75, 1.0, uCoverage));
     float cov = clamp(uCoverage + (wc - 0.5) * spread, 0.0, 1.0);
@@ -224,7 +241,7 @@ ${HAZE_PARS_FRAGMENT}
     profile = 0.0;
     float h = (heightOf(p) - uBase) / (uTop - uBase);
     if (h <= 0.0 || h >= 1.0) return 0.0;
-    vec3 q = p - uAnchor + uDrift;
+    vec3 q = fieldPoint(p);
     vec2 w = weather(q);
     hh = h / w.y;
     if (hh >= 1.0) return 0.0;
@@ -247,7 +264,7 @@ ${HAZE_PARS_FRAGMENT}
     float amp = detail ? uDetailAmp * gDetail : 0.0;
     if (profile <= 0.0 || f <= -amp) return 0.0;
     if (amp > 0.0) {
-      vec3 q = p - uAnchor + uDrift;
+      vec3 q = fieldPoint(p);
       // Puffy, not wavy: folded noise has round lumps and sharp creases.
       float b1 = 1.0 - abs(noise3(q * (1.0 / ${DETAIL_CELL_M.toFixed(1)}) + vec3(${OCTAVE_OFFSETS[2].join(', ')})) * 2.0 - 1.0);
       float nearW = clamp(gDetail * 2.0 - 1.0, 0.0, 1.0);
@@ -261,7 +278,7 @@ ${HAZE_PARS_FRAGMENT}
   // Holds the weather at p for the lookups that follow (see gWeatherHold).
   void holdWeather(vec3 p) {
     gWeatherHold = false;
-    gWeatherHeld = weather(p - uAnchor + uDrift);
+    gWeatherHeld = weather(fieldPoint(p));
     gWeatherHold = true;
   }
 
@@ -270,17 +287,29 @@ ${HAZE_PARS_FRAGMENT}
     return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5));
   }
 
-  // The flat slab's [enter, exit] along o + d t, t >= 0.
+  // Where the height c + m t + k t^2 over a level reaches 0: the first or the
+  // last crossing; -1 for none. Written not to cancel at a tiny k.
+  float levelCrossing(float c, float m, float k, bool last) {
+    float disc = m * m - 4.0 * k * c;
+    if (disc <= 0.0) return -1.0;
+    float sq = sqrt(disc);
+    if (last) return m > 0.0 ? -2.0 * c / (m + sq) : (-m + sq) / (2.0 * k);
+    return m < 0.0 ? 2.0 * c / (-m + sq) : -1.0;
+  }
+
+  // The layer's [enter, exit] along o + d t, t >= 0, with the earth's
+  // curvature: over the march's reach it drops by two kilometres.
   vec2 slab(vec3 o, vec3 d) {
     float lo = uBase - 50.0;
     float hi = uTop + 50.0;
     float y = heightOf(o);
-    if (abs(d.y) < 1e-5) {
-      return (y > lo && y < hi) ? vec2(0.0, MAX_T) : vec2(1.0, 0.0);
-    }
-    float t0 = (lo - y) / d.y;
-    float t1 = (hi - y) / d.y;
-    return vec2(max(0.0, min(t0, t1)), max(t0, t1));
+    float m = d.y + dot(o.xz, d.xz) / A;
+    float k = max(dot(d.xz, d.xz) * 0.5 / A, 1e-12);
+    if (y < lo) return vec2(levelCrossing(y - lo, m, k, true), levelCrossing(y - hi, m, k, true));
+    float enter = y > hi ? levelCrossing(y - hi, m, k, false) : 0.0;
+    if (enter < 0.0) return vec2(1.0, 0.0);
+    float down = levelCrossing(y - lo, m, k, false);
+    return vec2(enter, down > 0.0 ? down : levelCrossing(y - hi, m, k, true));
   }
 
   float sunOpticalDepth(vec3 p, float stepLen, int steps) {
@@ -333,11 +362,13 @@ ${COMMON_PARS}
 
     vec2 range = slab(uCamPos, dir);
     float tStart = range.x;
-    float tEnd = min(min(range.y, sceneT), MAX_T);
+    float maxT = min(MAX_T, uHandover.y);
+    float tEnd = min(min(range.y, sceneT), maxT);
 
     // A sky ray still under the deck's top where the march gives up reaches the
     // deck beyond it: that far deck is an unbroken grey, not the dome behind.
-    bool farDeck = !terrain && heightOf(uCamPos + dir * MAX_T) < uTop;
+    // Not with a handover: the globe's layer is there then.
+    bool farDeck = uHandover.y > MAX_T * 2.0 && !terrain && heightOf(uCamPos + dir * MAX_T) < uTop;
     float rest = farDeck ? smoothstep(0.4, 1.0, uCoverage) : 0.0;
 
     if (tEnd <= tStart && farDeck) {
@@ -435,7 +466,7 @@ ${COMMON_PARS}
       bool farLight = t > ${FAR_LIGHT_M.toFixed(1)};
       float sunOd = sunOpticalDepth(p, farLight ? 150.0 : 60.0, farLight ? 2 : ${LIGHT_STEPS}) * uExtinction;
       // How much of this area's cloud stands above the sample.
-      float columnTop = weather(p - uAnchor + uDrift).y * (uTop - uBase);
+      float columnTop = weather(fieldPoint(p)).y * (uTop - uBase);
       float shadeAbove = columnShade(columnTop - (heightOf(p) - uBase));
       gWeatherHold = false;
       // Steeper than plain Beer: the side away from the sun goes properly dark.
@@ -477,6 +508,9 @@ ${COMMON_PARS}
     if (wSum > 1e-4) {
       vec3 own = light / wSum;
       light = applyHaze(own, dir * (tSum / wSum), 0.0) * wSum;
+      float keep = 1.0 - smoothstep(mix(uHandover.x, uHandover.y, 0.5), uHandover.y, tSum / wSum);
+      light *= keep;
+      alpha *= keep;
     }
     gl_FragColor = vec4(light, alpha);
   }
@@ -489,6 +523,9 @@ export const OVERCAST_UNIFORMS = {
     uViewport: { value: new THREE.Vector4(0, 0, 1, 1) },
     uCamPos: { value: new THREE.Vector3() },
     uAnchor: { value: new THREE.Vector3() },
+    uHandover: { value: new THREE.Vector2(1e9, 2e9) },
+    uEcefOrigin: { value: new THREE.Vector3() },
+    uEcefRot: { value: new THREE.Matrix3() },
     uDrift: { value: new THREE.Vector3() },
     uSun: { value: new THREE.Vector3(0, 1, 0) },
     uSunColour: { value: new THREE.Vector3(1, 0.97, 0.9) },
@@ -625,6 +662,177 @@ const SUN_MARCH_MAX_M = 60_000;
  * detail octave). The sun's glare is drawn over the cloud pass, so it is
  * faded by this rather than covered.
  */
+/**
+ * The cloud layer as the globe draws it from high up (the atmosphere shell),
+ * where the scene's clouds stop: the same planet-tied weather map and large
+ * shape, read once at the layer's height, so the clouds seen from orbit are
+ * the ones the camera flies through lower down.
+ */
+export const GLOBE_CLOUD_UNIFORMS = {
+    /** Cover 0..1; 0 = no layer. */
+    uGlobeCloud: { value: 0 },
+    uCloudBase: { value: 2500 },
+    uCloudTop: { value: 5000 },
+    uCloudWeather: { value: 1 },
+    /** The wind's drift, ECEF metres. */
+    uCloudDrift: { value: new THREE.Vector3() },
+    /** The volumetric clouds' noise texture: the same uniform object. */
+    uCloudNoise: OVERCAST_UNIFORMS.uNoise,
+    /** Layer opacity by altitude, for the styles that do not hand over by distance (A, B). */
+    uCloudOn: { value: 0 },
+    /** Whether the layer shades the ground. */
+    uCloudShadow: { value: 1 },
+    /** The scene clouds' own light and handover distances: the same uniform objects. */
+    uCloudHandover: OVERCAST_UNIFORMS.uHandover,
+    uCloudSun: OVERCAST_UNIFORMS.uSunColour,
+    uCloudAmbientTop: OVERCAST_UNIFORMS.uAmbientTop,
+    uCloudAmbientBase: OVERCAST_UNIFORMS.uAmbientBase,
+};
+
+export const GLOBE_CLOUD_PARS = `
+  uniform float uGlobeCloud;
+  uniform float uCloudBase;
+  uniform float uCloudTop;
+  uniform float uCloudWeather;
+  uniform vec3 uCloudDrift;
+  uniform highp sampler3D uCloudNoise;
+  uniform float uCloudOn;
+  uniform float uCloudShadow;
+  uniform vec2 uCloudHandover;
+  uniform vec3 uCloudSun;
+  uniform vec3 uCloudAmbientTop;
+  uniform vec3 uCloudAmbientBase;
+
+  float cloudNoise3(vec3 c) {
+    return texture(uCloudNoise, c * ${(1 / NOISE_CELLS).toFixed(6)} + ${(0.5 / NOISE_TEXELS).toFixed(6)}).r;
+  }
+
+  // The weather map at planet point q (drifted ECEF): local cover, and the
+  // clouds' height as a share of the layer. As the scene's weather().
+  vec2 globeWeather(vec3 q) {
+    if (uCloudWeather < 0.5) return vec2(uGlobeCloud, 1.0);
+    vec3 g = normalize(q) * ${WGS84_A.toFixed(1)};
+    float wc = cloudNoise3(g * ${(1 / WEATHER_CELL_M).toExponential(6)} + vec3(0.0, ${WEATHER_PLANE[0].toFixed(1)}, 0.0));
+    float wt = cloudNoise3(g * ${(1 / TYPE_CELL_M).toExponential(6)} + vec3(0.0, ${WEATHER_PLANE[1].toFixed(1)}, 0.0));
+    float spread = ${WEATHER_SPREAD.toFixed(2)} * (1.0 - 0.8 * smoothstep(0.75, 1.0, uGlobeCloud));
+    return vec2(clamp(uGlobeCloud + (wc - 0.5) * spread, 0.0, 1.0),
+      mix(${TYPE_MIN_TOP.toFixed(2)}, 1.0, smoothstep(0.3, 0.7, wt)));
+  }
+
+  // How much of each shape octave a pixel fw metres wide still resolves: past
+  // that they fade to their mean, so clouds blur rather than shimmer.
+  vec2 globeOctaves(float fw) {
+    return vec2(1.0 - smoothstep(${(SHAPE_CELL_M[0] * 0.5).toFixed(1)}, ${(SHAPE_CELL_M[0] * 2).toFixed(1)}, fw),
+      1.0 - smoothstep(${(SHAPE_CELL_M[1] * 0.5).toFixed(1)}, ${(SHAPE_CELL_M[1] * 2).toFixed(1)}, fw));
+  }
+
+  // How far inside a cloud a point is (above 0: cloud), at share hh of the
+  // clouds' height there. As the scene's shapeField(), domes included.
+  float globeField(vec3 q, float hh, float cov, vec2 oct) {
+    float s0 = oct.x > 0.0 ? mix(0.5, cloudNoise3(q * (1.0 / ${SHAPE_CELL_M[0].toFixed(1)})), oct.x) : 0.5;
+    float s1 = oct.y > 0.0 ? mix(0.5, cloudNoise3(q * (1.0 / ${SHAPE_CELL_M[1].toFixed(1)}) + vec3(${OCTAVE_OFFSETS[1].join(', ')})), oct.y) : 0.5;
+    return s0 * 0.65 + s1 * 0.35 - (1.0 - cov) - ${DOME_LIFT.toFixed(2)} * hh * hh - 2.0 * max(0.0, hh - 0.9);
+  }
+
+  // Opacity for a field value. Once a pixel is wider than the clouds it holds
+  // many: its opacity is then the weather map's cover, their share of it.
+  float globeOpacity(float f, float cov, vec2 oct) {
+    float far = 1.0 - oct.x;
+    float soft = 0.025 + 0.25 * far;
+    return mix(smoothstep(-soft, soft, f), smoothstep(0.05, 0.6, cov), far * far);
+  }
+
+  // Opacity straight over q, for the layer's shadow on the ground.
+  float globeCloudAlpha(vec3 q, float fw) {
+    q += uCloudDrift;
+    vec2 w = globeWeather(q);
+    vec2 oct = globeOctaves(fw);
+    return globeOpacity(globeField(q, 0.2, w.x, oct), w.x, oct);
+  }
+
+  float globeColumnShade(float aboveM) {
+    return clamp(exp(-max(aboveM - ${COLUMN_SHADE_FROM_M.toFixed(1)}, 0.0) / ${COLUMN_SHADE_LENGTH_M.toFixed(1)}), ${COLUMN_SHADE_FLOOR.toFixed(2)}, 1.0);
+  }
+
+  // Unlit to sunlit side, as the scene's surface shading.
+  float globeSurface(float facing) {
+    return mix(${SURFACE_DARK.toFixed(2)}, ${SURFACE_LIT.toFixed(2)}, facing);
+  }
+`;
+
+/** View distance (m) the scene's clouds reach, volumetric and impostors, before the globe's layer has them. */
+const HANDOVER_FAR_M = 160_000;
+
+/**
+ * Where the scene's clouds hand over to the globe's layer for a camera
+ * `altitudeM` up, as uHandover: the distance shrinks on the climb, so they go
+ * from the far ones to the near. Returns whether any scene cloud is still in
+ * reach (their tops are at `topM`).
+ */
+export function cloudHandover(altitudeM: number, topM: number, out: THREE.Vector2): boolean {
+    const end = HANDOVER_FAR_M + (20_000 - HANDOVER_FAR_M) * smoothJs(15_000, 35_000, altitudeM);
+    out.set(end * 0.8, end);
+    return altitudeM - topM < end;
+}
+
+/** Scene to ECEF, in doubles: the CPU's half of the shader's fieldPoint(). */
+const ecefFrame = { x: 0, y: 0, z: 0, m: new Float64Array(9) };
+const _field = new Float64Array(3);
+
+/**
+ * The scene's frame on the planet, each frame: the cloud field is tied to the
+ * planet (ECEF), so it stays put as the scene origin moves and is one field
+ * from the ground to orbit.
+ */
+export function setOvercastFrame(basis: EnuBasis): void {
+    // Scene (x, y, z) is ENU (x, -z, y): east, up, south.
+    const M = basis.enuToEcef;
+    const m = ecefFrame.m;
+    m.set([M[0], M[2], -M[1], M[3], M[5], -M[4], M[6], M[8], -M[7]]);
+    ecefFrame.x = basis.origin.x;
+    ecefFrame.y = basis.origin.y;
+    ecefFrame.z = basis.origin.z;
+    OVERCAST_UNIFORMS.uEcefOrigin.value.set(basis.origin.x, basis.origin.y, basis.origin.z);
+    // Matrix3.set takes rows.
+    OVERCAST_UNIFORMS.uEcefRot.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+}
+
+/** ECEF of a scene point (no wind): the field point is this of the point plus the drift. */
+export function ecefOfScene(x: number, y: number, z: number, out: Float64Array = new Float64Array(3)): Float64Array {
+    const m = ecefFrame.m;
+    out[0] = ecefFrame.x + m[0] * x + m[1] * y + m[2] * z;
+    out[1] = ecefFrame.y + m[3] * x + m[4] * y + m[5] * z;
+    out[2] = ecefFrame.z + m[6] * x + m[7] * y + m[8] * z;
+    return out;
+}
+
+function smoothJs(e0: number, e1: number, x: number): number {
+    const k = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return k * k * (3 - 2 * k);
+}
+
+/** The shader's weather() at a field point: [local cover, cloud-top share of the layer]. */
+export function cloudWeather(q: Float64Array, cover: number): [number, number] {
+    if (OVERCAST_UNIFORMS.uWeatherOn.value <= 0.5) {
+        return [cover, 1];
+    }
+    const k = WGS84_A / Math.hypot(q[0], q[1], q[2]);
+    const gx = q[0] * k, gy = q[1] * k, gz = q[2] * k;
+    const wc = overcastNoise(gx / WEATHER_CELL_M, gy / WEATHER_CELL_M + WEATHER_PLANE[0], gz / WEATHER_CELL_M);
+    const wt = overcastNoise(gx / TYPE_CELL_M, gy / TYPE_CELL_M + WEATHER_PLANE[1], gz / TYPE_CELL_M);
+    const spread = WEATHER_SPREAD * (1 - 0.8 * smoothJs(0.75, 1, cover));
+    return [Math.min(1, Math.max(0, cover + (wc - 0.5) * spread)),
+        TYPE_MIN_TOP + (1 - TYPE_MIN_TOP) * smoothJs(0.3, 0.7, wt)];
+}
+
+/** The shader's two-octave cloud shape at a field point (near: the finer octave in full). */
+export function cloudShape(q: Float64Array): number {
+    const [a0, a1] = SHAPE_CELL_M;
+    const o = OCTAVE_OFFSETS[1];
+    return overcastNoise(q[0] / a0, q[1] / a0, q[2] / a0) * 0.65
+        + overcastNoise(q[0] / a1 + o[0], q[1] / a1 + o[1], q[2] / a1 + o[2]) * 0.35;
+}
+
 export function overcastSunTransmittance(): number {
     const u = OVERCAST_UNIFORMS;
     const cov = u.uCoverage.value;
@@ -635,7 +843,7 @@ export function overcastSunTransmittance(): number {
         // A: a grey sky, as the composite greys it.
         return 1 - 0.92 * cov * cov * (3 - 2 * cov);
     }
-    const c = u.uCamPos.value, s = u.uSun.value, a = u.uAnchor.value, dr = u.uDrift.value;
+    const c = u.uCamPos.value, s = u.uSun.value, dr = u.uDrift.value;
     const base = u.uBase.value, top = u.uTop.value;
     const originAlt = u.uOriginAlt.value;
     const heightOf = (x: number, y: number, z: number) => y + originAlt + (x * x + z * z) * (0.5 / WGS84_A);
@@ -663,22 +871,12 @@ export function overcastSunTransmittance(): number {
         const px = c.x + s.x * t, py = c.y + s.y * t, pz = c.z + s.z * t;
         const h = (heightOf(px, py, pz) - base) / (top - base);
         if (h <= 0 || h >= 1) continue;
-        const qx = px - a.x + dr.x, qy = py - a.y + dr.y, qz = pz - a.z + dr.z;
         // The weather map and shape field, as the shader's shapeField().
-        let cover = cov, typeTop = 1;
-        if (u.uWeatherOn.value > 0.5) {
-            const wc = overcastNoise(qx / WEATHER_CELL_M, WEATHER_PLANE[0], qz / WEATHER_CELL_M);
-            const wt = overcastNoise(qx / TYPE_CELL_M, WEATHER_PLANE[1], qz / TYPE_CELL_M);
-            const spread = WEATHER_SPREAD * (1 - 0.8 * smooth(0.75, 1, cov));
-            cover = Math.min(1, Math.max(0, cov + (wc - 0.5) * spread));
-            typeTop = TYPE_MIN_TOP + (1 - TYPE_MIN_TOP) * smooth(0.3, 0.7, wt);
-        }
+        const q = ecefOfScene(px + dr.x, py + dr.y, pz + dr.z, _field);
+        const [cover, typeTop] = cloudWeather(q, cov);
         const hc = h / typeTop;
         if (hc >= 1) continue;
-        const [a0, a1] = SHAPE_CELL_M;
-        const o = OCTAVE_OFFSETS[1];
-        const sh = overcastNoise(qx / a0, qy / a0, qz / a0) * 0.65
-            + overcastNoise(qx / a1 + o[0], qy / a1 + o[1], qz / a1 + o[2]) * 0.35;
+        const sh = cloudShape(q);
         const profile = smooth(0, 0.03, hc) * (1 - smooth(0.8, 1, hc));
         const d = Math.min(1, Math.max(0, (sh - (1 - cover + DOME_LIFT * hc * hc)) * u.uEdge.value)) * profile;
         od += d * dt;
@@ -719,9 +917,10 @@ ${COMMON_PARS}
 
   // B: the stratus layer's 2D cover at a point of the cloud base.
   float shellShape(vec3 q) {
-    return noise3(vec3(q.x / 5200.0, 7.7, q.z / 5200.0)) * 0.6
-      + noise3(vec3(q.x / 1900.0, 2.3, q.z / 1900.0)) * 0.28
-      + noise3(vec3(q.x / 600.0, 9.1, q.z / 600.0)) * 0.12;
+    vec3 g = normalize(q) * A;
+    return noise3(g / 5200.0 + vec3(0.0, 7.7, 0.0)) * 0.6
+      + noise3(g / 1900.0 + vec3(0.0, 2.3, 0.0)) * 0.28
+      + noise3(g / 600.0 + vec3(0.0, 9.1, 0.0)) * 0.12;
   }
   float shellAlpha(vec3 q, out float s, out float cov) {
     cov = weather(q).x;
@@ -812,7 +1011,7 @@ ${COMMON_PARS}
       float tp = abs(dir.y) > 1e-4 ? (uBase - camH) / dir.y : -1.0;
       if (tp > 0.0 && tp < min(sceneT, MAX_T)) {
         vec3 hit = uCamPos + dir * tp;
-        vec3 q = hit - uAnchor + uDrift;
+        vec3 q = fieldPoint(hit);
         float s, cov;
         float a = shellAlpha(q, s, cov);
         if (a > 0.0) {
@@ -866,10 +1065,13 @@ ${COMMON_PARS}
           if (uSun.y > 0.03 && heightOf(hit) < uBase) {
             vec3 p = hit + uSun * ((uBase - heightOf(hit)) / uSun.y);
             float sh, cov;
-            s = 1.0 - shellAlpha(p - uAnchor + uDrift, sh, cov) * (1.0 - ${SHADOW_FLOOR.toFixed(2)});
+            s = 1.0 - shellAlpha(fieldPoint(p), sh, cov) * (1.0 - ${SHADOW_FLOOR.toFixed(2)});
           }
         } else {
-          s = deckShadow(hit);
+          // Past the handover the globe's layer shades the ground, and has
+          // drawn its clouds over it already: no shadow on those.
+          float there = smoothstep(uHandover.x, mix(uHandover.x, uHandover.y, 0.5), sceneT);
+          s = there < 1.0 ? mix(deckShadow(hit), 1.0, there) : 1.0;
         }
       }
       if (uGloom > 0.5 && heightOf(hit) < uBase) {

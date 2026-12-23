@@ -3,7 +3,7 @@ import { CloudSettings } from '../../../config/cloudSettings';
 import { WGS84_A } from '../../../terrain/geodesy';
 import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
 import { Model, ModelLibBuilder } from '../models';
-import { COLUMN_SHADE_FLOOR, COLUMN_SHADE_FROM_M, COLUMN_SHADE_LENGTH_M, OVERCAST_UNIFORMS, overcastNoise } from './overcastModelBuilder';
+import { COLUMN_SHADE_FLOOR, COLUMN_SHADE_FROM_M, COLUMN_SHADE_LENGTH_M, OVERCAST_UNIFORMS, TYPE_MIN_TOP, cloudShape, cloudWeather, ecefOfScene } from './overcastModelBuilder';
 
 /**
  * The cloud lab's impostor clouds (style D) and their fluff, which style C can
@@ -23,7 +23,7 @@ import { COLUMN_SHADE_FLOOR, COLUMN_SHADE_FROM_M, COLUMN_SHADE_LENGTH_M, OVERCAS
  */
 
 const IMPOSTOR_CELL_M = 3000;
-const IMPOSTOR_RANGE_M = 70000;
+const IMPOSTOR_RANGE_M = 168000;
 /** The layout is rebuilt once the camera has moved this far in cloud space (m). */
 const RELAYOUT_M = 10000;
 /** Clouds farther than this from the layout's centre lose their small puffs: a few pixels each there. */
@@ -32,6 +32,8 @@ const PUFF_LOD_M = 20000;
 const FLUFF_LOD_M = 30000;
 /** ...and farther than this half their lobes, the rest grown to keep the cloud's size. */
 const LOBE_LOD_M = 40000;
+/** Past this only a third of them. */
+const FAR_LOBE_LOD_M = 80000;
 const SHAPE_CELL_M = [5200, 1900] as const;
 const WEATHER_CELL_M = 14000;
 const TYPE_CELL_M = 23000;
@@ -103,6 +105,7 @@ const COMMON_PARS = /* glsl */`
   uniform float uStipple;
   uniform float uNoiseDither;
   uniform float uRimPass;
+  uniform vec2 uHandover;
   varying vec3 vQuadWorld;
   varying vec3 vCentre;
   varying float vRadius;
@@ -138,6 +141,12 @@ ${HAZE_PARS_FRAGMENT}
     ${[0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
         .map((v, i) => `if (index == ${i}) threshold = ${((v + 0.5) / 16).toFixed(5)};`).join('\n    ')}
     return threshold;
+  }
+
+  // Thins out, dithered, where the globe's cloud layer takes over.
+  bool handedOver(float t) {
+    float keep = 1.0 - smoothstep(mix(uHandover.x, uHandover.y, 0.5), uHandover.y, t);
+    return keep < 1.0 && keep <= bayer4();
   }
 
   #if defined(USE_LOGARITHMIC_DEPTH_BUFFER)
@@ -228,6 +237,7 @@ ${COMMON_PARS}
       n = vec3(0.0, -1.0, 0.0);
       base = true;
     }
+    if (handedOver(t)) discard;
     writeDepth(hit);
 
     // Seams: two puffs meeting have different sphere normals, but share
@@ -300,6 +310,7 @@ ${COMMON_PARS}
     alpha = smoothstep(0.5 - w, 0.5 + w, alpha);
     if (uStipple > 0.5 ? alpha <= bayer4() : alpha <= 0.02) discard;
     float edgeAlpha = uStipple > 0.5 ? 1.0 : alpha;
+    if (handedOver(-b)) discard;
     writeDepth(p);
     // Lit as part of its cloud, so a wisp matches the side it floats by.
     vec3 nc = normalize((p - vCluster.xyz) * vec3(1.0, 1.5, 1.0));
@@ -345,7 +356,11 @@ export function setImpostorBlur(on: boolean): void {
 /** Geometry shared by reference with every clone of the model, rewritten in place. */
 const impostorGeometry = new THREE.BufferGeometry();
 const fluffGeometry = new THREE.BufferGeometry();
-let layoutKey = '';
+let layoutShape = '';
+let layoutPlace = '';
+let pendingLayout: Generator<void, void> | undefined;
+/** Time (ms) a frame gives a layout made for having flown on. */
+const LAYOUT_BUDGET_MS = 1.5;
 let layoutCount = { puffs: 0, fluffs: 0 };
 
 /** Dev aid: how many balls the last layout made. */
@@ -382,25 +397,50 @@ export function updateImpostorLayout(clouds: CloudSettings, cover: number, withP
     const u = OVERCAST_UNIFORMS;
     const c = u.uCamPos.value, a = u.uAnchor.value, dr = u.uDrift.value;
     const qx = c.x - a.x + dr.x, qz = c.z - a.z + dr.z;
-    const key = [Math.round(qx / RELAYOUT_M), Math.round(qz / RELAYOUT_M), cover, withPuffs, clouds.weather,
-        clouds.base, clouds.top, clouds.lowDetail, clouds.fluffCount, clouds.fluffSize, clouds.fluffDist].join('|');
-    if (key === layoutKey) {
+    const kx = Math.round(qx / RELAYOUT_M), kz = Math.round(qz / RELAYOUT_M);
+    const shape = [cover, withPuffs, clouds.weather, clouds.base, clouds.top, clouds.lowDetail,
+        clouds.fluffCount, clouds.fluffSize, clouds.fluffDist].join('|');
+    const place = `${kx}|${kz}`;
+    if (shape !== layoutShape) {
+        // Another look: at once, the old clouds are wrong.
+        layoutShape = shape;
+        layoutPlace = place;
+        pendingLayout = undefined;
+        for (const _ of scatter(kx * RELAYOUT_M, kz * RELAYOUT_M, clouds, cover, withPuffs)) { /* run through */ }
         return;
     }
-    layoutKey = key;
-    scatter(Math.round(qx / RELAYOUT_M) * RELAYOUT_M, Math.round(qz / RELAYOUT_M) * RELAYOUT_M, clouds, cover, withPuffs);
+    // Flown on: the old layout still reaches far enough, so the new one is
+    // worked out a little per frame rather than in one 40 ms stutter.
+    if (!pendingLayout && place !== layoutPlace) {
+        layoutPlace = place;
+        pendingLayout = scatter(kx * RELAYOUT_M, kz * RELAYOUT_M, clouds, cover, withPuffs);
+    }
+    if (pendingLayout) {
+        const until = performance.now() + LAYOUT_BUDGET_MS;
+        do {
+            if (pendingLayout.next().done) {
+                pendingLayout = undefined;
+                break;
+            }
+        } while (performance.now() < until);
+    }
 }
 
 /** Layer thickness (top - base) the lobe count is tuned for; thicker layers get more lobes. */
 const REFERENCE_DEPTH_M = 2500;
 
-function scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, withPuffs: boolean): void {
+const _q = new Float64Array(3);
+
+/** Makes the layout, pausing after every row of cells; the geometry changes only at the end. */
+function* scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, withPuffs: boolean): Generator<void, void> {
+    const anchor = OVERCAST_UNIFORMS.uAnchor.value, originAlt = OVERCAST_UNIFORMS.uOriginAlt.value;
     const base = clouds.base, depth = clouds.top - clouds.base;
     const centres: number[] = [], radii: number[] = [], clusters: number[] = [];
     const fCentres: number[] = [], fRadii: number[] = [], fClusters: number[] = [];
     const cells = Math.ceil(IMPOSTOR_RANGE_M / IMPOSTOR_CELL_M);
     const gx = Math.round(cx / IMPOSTOR_CELL_M), gz = Math.round(cz / IMPOSTOR_CELL_M);
     for (let j = -cells; j <= cells; j++) {
+        yield;
         for (let i = -cells; i <= cells; i++) {
             if (i * i + j * j > cells * cells) {
                 continue;
@@ -408,18 +448,12 @@ function scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, w
             const ix = gx + i, iz = gz + j;
             const r = rand(Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663));
             const x = (ix + r() - 0.5) * IMPOSTOR_CELL_M, z = (iz + r() - 0.5) * IMPOSTOR_CELL_M;
-            // The weather map, as the volumetric clouds' weather().
-            let cov = cover, top = 1;
-            if (clouds.weather) {
-                const wc = overcastNoise(x / WEATHER_CELL_M, WEATHER_PLANE[0], z / WEATHER_CELL_M);
-                const wt = overcastNoise(x / TYPE_CELL_M, WEATHER_PLANE[1], z / TYPE_CELL_M);
-                const spread = WEATHER_SPREAD * (1 - 0.8 * smooth(0.75, 1, cover));
-                cov = Math.min(1, Math.max(0, cover + (wc - 0.5) * spread));
-                top = 0.5 + 0.5 * smooth(0.3, 0.7, wt);
-            }
-            const y = base + 600;
-            const s = overcastNoise(x / SHAPE_CELL_M[0], y / SHAPE_CELL_M[0], z / SHAPE_CELL_M[0]) * 0.65
-                + overcastNoise(x / SHAPE_CELL_M[1] + 5.3, y / SHAPE_CELL_M[1] + 1.7, z / SHAPE_CELL_M[1] + 9.1) * 0.35;
+            // The weather map and shape, read on the planet as the volumetric
+            // clouds read them: cloud space (x, z) is the scene point plus the drift.
+            const q = ecefOfScene(x + anchor.x, base + 600 - originAlt, z + anchor.z, _q);
+            const [cov, wTop] = cloudWeather(q, cover);
+            const top = clouds.weather ? 0.5 + 0.5 * (wTop - TYPE_MIN_TOP) / (1 - TYPE_MIN_TOP) : 1;
+            const s = cloudShape(q);
             const margin = s - (1 - cov);
             if (margin <= 0) {
                 continue;
@@ -447,14 +481,15 @@ function scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, w
                 continue;
             }
             const lobeLod = dist > LOBE_LOD_M;
-            const lobeCount = lobeLod ? Math.max(3, Math.ceil(lobes / 2)) : lobes;
+            const farLod = dist > FAR_LOBE_LOD_M;
+            const lobeCount = lobeLod ? Math.max(3, Math.ceil(lobes / (farLod ? 3 : 2))) : lobes;
             const withSmall = dist <= PUFF_LOD_M;
             for (let k = 0; k < lobeCount; k++) {
                 const an = r() * Math.PI * 2, d = Math.sqrt(r());
                 const up = r();
                 // Lobes higher up sit nearer the middle: a dome on a flat base.
                 const spread = size * d * (1 - 0.6 * up);
-                const lr = size * (0.35 + 0.25 * r()) * (1 - 0.35 * up) * (lobeLod ? 1.25 : withSmall ? 1 : 1.1);
+                const lr = size * (0.35 + 0.25 * r()) * (1 - 0.35 * up) * (farLod ? 1.45 : lobeLod ? 1.25 : withSmall ? 1 : 1.1);
                 const lx = x + Math.cos(an) * spread, lz = z + Math.sin(an) * spread;
                 // Low lobes sink below the base, which then cuts them flat.
                 const ly = base + lr * 0.35 + up * Math.max(0, height - lr * 1.2);
@@ -480,6 +515,7 @@ function scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, w
             }
         }
     }
+    yield;
     fillQuads(impostorGeometry, centres, radii, clusters);
     fillQuads(fluffGeometry, fCentres, fRadii, fClusters);
     layoutCount = { puffs: radii.length, fluffs: fRadii.length };

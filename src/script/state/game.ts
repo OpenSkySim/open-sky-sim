@@ -31,7 +31,7 @@ import { paintSunBloom } from '../scene/models/lib/sunModelBuilder';
 import { CloudSettings } from '../config/cloudSettings';
 import { setCloudsSoft } from '../scene/models/lib/softClouds';
 import { IMPOSTOR_UNIFORMS, impostorStats, setImpostorBlur, updateImpostorLayout } from '../scene/models/lib/overcastImpostorModelBuilder';
-import { OVERCAST_SCALE, OVERCAST_TEMPORAL, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
+import { GLOBE_CLOUD_UNIFORMS, cloudHandover, ecefOfScene, setOvercastFrame, OVERCAST_SCALE, OVERCAST_TEMPORAL, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
 import { ATMOSPHERE_SHELL_UNIFORMS, SHELL_MAX_AREAS, bakedInsideRadiusM } from '../scene/models/lib/atmosphereShellModelBuilder';
 import { earthMap } from '../scene/earthMap';
 import { SPACE_FOG } from '../scene/materials/shaders/spaceFog';
@@ -248,6 +248,8 @@ const SHELL_SKY_GAIN_END_M = 80_000;
  */
 const GLOBE_MAP_FADE_START_M = 35_000;
 const GLOBE_MAP_FADE_END_M = 60_000;
+/** Height the grey sky and stratus styles hand over to the globe's cloud layer. */
+const OVERCAST_HANDOVER_M = 35_000;
 /** A replay's effects start over this far before where it jumps to (see Game.resimulateReplayEffects). */
 const REPLAY_EFFECT_LOOKBACK_S = 90;
 /** Step a replay's effects catch up in after a jump. */
@@ -4348,7 +4350,7 @@ export class Game {
             : THREE.MathUtils.smoothstep(altitude, ATMOSPHERE_SHELL_FADE_IN_M, SPACE_SKY_ALTITUDE_M);
         // Below the shell it still paints the map's land past the areas' edges.
         const lowFill = !this.mapDrawn && this.areaList.length > 0;
-        const show = (weight > 0 || lowFill || mapFromM < Infinity) && this.view !== PlayerViewState.SHOWCASE;
+        const show = (weight > 0 || lowFill || (this.overcastOn && !this.mapDrawn) || mapFromM < Infinity) && this.view !== PlayerViewState.SHOWCASE;
         SPACE_FOG.scale = show ? 1 - weight : 1;
         this.atmosphereShell.enabled = show;
         if (!show) {
@@ -4419,6 +4421,7 @@ export class Game {
             return;
         }
         const u = OVERCAST_UNIFORMS;
+        setOvercastFrame(this.planetTerrain.basis);
         u.uCoverage.value = this.overcastCover;
         OVERCAST_SCALE.value = this.configService.overcastQuality.getActive();
         const clouds = this.configService.clouds.getActive();
@@ -4449,12 +4452,6 @@ export class Game {
         // heights are above the ellipsoid, so the shader adds this back.
         u.uOriginAlt.value = this.planetTerrain.geodeticAltitudeAtWorld(0, 0, 0);
         u.uSun.value.copy(SUN_DIRECTION);
-        // A steady westerly, 12 m/s; it holds still with the wind off.
-        const now = performance.now();
-        if (clouds.wind && this.overcastWindAt !== undefined) {
-            u.uDrift.value.x -= (now - this.overcastWindAt) * 0.012;
-        }
-        this.overcastWindAt = now;
         const puffs = clouds.mode === 'D';
         const fluff = puffs || (clouds.mode === 'C' && clouds.cFluff);
         if (this.overcastImpostors) {
@@ -4463,15 +4460,44 @@ export class Game {
                 updateImpostorLayout(clouds, this.overcastCover, puffs);
             }
         }
+        GLARE_CLOUD_T.value = overcastSunTransmittance();
+        const day = THREE.MathUtils.smoothstep(SUN_DIRECTION.y, -0.1, 0.25);
+        const light = this.palette.light ?? [1, 1, 1];
+        const l = (i: number) => light[i] * THREE.MathUtils.lerp(0.04, 1, day);
+        const fog = OVERCAST_FOG.set(PaletteColor(this.palette, PaletteCategory.FOG_SKY));
+        u.uHazeColour.value.set(fog.r * 0.8 * l(0), fog.g * 0.8 * l(1), fog.b * 0.8 * l(2));
+    }
+
+    /** The globe's cloud layer (drawn by the atmosphere shell from high up): the scene clouds' settings. */
+    private updateGlobeClouds(): void {
+        const g = GLOBE_CLOUD_UNIFORMS;
+        g.uGlobeCloud.value = this.overcastCover;
+        if (!this.overcastOn) {
+            return;
+        }
+        const clouds = this.configService.clouds.getActive();
+        g.uCloudBase.value = clouds.base;
+        g.uCloudTop.value = clouds.top;
+        g.uCloudWeather.value = clouds.weather ? 1 : 0;
+        g.uCloudShadow.value = clouds.shadows ? 1 : 0;
+        const u = OVERCAST_UNIFORMS;
+        // A steady westerly, 12 m/s; it holds still with the wind off.
+        const now = performance.now();
+        if (clouds.wind && this.overcastWindAt !== undefined) {
+            u.uDrift.value.x -= (now - this.overcastWindAt) * 0.012;
+        }
+        this.overcastWindAt = now;
         const light = this.palette.light ?? [1, 1, 1];
         const day = THREE.MathUtils.smoothstep(SUN_DIRECTION.y, -0.1, 0.25);
         const l = (i: number) => light[i] * THREE.MathUtils.lerp(0.04, 1, day);
         u.uSunColour.value.set(l(0) * 1.1, l(1) * 1.05, l(2) * 0.95);
         u.uAmbientTop.value.set(l(0) * 0.45, l(1) * 0.5, l(2) * 0.6);
         u.uAmbientBase.value.set(l(0) * 0.26, l(1) * 0.28, l(2) * 0.32);
-        GLARE_CLOUD_T.value = overcastSunTransmittance();
-        const fog = OVERCAST_FOG.set(PaletteColor(this.palette, PaletteCategory.FOG_SKY));
-        u.uHazeColour.value.set(fog.r * 0.8 * l(0), fog.g * 0.8 * l(1), fog.b * 0.8 * l(2));
+        // The scene drift, turned into the planet's frame.
+        setOvercastFrame(this.planetTerrain.basis);
+        const dr = OVERCAST_UNIFORMS.uDrift.value;
+        const p = ecefOfScene(dr.x, dr.y, dr.z), o = ecefOfScene(0, 0, 0);
+        g.uCloudDrift.value.set(p[0] - o[0], p[1] - o[1], p[2] - o[2]);
     }
 
     /** Hide the flat sky billboard in space; restore it in atmosphere. */
@@ -4487,11 +4513,26 @@ export class Game {
         // shell paints the map over every scene pixel, clouds included), and
         // is switched off only once the map covers it completely.
         const cloudsShown = altitude < GLOBE_MAP_FADE_END_M || showcase;
+        this.updateGlobeClouds();
+        // C and D hand over to the globe's cloud layer by distance, A and B by
+        // altitude; the scene's clouds stop once none is in reach.
+        const clouds = this.configService.clouds.getActive();
+        const handover = OVERCAST_UNIFORMS.uHandover.value;
+        let sceneClouds = altitude < OVERCAST_HANDOVER_M;
+        GLOBE_CLOUD_UNIFORMS.uCloudOn.value = 1;
+        if (showcase) {
+            handover.set(1e9, 2e9);
+        } else if (clouds.mode === 'C' || clouds.mode === 'D') {
+            sceneClouds = cloudHandover(altitude, clouds.top, handover);
+        } else {
+            handover.set(0, 1);
+            GLOBE_CLOUD_UNIFORMS.uCloudOn.value = THREE.MathUtils.smoothstep(altitude, 20_000, OVERCAST_HANDOVER_M);
+        }
         if (this.cloudField) {
             this.cloudField.enabled = cloudsShown && !this.overcastOn;
         }
         if (this.overcast) {
-            this.overcast.enabled = cloudsShown && !this.mapDrawn && this.overcastOn;
+            this.overcast.enabled = (sceneClouds || showcase) && !this.mapDrawn && this.overcastOn;
         }
         if (this.overcastImpostors && !this.overcast?.enabled) {
             this.overcastImpostors.enabled = false;
@@ -10053,6 +10094,12 @@ export class Game {
             this.configService.overcastQuality.setActive(quality);
         };
         (globalThis as Record<string, unknown>).__impostors = impostorStats;
+        // Free camera straight up or down to a height (m), for looking at the clouds' levels of detail.
+        (globalThis as Record<string, unknown>).__cloudCam = (y: number, heading: number, pitch: number) => {
+            this.setFreeCameraView();
+            const at = this.playerCamera.main.getWorldPosition(new THREE.Vector3());
+            this.fixedCameraUpdater.setPose(at.setY(y), heading, pitch);
+        };
         (globalThis as Record<string, unknown>).__setClouds = (patch: Partial<CloudSettings>) => {
             this.configService.clouds.setActive({ ...this.configService.clouds.getActive(), ...patch });
             return this.configService.clouds.getActive();

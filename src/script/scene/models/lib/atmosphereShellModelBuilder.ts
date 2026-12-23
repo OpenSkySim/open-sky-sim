@@ -4,6 +4,7 @@ import { EARTH_MAP_PARS_FRAGMENT, EARTH_MAP_UNIFORMS } from '../../earthMap';
 import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
 import { SCENE_DEPTH_PARS_FRAGMENT, SCENE_DEPTH_SKY_CUT, SCENE_DEPTH_UNIFORMS } from '../../materials/shaders/sceneDepth';
 import { WGS84_A, WGS84_B } from '../../../terrain/geodesy';
+import { GLOBE_CLOUD_PARS, GLOBE_CLOUD_UNIFORMS } from './overcastModelBuilder';
 import { Model, ModelLibBuilder } from '../models';
 import { updateUniforms } from '../../utils';
 
@@ -81,6 +82,8 @@ const TERRAIN_SLACK_M = 12_000;
 
 /** View-ray samples on each side of the closest approach. */
 const VIEW_STEPS = 12;
+/** Most steps through the globe's cloud layer per pixel. */
+const GLOBE_CLOUD_STEPS = 64;
 /** Samples along each sun ray. */
 const SUN_STEPS = 5;
 
@@ -179,6 +182,7 @@ ${SCENE_DEPTH_PARS_FRAGMENT}
   const float AREA_FEATHER_PER_HEIGHT = ${AREA_FEATHER_PER_HEIGHT.toFixed(3)};
   const float AREA_FEATHER_MIN_M = ${AREA_FEATHER_MIN_M.toFixed(1)};
 ${EARTH_MAP_PARS_FRAGMENT}
+${GLOBE_CLOUD_PARS}
 
   // The ellipsoid becomes a sphere of radius A when the polar axis is stretched
   // by a/b, and the shell is close enough to concentric with it that the same
@@ -239,11 +243,123 @@ ${EARTH_MAP_PARS_FRAGMENT}
   // Geodetic latitude and longitude of a point in the stretched frame. The
   // stretch put a / b on the polar component, which is what turns the sphere's
   // parametric latitude back into a geodetic one.
+  // Real ECEF metres of a point in the stretched frame.
+  vec3 ecefOf(vec3 p) {
+    return vec3(dot(p, uEcefX), dot(p, uEcefY), dot(p, uAxis) / (1.0 + SQUASH));
+  }
+
   vec2 latLon(vec3 p) {
     float x = dot(p, uEcefX);
     float y = dot(p, uEcefY);
     float z = dot(p, uAxis);
     return vec2(atan(z * (1.0 + SQUASH), length(vec2(x, y))), atan(y, x));
+  }
+
+  // Where a ray (a = d.d, b = o.d) crosses the sphere h metres up, near or
+  // far side, from the camera's exact height; -1 for a miss.
+  float crossing(float a, float b, float h, bool far) {
+    float c = (uCamHeight - h) * (2.0 * A + uCamHeight + h);
+    float disc = b * b - a * c;
+    if (disc <= 0.0) return -1.0;
+    float sq = sqrt(disc);
+    // The form that does not cancel two planet-sized numbers.
+    if (far) return b > 0.0 ? -c / (b + sq) : (-b + sq) / a;
+    return b < 0.0 ? c / (-b + sq) : -1.0;
+  }
+
+  // The ray's [enter, exit] of the cloud layer.
+  vec2 cloudSpan(float a, float b) {
+    if (uCamHeight < uCloudBase) {
+      return vec2(crossing(a, b, uCloudBase, true), crossing(a, b, uCloudTop, true));
+    }
+    float enter = uCamHeight > uCloudTop ? crossing(a, b, uCloudTop, false) : 0.0;
+    if (enter < 0.0) return vec2(0.0);
+    float down = crossing(a, b, uCloudBase, false);
+    return vec2(enter, down > 0.0 ? down : crossing(a, b, uCloudTop, true));
+  }
+
+  // The globe's clouds along a ray's stretch in the layer: a few steps
+  // through the scene clouds' own large shape, so they have height, sides
+  // and parallax. As many steps as the stretch has pixels' worth of cloud:
+  // from far out, where a cloud is a few pixels, one or two. Returns the
+  // opacity, and the scene-lit colour, sun facing and distance of the hit.
+  float globeClouds(vec3 o, vec3 d, vec3 sun, vec2 range, float pixel, float cosTheta,
+      out vec3 own, out float facing, out float tHit) {
+    own = vec3(0.0);
+    facing = 0.5;
+    float depth = uCloudTop - uCloudBase;
+    float span = min(range.y - range.x, 160000.0);
+    vec3 entry = o + d * range.x;
+    float fw = range.x * pixel / sqrt(max(abs(dot(normalize(entry), normalize(d))), 0.05));
+    vec2 oct = globeOctaves(fw);
+    // The scene's clouds drop the finer octave far off, so low down, where
+    // the two meet far away, this does too; high up it is all detail there is.
+    oct.y *= 1.0 - smoothstep(20000.0, 50000.0, range.x) * (1.0 - smoothstep(25000.0, 45000.0, uCamHeight));
+    float steps = clamp(ceil(span / max(700.0, fw * 3.0)), 1.0, ${GLOBE_CLOUD_STEPS.toFixed(1)});
+    float dt = span / steps;
+    vec3 ecefO = ecefOf(o) + uCloudDrift;
+    vec3 ecefD = ecefOf(d);
+    float best = -1e3, bestCov = 0.0, bestTop = 1.0, prev = -1e3;
+    float tPrev = range.x;
+    bool met = false;
+    tHit = range.x;
+    vec2 w = vec2(0.0);
+    float tWeather = -1e9;
+    for (int i = 0; i <= ${GLOBE_CLOUD_STEPS}; i++) {
+      if (float(i) > steps) break;
+      float t = range.x + float(i) * dt;
+      vec3 q = ecefO + ecefD * t;
+      // The weather map changes over 14 km and more.
+      if (t - tWeather > 1500.0) {
+        w = globeWeather(q);
+        tWeather = t;
+      }
+      float h = clamp((length(o + d * t) - A - uCloudBase) / depth, 0.0, 1.0);
+      float f = globeField(q, h / w.y, w.x, oct);
+      if (f > best) {
+        best = f;
+        bestCov = w.x;
+        bestTop = w.y;
+        if (!met) tHit = t;
+      }
+      if (!met && f > 0.0) {
+        met = true;
+        if (i > 0) {
+          // The surface lies between the two steps: close in on it, or the
+          // steps show as contour lines round every cloud.
+          float lo = tPrev, hi = t, fLo = prev, fHi = f;
+          for (int k = 0; k < 3; k++) {
+            float m = mix(lo, hi, clamp(fLo / (fLo - fHi), 0.15, 0.85));
+            float hm = clamp((length(o + d * m) - A - uCloudBase) / depth, 0.0, 1.0);
+            float fm = globeField(ecefO + ecefD * m, hm / w.y, w.x, oct);
+            if (fm > 0.0) { hi = m; fHi = fm; } else { lo = m; fLo = fm; }
+          }
+          tHit = mix(lo, hi, clamp(fLo / (fLo - fHi), 0.0, 1.0));
+        }
+      }
+      if (f > 0.03) break;
+      prev = f;
+      tPrev = t;
+    }
+    float alpha = globeOpacity(best, bestCov, oct);
+    if (alpha <= 0.0) return 0.0;
+    vec3 q = ecefO + ecefD * tHit;
+    float bestH = clamp((length(o + d * tHit) - A - uCloudBase) / depth, 0.0, 1.0);
+    float hh = bestH / bestTop;
+    // Thicker cloud toward the sun: the side in shade.
+    if (oct.x > 0.0) {
+      vec3 e = ecefOf(sun) * 700.0;
+      float up = dot(normalize(q), ecefOf(sun)) * 700.0 / depth;
+      float slope = globeField(q + e, min(hh + up / bestTop, 0.9), bestCov, oct) - globeField(q - e, clamp(hh - up / bestTop, 0.0, 0.9), bestCov, oct);
+      facing = clamp(0.55 - slope * 3.0, 0.0, 1.0);
+    }
+    float g2 = 0.36;
+    float phase = mix(1.0, (1.0 - g2) / pow(1.0 + g2 - 1.2 * cosTheta, 1.5), 0.4);
+    vec3 ambient = mix(uCloudAmbientBase, uCloudAmbientTop, smoothstep(0.0, 0.7, bestH));
+    own = 0.85 * (uCloudSun * 0.5 * phase * max(uSun.y + 0.1, 0.0) + ambient)
+      * globeSurface(facing) * globeColumnShade((1.0 - min(hh, 1.0)) * bestTop * depth);
+    own = min(own, vec3(1.2));
+    return alpha;
   }
 
   // How far inside a baked area a point is: 0 outside every area, rising to
@@ -296,7 +412,9 @@ ${EARTH_MAP_PARS_FRAGMENT}
   }
 
   void main() {
-    if (uWeight <= 0.0 && uLowFill < 0.5) {
+    // Never on the map (F10).
+    float cloudOn = uGlobeCloud > 0.0 && uMapMode < 0.5 ? uCloudOn : 0.0;
+    if (uWeight <= 0.0 && uLowFill < 0.5 && cloudOn <= 0.0) {
       discard;
     }
     vec2 ndc = (gl_FragCoord.xy - uViewport.xy) / uViewport.zw * 2.0 - 1.0;
@@ -320,7 +438,23 @@ ${EARTH_MAP_PARS_FRAGMENT}
     float sceneW = sceneDistance(gl_FragCoord.xy);
     bool terrain = sceneW < uSceneFar * float(${SCENE_DEPTH_SKY_CUT});
     float terrainT = sceneW / max(1e-4, -viewDir.z);
-    if (uWeight <= 0.0 && terrain && terrainT < uInsideM) {
+    // Pixel height in tangent units: the inverse projection's [1][1] is the
+    // tangent of half this draw's vertical extent.
+    float pixel = 2.0 * uProjInv[1][1] / uViewport.w;
+    // The stretch of the ray inside the cloud layer the globe draws: none
+    // nearer than the scene's own clouds reach, or behind the scene.
+    vec2 cloudRange = vec2(0.0);
+    if (cloudOn > 0.0) {
+      cloudRange = cloudSpan(a, b);
+      cloudRange.x = max(cloudRange.x, uCloudHandover.x);
+      if (terrain && uGlobe < 1.0 && abs(length(o + d * terrainT) - A) <= TERRAIN_SLACK) {
+        cloudRange.y = min(cloudRange.y, terrainT);
+      } else if (discGround > 0.0 && b < 0.0) {
+        cloudRange.y = min(cloudRange.y, cGround / (-b + sqrt(discGround)));
+      }
+    }
+    bool clouds = cloudRange.y > cloudRange.x;
+    if (uWeight <= 0.0 && terrain && terrainT < uInsideM && !clouds) {
       discard;
     }
 
@@ -329,7 +463,7 @@ ${EARTH_MAP_PARS_FRAGMENT}
     if (uWeight <= 0.0 && (!terrain || bakedAreaDepth(latLon(o + d * terrainT)) >= 1.0)) {
       // Unless the ground there is past the Blue Marble range.
       bool beyond = uMapFromM >= 0.0 && (terrain ? terrainT > uMapFromM * 0.9 : discGround > 0.0);
-      if (!beyond) {
+      if (!beyond && !clouds) {
         discard;
       }
     }
@@ -469,6 +603,17 @@ ${EARTH_MAP_PARS_FRAGMENT}
       openSky = true;
     }
     vec3 toned = 1.0 - exp(-emission * uExposure * (openSky ? uSkyGain : 1.0));
+    // The cloud layer's shadow on the ground: the layer over the point, toward the sun.
+    float groundShadow = 0.0;
+    if (cloudOn > 0.0 && uCloudShadow > 0.5 && (terrain || fallback)) {
+      vec3 hit = o + d * tEnd;
+      float mu = dot(normalize(hit), sun);
+      float there = smoothstep(uCloudHandover.x, mix(uCloudHandover.x, uCloudHandover.y, 0.5), tEnd);
+      float hMid = mix(uCloudBase, uCloudTop, 0.2);
+      if (mu > 0.0 && there > 0.0 && length(hit) - A < uCloudBase) {
+        groundShadow = globeCloudAlpha(ecefOf(hit + sun * (hMid / max(mu, 0.1))), tEnd * pixel) * 0.7 * cloudOn * there;
+      }
+    }
     if (globe > 0.0 || terrain) {
       vec3 hit = o + d * tEnd;
       float mu = dot(normalize(hit), sun);
@@ -481,9 +626,6 @@ ${EARTH_MAP_PARS_FRAGMENT}
       float glint = pow(max(dot(nrm, normalize(sun + toEye)), 0.0), 4000.0) * 60.0;
 
       // The pixel's footprint on the ground picks the map's filtering.
-      // Pixel height in tangent units: the inverse projection's [1][1] is the
-      // tangent of half this draw's vertical extent.
-      float pixel = 2.0 * uProjInv[1][1] / uViewport.w;
       float incidence = max(abs(dot(nrm, toEye)), 0.02);
       vec4 mapSample = earthAlbedo(hitLatLon, tEnd * pixel / sqrt(incidence));
       vec3 albedo = mapSample.rgb;
@@ -497,12 +639,15 @@ ${EARTH_MAP_PARS_FRAGMENT}
         smoothstep(0.006, 0.002, max(albedo.r, albedo.g)));
       vec3 surface = mix(albedo, uSurface, water);
       mapWater = water;
+
+      // The cloud layer's shadow on the map; the scene's ground takes its below.
+      float sunShade = 1.0 - groundShadow;
       // Low down there is no march to bring the sky's light in, so the
       // ambient term stands in for it, and the terrain's fog for the air.
       // Scaled by the terrain's own light, or the fill glows at a quarter of
       // daylight beside terrain that went black at night.
       vec3 ambient = mix(0.25 * uFillLight, vec3(0.02), uWeight);
-      vec3 lit = (transmittance * (surface * (sunT * direct * 3.0 + ambient) + sunT * glint * water * step(0.0, mu)));
+      vec3 lit = (transmittance * (surface * (sunT * sunShade * direct * 3.0 + ambient) + sunT * glint * water * step(0.0, mu)));
       globeColour = vec4(1.0 - exp(-(emission + lit) * uExposure), 1.0);
       // Low down the fill outside the areas is drawn as land, so the map's
       // water is painted on it too, in the bake's sea colour like the map mode.
@@ -531,6 +676,39 @@ ${EARTH_MAP_PARS_FRAGMENT}
     // Premultiplied, so drawing the globe over the faded air is a plain mix.
     float weight = openSky ? uSkyWeight : uWeight;
     gl_FragColor = mix(vec4(toned * weight, alpha * weight), globeColour, globe);
+    if (groundShadow > 0.0 && terrain) {
+      // Only the scene's ground under this darkens: the air in front of it,
+      // the terrain's haze and the shell's own, stays lit.
+      vec3 inscatter = applyHaze(vec3(0.0), dir * tEnd, 0.0);
+      float through = (1.0 - gl_FragColor.a) * groundShadow;
+      gl_FragColor += vec4(inscatter * through, through);
+    }
+    if (cloudRange.y > cloudRange.x) {
+      vec3 own;
+      float facing, tc;
+      float cloudA = globeClouds(o, d, sun, cloudRange, pixel, dot(normalize(d), sun), own, facing, tc);
+      cloudA *= cloudOn * smoothstep(uCloudHandover.x, mix(uCloudHandover.x, uCloudHandover.y, 0.5), tc);
+      if (cloudA > 0.0) {
+        // Low down lit and hazed as the scene's clouds, seen through what air
+        // the shell has by then; from space by the sun over the cloud itself.
+        vec3 pc = o + d * tc;
+        float muc = dot(normalize(pc), sun);
+        float mean = dot(transmittance, vec3(1.0 / 3.0)) * mix(0.06, 1.0, smoothstep(-0.08, 0.18, muc));
+        vec3 air = 1.0 - exp(-emission * uExposure);
+        vec3 cloudColour = applyHaze(own, dir * tc, 0.0) * mix(1.0, mean, uWeight) + air * uWeight;
+        if (uWeight > 0.0) {
+          // Lower tops lie in the shade of taller ones, as in the scene's light.
+          float relief = mix(0.75, 1.0, smoothstep(0.0, 0.7, (length(pc) - A - uCloudBase) / (uCloudTop - uCloudBase)));
+          vec3 sunTc = exp(-sunDepth(pc, sun));
+          // Half the low sun's tint: the scene's clouds stay nearly white.
+          sunTc = mix(vec3(dot(sunTc, vec3(0.3, 0.55, 0.15))), sunTc, 0.5);
+          vec3 lit = 0.5 * globeSurface(facing) * relief * (sunTc * max(0.0, muc) * (3.0 / PI) + 0.03);
+          cloudColour = mix(cloudColour, 1.0 - exp(-(emission + transmittance * lit) * uExposure), uWeight);
+        }
+        // Premultiplied "over".
+        gl_FragColor = mix(gl_FragColor, vec4(cloudColour, 1.0), cloudA);
+      }
+    }
 
     // A triangular dither of one 8-bit sRGB step against banding in the
     // smooth sky gradient. The scene target stores sRGB (WebGL2), so the step
@@ -650,7 +828,7 @@ export class AtmosphereShellModelLibBuilder implements ModelLibBuilder {
         const material = new THREE.ShaderMaterial({
             vertexShader: VERTEX_PROGRAM,
             fragmentShader: FRAGMENT_PROGRAM,
-            uniforms: { ...ATMOSPHERE_SHELL_UNIFORMS, ...EARTH_MAP_UNIFORMS, ...SCENE_DEPTH_UNIFORMS, ...HAZE_UNIFORMS },
+            uniforms: { ...ATMOSPHERE_SHELL_UNIFORMS, ...GLOBE_CLOUD_UNIFORMS, ...EARTH_MAP_UNIFORMS, ...SCENE_DEPTH_UNIFORMS, ...HAZE_UNIFORMS },
             depthTest: false,
             depthWrite: false,
             transparent: true,
