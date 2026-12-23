@@ -4,7 +4,7 @@ import { EnuBasis, WGS84_A } from '../../../terrain/geodesy';
 import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
 import { Model, ModelLibBuilder } from '../models';
 import { updateUniforms } from '../../utils';
-import { makeCloudBlur } from './cloudBlur';
+import { CLOUD_DISTANCE, makeCloudBlur } from './cloudBlur';
 
 /**
  * A heavy overcast: a volumetric cloud layer ray-marched over the finished
@@ -353,7 +353,11 @@ const MARCH_FRAGMENT_PROGRAM = `
   precision highp float;
 ${COMMON_PARS}
 
+  // Distance (km) of the cloud the pixel shows, 0 for none: for the blur.
+  layout(location = 1) out highp vec4 cloudDistance;
+
   void main() {
+    cloudDistance = vec4(0.0);
     // One pixel of the low-resolution target stands for a block of the view:
     // its ray and its depth are taken at that block's centre.
     vec2 uv = gl_FragCoord.xy / uLowSize;
@@ -517,6 +521,7 @@ ${COMMON_PARS}
       light *= keep;
       alpha *= keep;
     }
+    if (wSum > 0.05) cloudDistance.x = tSum / wSum * 0.001;
     gl_FragColor = vec4(light, alpha);
   }
 `;
@@ -1275,7 +1280,13 @@ function lowTargetFor(width: number, height: number): THREE.WebGLRenderTarget {
             magFilter: THREE.LinearFilter,
             depthBuffer: false,
             generateMipmaps: false,
+            // The colour, and the clouds' distances for the blur.
+            count: 2,
         });
+        const distance = target.textures[1];
+        distance.type = THREE.HalfFloatType;
+        distance.format = THREE.RedFormat;
+        distance.minFilter = distance.magFilter = THREE.NearestFilter;
         lowTargets.set(key, target);
     }
     return target;
@@ -1315,6 +1326,7 @@ function marchOvercast(this: THREE.Object3D, renderer: THREE.WebGLRenderer, scen
         u.uFrame.value = (u.uFrame.value + 1) % 4096;
         renderer.setRenderTarget(target);
         renderer.render(marchMesh, marchCamera);
+        CLOUD_DISTANCE.value = target.textures[1];
         let result: THREE.Texture = target.texture;
         if (resolveMesh && OVERCAST_TEMPORAL.value) {
             const history = historyFor(width, height);
@@ -1410,7 +1422,26 @@ export class OvercastModelLibBuilder implements ModelLibBuilder {
         // Over the shell: the deck hides what lies behind it.
         mesh.renderOrder = 10;
         return {
-            lod: [{ flats: [], volumes: [mesh, makeCloudBlur(geometry, VERTEX_PROGRAM, OVERCAST_UNIFORMS, WGS84_A)] }],
+            lod: [{ flats: [], volumes: [mesh] }],
+            animations: [],
+            maxSize: 2,
+            center: new THREE.Vector3(),
+        };
+    }
+}
+
+/** The far clouds' blur, a model of its own: see makeCloudBlur. */
+export class CloudBlurModelLibBuilder implements ModelLibBuilder {
+
+    constructor(public type: string) { }
+
+    build(_materials: unknown): Model {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(
+            new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+        geometry.setIndex([0, 1, 2, 0, 2, 3]);
+        return {
+            lod: [{ flats: [], volumes: [makeCloudBlur(geometry, VERTEX_PROGRAM, OVERCAST_UNIFORMS, WGS84_A)] }],
             animations: [],
             maxSize: 2,
             center: new THREE.Vector3(),

@@ -29,7 +29,7 @@ import { ArrestorCablesModelLibBuilder } from './scene/models/lib/arrestorCables
 import { TailhookModelLibBuilder } from './scene/models/lib/tailhookModelBuilder';
 import { SkyDomeModelLibBuilder } from './scene/models/lib/skyDomeModelBuilder';
 import { AtmosphereShellModelLibBuilder } from './scene/models/lib/atmosphereShellModelBuilder';
-import { OvercastModelLibBuilder } from './scene/models/lib/overcastModelBuilder';
+import { CloudBlurModelLibBuilder, OvercastModelLibBuilder } from './scene/models/lib/overcastModelBuilder';
 import { OvercastImpostorModelLibBuilder } from './scene/models/lib/overcastImpostorModelBuilder';
 import { SunModelLibBuilder } from './scene/models/lib/sunModelBuilder';
 import { TracerModelLibBuilder } from './scene/models/lib/tracerModelBuilder';
@@ -104,6 +104,7 @@ async function setup(): Promise<[Kernel, ConfigService, KeyboardControlDevice, J
         new SkyDomeModelLibBuilder('skyDome'),
         new AtmosphereShellModelLibBuilder('atmosphereShell'),
         new OvercastModelLibBuilder('overcast'),
+        new CloudBlurModelLibBuilder('cloudBlur'),
         new OvercastImpostorModelLibBuilder('overcastImpostors'),
         new SunModelLibBuilder('sun'),
         new CloudModelLibBuilder('cloudNone', []),

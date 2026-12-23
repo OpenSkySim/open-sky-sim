@@ -16,7 +16,7 @@ const BLUR_FULL_M = 90_000;
 /** The same from low down, where the clouds are seen side-on, and the share of the radius used there. */
 const BLUR_LOW_FROM_M = 40_000;
 const BLUR_LOW_FULL_M = 160_000;
-const BLUR_LOW_STRENGTH = 0.4;
+const BLUR_LOW_STRENGTH = 0.6;
 /** Camera heights (m) between which low turns into high. */
 const BLUR_LOW_M = 10_000;
 const BLUR_HIGH_M = 35_000;
@@ -24,12 +24,15 @@ const BLUR_HIGH_M = 35_000;
 const BLUR_SHALLOW = 0.2;
 const BLUR_STEEP = 0.45;
 /** Full radius (two sigma), as a share of the view's height. */
-const BLUR_RADIUS = 0.009;
+const BLUR_RADIUS = 0.0014;
 /** Taps to each side. */
 const BLUR_TAPS = 5;
 
 /** Strength, 0 to 1; 0 skips it (globalThis.__cloudBlur, a dev aid). */
 export const CLOUD_BLUR = { value: 1 };
+
+/** Distance (km) of the cloud in each pixel of the volumetric march, 0 for none; set by the march before each blur, null while it is off. */
+export const CLOUD_DISTANCE = { value: null as THREE.Texture | null };
 
 /** Uniforms of the overcast the blur shares. */
 type SharedUniforms = Record<'uCamPos' | 'uCamRot' | 'uProjInv' | 'uViewport' | 'uBase' | 'uTop' | 'uOriginAlt' | 'uMode', THREE.IUniform>;
@@ -45,6 +48,7 @@ const PARS = (earthRadius: number) => `
   uniform float uOriginAlt;
   uniform float uMode;
   uniform float uBlur;
+  uniform highp sampler2D uCloudDistance;
 ${SCENE_DEPTH_PARS_FRAGMENT}
   const float A = ${earthRadius.toFixed(1)};
 
@@ -78,16 +82,25 @@ ${SCENE_DEPTH_PARS_FRAGMENT}
     if (enter < 0.0 || sceneT < enter) return 0.0;
     float down = y < lo ? -1.0 : crossing(y - lo, lo, b, false);
     float leave = down > 0.0 ? down : crossing(y - hi, hi, b, true);
-    float t;
-    if (uMode > 2.5) {
-      // Impostors wrote their distance. Not the way in: just over the layer
-      // that is right ahead on every ray, however far the clouds are.
-      t = min(sceneT, leave);
-    } else {
-      // How far the march's cloud is nobody noted: the nearest it can be, 0
-      // inside the layer. A ray that only grazes the top counts from there.
-      t = y > uTop ? crossing(y - uTop, uTop, b, false) : y < uBase ? crossing(y - uBase, uBase, b, true) : 0.0;
-      if (t < 0.0) t = y > uTop && b < 0.0 ? min(-b, leave) : 0.0;
+    // The cloud's own distance where it is known, else the way out of the layer.
+    // Not the way in: just over the layer that is right ahead on every ray,
+    // however far the clouds are.
+    float t = min(sceneT, leave);
+    if (uMode > 1.5 && uMode < 2.5) {
+      // The march notes its clouds' distances (km, 0 for none). The nearest of
+      // the four round the pixel, so a near cloud's rim stays sharp with it.
+      ivec2 size = textureSize(uCloudDistance, 0);
+      ivec2 corner = ivec2(floor(uv * vec2(size) - 0.5));
+      vec4 km = vec4(
+        texelFetch(uCloudDistance, clamp(corner, ivec2(0), size - 1), 0).r,
+        texelFetch(uCloudDistance, clamp(corner + ivec2(1, 0), ivec2(0), size - 1), 0).r,
+        texelFetch(uCloudDistance, clamp(corner + ivec2(0, 1), ivec2(0), size - 1), 0).r,
+        texelFetch(uCloudDistance, clamp(corner + ivec2(1, 1), ivec2(0), size - 1), 0).r);
+      km = mix(km, vec4(1e6), lessThanEqual(km, vec4(0.0)));
+      t = min(t, min(min(km.x, km.y), min(km.z, km.w)) * 1000.0);
+    } else if (uMode > 0.5 && uMode < 1.5 && y < uBase) {
+      // The stratus sheet, from below: it lies at the base.
+      t = min(t, crossing(y - uBase, uBase, b, true));
     }
     if (t <= 0.0) return 0.0;
     float slope = abs(b + t) / A;
@@ -184,9 +197,9 @@ function targetFor(width: number, height: number): THREE.WebGLRenderTarget {
 }
 
 /**
- * The mesh that blurs the frame's far clouds; draw it after everything that
- * draws clouds. It relies on the overcast having taken this draw's camera and
- * viewport into the shared uniforms just before.
+ * The mesh that blurs the frame's far clouds, drawn after everything that
+ * draws clouds. Apart from the overcast, which is off high up, where only the
+ * globe's layer is left to blur.
  */
 export function makeCloudBlur(geometry: THREE.BufferGeometry, vertexShader: string, shared: SharedUniforms, earthRadius: number): THREE.Mesh {
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -196,6 +209,7 @@ export function makeCloudBlur(geometry: THREE.BufferGeometry, vertexShader: stri
     const common = {
         ...SCENE_DEPTH_UNIFORMS,
         uBlur: CLOUD_BLUR,
+        uCloudDistance: CLOUD_DISTANCE,
         uCamPos: shared.uCamPos, uCamRot: shared.uCamRot, uProjInv: shared.uProjInv, uViewport: shared.uViewport,
         uBase: shared.uBase, uTop: shared.uTop, uOriginAlt: shared.uOriginAlt, uMode: shared.uMode,
     };
@@ -214,14 +228,17 @@ export function makeCloudBlur(geometry: THREE.BufferGeometry, vertexShader: stri
     mesh.name = 'cloudBlur';
     mesh.frustumCulled = false;
     const clear = new THREE.Color();
-    const blurAcross = function (this: THREE.Object3D, renderer: THREE.WebGLRenderer, _scene: THREE.Scene, _camera: THREE.Camera,
+    const rotation = new THREE.Matrix4();
+    const blurAcross = function (this: THREE.Object3D, renderer: THREE.WebGLRenderer, _scene: THREE.Scene, view: THREE.Camera,
         _geometry: THREE.BufferGeometry, material: THREE.Material): void {
         const previous = renderer.getRenderTarget();
         const down = material as THREE.ShaderMaterial;
         if (!previous || CLOUD_BLUR.value <= 0) {
             return;
         }
-        const viewport = shared.uViewport.value as THREE.Vector4;
+        const viewport = renderer.getCurrentViewport(shared.uViewport.value as THREE.Vector4);
+        (shared.uCamRot.value as THREE.Matrix3).setFromMatrix4(rotation.extractRotation(view.matrixWorld));
+        (shared.uProjInv.value as THREE.Matrix4).copy(view.projectionMatrixInverse);
         const width = Math.max(1, Math.round(viewport.z / 2)), height = Math.max(1, Math.round(viewport.w / 2));
         const target = targetFor(width, height);
         scene.value = previous.texture;

@@ -30,7 +30,7 @@ import { fitToGamut, GLARE_CLOUD_T, makeSkyPainter, paintSkyDome, SkyDome, skyDo
 import { paintSunBloom } from '../scene/models/lib/sunModelBuilder';
 import { CloudSettings } from '../config/cloudSettings';
 import { setCloudsSoft } from '../scene/models/lib/softClouds';
-import { CLOUD_BLUR } from '../scene/models/lib/cloudBlur';
+import { CLOUD_BLUR, CLOUD_DISTANCE } from '../scene/models/lib/cloudBlur';
 import { IMPOSTOR_UNIFORMS, impostorStats, setImpostorBlur, updateImpostorLayout } from '../scene/models/lib/overcastImpostorModelBuilder';
 import { GLOBE_CLOUD_UNIFORMS, cloudHandover, ecefOfScene, setOvercastFrame, OVERCAST_SCALE, OVERCAST_TEMPORAL, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
 import { ATMOSPHERE_SHELL_UNIFORMS, SHELL_MAX_AREAS, bakedInsideRadiusM } from '../scene/models/lib/atmosphereShellModelBuilder';
@@ -956,6 +956,7 @@ export class Game {
      * still moves it; while on, the puffy cumulus deck is hidden.
      */
     private overcast: SimpleEntity | undefined;
+    private cloudBlur: SimpleEntity | undefined;
     /** Impostor clouds (style D) and the fluff round them or round the volumetric clouds. */
     private overcastImpostors: SimpleEntity | undefined;
     /** When the overcast's wind drift was last advanced (performance.now). */
@@ -985,7 +986,7 @@ export class Game {
      */
     private readonly excludeSkyFieldsFilter = (entity: Entity): boolean =>
         entity !== this.cloudField && entity !== this.cirrusField && entity !== this.atmosphereShell
-        && entity !== this.overcast;
+        && entity !== this.overcast && entity !== this.cloudBlur;
     /** F9-toggled live FPS / draw-call / terrain-LOD readout. */
     private perfHud: PerfHudEntity | undefined;
 
@@ -4417,18 +4418,25 @@ export class Game {
 
     /** Feeds the overcast pass the frame's camera, sun, wind and palette light. */
     private updateOvercast(): void {
+        const u = OVERCAST_UNIFORMS;
+        const clouds = this.configService.clouds.getActive();
+        // Where the layer lies: the blur wants it high up too, with the overcast off.
+        if (this.overcast?.enabled || this.cloudBlur?.enabled) {
+            u.uMode.value = 'ABCD'.indexOf(clouds.mode);
+            u.uBase.value = clouds.base;
+            u.uTop.value = clouds.top;
+            u.uCamPos.value.copy(this.playerCamera.main.position);
+            // Scene y = 0 is where the frame was based, not sea level: the cloud
+            // heights are above the ellipsoid, so the shader adds this back.
+            u.uOriginAlt.value = this.planetTerrain.geodeticAltitudeAtWorld(0, 0, 0);
+        }
         if (!this.overcast?.enabled) {
             GLARE_CLOUD_T.value = 1;
             return;
         }
-        const u = OVERCAST_UNIFORMS;
         setOvercastFrame(this.planetTerrain.basis);
         u.uCoverage.value = this.overcastCover;
         OVERCAST_SCALE.value = this.configService.overcastQuality.getActive();
-        const clouds = this.configService.clouds.getActive();
-        u.uMode.value = 'ABCD'.indexOf(clouds.mode);
-        u.uBase.value = clouds.base;
-        u.uTop.value = clouds.top;
         u.uEdge.value = clouds.edge;
         u.uDetailAmp.value = clouds.detailAmp;
         u.uDetailFar.value = clouds.detailKm * 1000;
@@ -4448,10 +4456,6 @@ export class Game {
         iu.uEdgeSharp.value = clouds.cloudSharp;
         iu.uFluffDensity.value = clouds.fluffDensity;
         iu.uFluffSharp.value = clouds.fluffSharp;
-        u.uCamPos.value.copy(this.playerCamera.main.position);
-        // Scene y = 0 is where the frame was based, not sea level: the cloud
-        // heights are above the ellipsoid, so the shader adds this back.
-        u.uOriginAlt.value = this.planetTerrain.geodeticAltitudeAtWorld(0, 0, 0);
         u.uSun.value.copy(SUN_DIRECTION);
         const puffs = clouds.mode === 'D';
         const fluff = puffs || (clouds.mode === 'C' && clouds.cFluff);
@@ -4539,6 +4543,12 @@ export class Game {
         }
         if (this.overcast) {
             this.overcast.enabled = (sceneClouds || showcase) && !this.mapDrawn && this.overcastOn;
+        }
+        if (!this.overcast?.enabled) {
+            CLOUD_DISTANCE.value = null;
+        }
+        if (this.cloudBlur) {
+            this.cloudBlur.enabled = !showcase && !this.mapDrawn && this.overcastOn;
         }
         if (this.overcastImpostors && !this.overcast?.enabled) {
             this.overcastImpostors.enabled = false;
@@ -7856,6 +7866,10 @@ export class Game {
             this.models.getModel('lib:overcast'), SceneLayers.ForegroundSky, SceneLayers.ForegroundSky);
         this.overcast.enabled = false;
         this.scene.add(this.overcast);
+        this.cloudBlur = new SimpleEntity(
+            this.models.getModel('lib:cloudBlur'), SceneLayers.ForegroundSky, SceneLayers.ForegroundSky);
+        this.cloudBlur.enabled = false;
+        this.scene.add(this.cloudBlur);
         this.overcastImpostors = new SimpleEntity(
             this.models.getModel('lib:overcastImpostors'), SceneLayers.EntityVolumes, SceneLayers.EntityVolumes);
         this.overcastImpostors.enabled = false;
