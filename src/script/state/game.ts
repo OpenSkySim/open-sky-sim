@@ -479,6 +479,8 @@ const AIRFIELD_STREAM_RADIUS_M = 50_000;
  * 111 km, so this keeps the horizon within 0.18 degrees of level.
  */
 const REBASE_DISTANCE_M = 20_000;
+/** Longest a respawn waits for a quiet moment to re-base in (see Game.quietForRebase). */
+const REBASE_QUIET_WAIT_MS = 2000;
 /** How often the aircraft's position is checked for airfields to stream in. */
 const AIRFIELD_STREAM_INTERVAL_MS = 1000;
 /** Edge softening on a building's roof pad. A wall is a step, not a ramp. */
@@ -1597,6 +1599,10 @@ export class Game {
         }
         // The map fills in as its tiles arrive; there is no flight to hold for.
         if (!this.mapView) {
+            // Level the frame under the start before the first frame is drawn:
+            // update() only gets to it once the loading hold is over, and the
+            // horizon tipped just as the view was revealed.
+            this.maybeRebase();
             await this.waitForRequiredTerrain(97, 99);
         }
         if (bootMission && missionId) {
@@ -5682,11 +5688,16 @@ export class Game {
      */
     private async resumeFlight(view: PlayerViewState): Promise<void> {
         this.state = GameState.PLAYER;
-        this.restoreView(view);
         const p = this.player.position;
+        // The map may have left the frame's origin under its own camera.
+        this.streamHeld = true;
+        if (this.isRebaseDistance(p.x, p.z)) {
+            await this.quietForRebase();
+            this.maybeRebase();
+        }
+        this.restoreView(view);
         const resident = this.isSeedAreaResident(p.x, p.z, 'approach');
         if (!resident) {
-            this.streamHeld = true;
             setBootStreaming(0, 'Loading terrain...');
             await this.preloadTerrainAroundPlane(p.x, p.z, 'approach',
                 f => setBootStreaming(RESPAWN_PRELOAD_SHARE * f, `Loading terrain... ${Math.floor(100 * f)}%`));
@@ -7138,16 +7149,21 @@ export class Game {
         this.worldRecorder.clear();
         this.effectLog.clear();
         const seedMode: SpawnMode = at !== undefined ? 'approach' : spawn;
-        const center = at !== undefined ? this.locationSpawnPosition(at) : this.spawnCenterEnu(spawn);
+        const spawnCenter = () => at !== undefined ? this.locationSpawnPosition(at) : this.spawnCenterEnu(spawn);
+        let center = spawnCenter();
         // Respawning where the last flight was finds the whole pinned ring
         // still resident (pins are never released): nothing to stream, so no
         // blur and no streaming wait.
         const resident = this.kernelRunning && this.isSeedAreaResident(center.x, center.z, seedMode);
-        if (this.kernelRunning && !resident) {
-            // A respawn: blur the old view straight away rather than showing
-            // the aircraft jump and the terrain around it fill in.
+        if (this.kernelRunning) {
+            // Still until holdUntilStreamed releases it, so no sim step starts
+            // and no re-base moves the frame while the flight is being placed.
             this.streamHeld = true;
-            setBootStreaming(0, 'Loading terrain...');
+            if (!resident) {
+                // A respawn: blur the old view straight away rather than showing
+                // the aircraft jump and the terrain around it fill in.
+                setBootStreaming(0, 'Loading terrain...');
+            }
         }
         // Held until the terrain under the spawn is in (see below); the menu
         // already paused it, the boot path has not.
@@ -7217,7 +7233,16 @@ export class Game {
                     this.approachSpawnState(PLAYER_APPROACH_SPAWN.throttle));
             }
         };
+        if (this.kernelRunning && this.isRebaseDistance(center.x, center.z)) {
+            // Placed and levelled within one frame: left to update(), the
+            // horizon tips once the hold is over.
+            await this.quietForRebase();
+        }
         place();
+        if (this.kernelRunning) {
+            this.maybeRebase();
+            center = spawnCenter();
+        }
         // The map has no flight to seed: its own tiles stream in on screen.
         if (!this.mapMode) {
             // The boot bar between "Loading aircraft" and the meshing wait,
@@ -8460,8 +8485,38 @@ export class Game {
      * from the old one.
      */
     private maybeRebase(): void {
-        if (this.playArea.isHome || !this.worldSent || this.airfieldStreamBusy) {
+        if (this.airfieldStreamBusy || !this.combatSim.isIdle()) {
             return;
+        }
+        const p = this.rebaseDue();
+        if (p !== undefined) {
+            const under = worldToGeodetic(this.planetTerrain.basis, p.x, p.y, p.z);
+            this.rebaseWorld(under.lat, under.lon);
+        }
+    }
+
+    /**
+     * Wait for a moment maybeRebase can act in. Call with streamHeld set: no
+     * new sim step starts then, so the one in flight (and any airfield half
+     * built) only has to finish. Gives up after REBASE_QUIET_WAIT_MS, and
+     * update() re-bases once the hold is over.
+     */
+    private async quietForRebase(): Promise<void> {
+        const until = performance.now() + REBASE_QUIET_WAIT_MS;
+        while ((this.airfieldStreamBusy || !this.combatSim.isIdle()) && performance.now() < until) {
+            await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); });
+        }
+    }
+
+    /** Whether an aircraft at scene (x, z) is far enough out for the origin to move under it. */
+    private isRebaseDistance(x: number, z: number): boolean {
+        return !this.playArea.isHome && Math.hypot(x, z) >= REBASE_DISTANCE_M;
+    }
+
+    /** The scene point the origin should move under, or undefined while it is near enough. */
+    private rebaseDue(): THREE.Vector3 | undefined {
+        if (this.playArea.isHome || !this.worldSent) {
+            return undefined;
         }
         const p = this.state === GameState.FIXED_CAMERA
             ? this.fixedCameraUpdater.getPosition(this._fixedCameraPos)
@@ -8472,11 +8527,7 @@ export class Game {
         const reach = this.mapView
             ? Math.max(REBASE_DISTANCE_M, this.mapView.cameraHeightAboveGround())
             : REBASE_DISTANCE_M;
-        if (Math.hypot(p.x, p.z) < reach || !this.combatSim.isIdle()) {
-            return;
-        }
-        const under = worldToGeodetic(this.planetTerrain.basis, p.x, p.y, p.z);
-        this.rebaseWorld(under.lat, under.lon);
+        return Math.hypot(p.x, p.z) < reach ? undefined : p;
     }
 
     /**
