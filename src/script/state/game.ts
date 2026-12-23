@@ -69,7 +69,7 @@ import { setBuildingsAtOnce } from '../terrain/buildingMeshes';
 import { ArrestorCablesEntity } from '../scene/entities/arrestorCablesEntity';
 import { BarricadeEntity } from '../scene/entities/barricadeEntity';
 import { CarrierDeckEntity } from '../scene/entities/carrierDeckEntity';
-import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors, kuzLampShare } from '../scene/entities/carrierParkedAircraft';
+import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_FLOOR_Y, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors, kuzLampShare } from '../scene/entities/carrierParkedAircraft';
 import { CarrierHangarSpawnEntity } from '../scene/entities/carrierHangarSpawn';
 import { CarrierDeckSurface } from '../scene/entities/carrierDeckSurface';
 import type { AirframeCollider } from '../physics/barricade/webBarricade';
@@ -93,16 +93,16 @@ import { CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene
 import { pilotLook } from '../scene/entities/pilotLook';
 import { KUZ_SEATS, SEAT_PICK_HEIGHT_M, nearestSeat, sameSeat, seatStandSpot } from '../scene/entities/pilotSeats';
 import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalker';
-import { PilotWalkController, WalkIntent, WalkObstacle, WalkWorld } from '../scene/entities/pilotWalkController';
+import { PilotWalkController, WalkIntent, WalkObstacle, WalkWorld, obstacleOnLevel } from '../scene/entities/pilotWalkController';
 import { CarrierWalkSurface } from '../scene/entities/carrierWalkSurface';
-import { CarrierMachinery, isCarrierMovingNode } from '../scene/entities/carrierMachinery';
+import { CarrierMachinery, bakeLiftColliders, hangarFloorSoup, isCarrierMovingNode } from '../scene/entities/carrierMachinery';
 import { ON_FOOT_AIM_HEIGHT_M, ON_FOOT_LOOK_HEIGHT_M, ON_FOOT_MIN_BEHIND_M, ON_FOOT_NEAR_M, OnFootCameraUpdater } from './cameraUpdaters/onFootCameraUpdater';
 import { CutawayShape, clearCutaway, setCutaway } from '../scene/materials/shaders/cutaway';
 import { setLampCarrier } from '../scene/materials/shaders/lamps';
 import {
     bakeCollisionMeshFromModel,
     createCarrierMeshCollider,
-    MeshColliderIndex, sampleCarrierMeshSurfaceYMax,
+    MeshColliderIndex, carrierBelowDeck, sampleCarrierBelowDeckY, sampleCarrierLiftY, sampleCarrierMeshSurfaceYMax,
     CarrierMeshCollider,
 } from '../scene/entities/carrierDeck';
 import { KUZ_LEVEL_QUAT, carrierRestRotation } from '../scene/entities/carrierLevel';
@@ -173,6 +173,7 @@ import { mountMissionPanel } from '../ui/mission/missionLauncher';
 import { WeaponsField } from '../scene/entities/weaponsField';
 import { advanceFxClock } from '../scene/fxClock';
 import { Faction } from '../weapons/combatant';
+import { AircraftOutline, blockContact, CarrierBlock, outlineFromAbove } from '../physics/sim/carrierBlocks';
 import { CombatSimClient, simStepFor } from '../physics/sim/combatSimClient';
 import { SimProxyFlightModel } from '../physics/model/simProxyFlightModel';
 import { SerializedWorld, serializeStaticColliders, serializeWorld, defaultArrestorCableField, serializeArrestorCables } from '../physics/sim/serializedWorld';
@@ -257,6 +258,8 @@ const REPLAY_EFFECT_LOOKBACK_S = 90;
 const REPLAY_EFFECT_RESIM_STEP_S = 1 / 15;
 /** A replay moving on further than this in one frame is a jump: its effects start over. */
 const REPLAY_EFFECT_MAX_STEP_S = 1;
+/** A hangar door stops this far short of the player's aircraft (m). */
+const DOOR_CLEARANCE_M = 0.3;
 
 /** One wired set of effect fields; see Game.buildEffectFields. */
 interface EffectFields {
@@ -1035,9 +1038,12 @@ export class Game {
             if (this.carrierMeshes.length === 0) {
                 return false;
             }
+            if (this.carrierMeshes.some(c => carrierBelowDeck(x, y, z, c, true))) {
+                return true;
+            }
             const deckY = sampleCarrierMeshSurfaceYMax(x, z, this.carrierMeshes);
             // Over the ship, and on it rather than high above it or below it.
-            return Number.isFinite(deckY) && y - deckY < 5 && y - deckY > -3;
+            return Number.isFinite(deckY) && y - deckY < 5 && (y - deckY > -3 || this.wreckedBelowDeck());
         },
     };
     private readonly obstacles: Obstacle[] = [];
@@ -3933,6 +3939,9 @@ export class Game {
         const q = this.kuz.quaternion;
         // The hangar's lamps ride with the ship (shaders/lamps.ts).
         setLampCarrier(p, q);
+        this.syncCarrierLifts();
+        this.syncCarrierBlocks();
+        this.syncHangarOutline();
         if (
             Math.abs(p.x - this.syncedCarrierPos.x) < 1e-4 &&
             Math.abs(p.y - this.syncedCarrierPos.y) < 1e-4 &&
@@ -3966,6 +3975,87 @@ export class Game {
         this.combatSim.setCarrierVelocity(
             this.carrierVelocity.x, this.carrierVelocity.y, this.carrierVelocity.z,
         );
+    }
+
+    /** The lifts' colliders, here and in the sim, where the lifts are now. */
+    private syncCarrierLifts(): void {
+        const lifts = this.carrierMeshes[0]?.lifts;
+        const rises = this.carrierMachinery?.liftRises();
+        if (!lifts || !rises || lifts.every((l, i) => l.rise === rises[i])) return;
+        lifts.forEach((l, i) => { l.rise = rises[i]; });
+        this.combatSim.setCarrierLiftRises([rises]);
+    }
+
+    /** The hangar's doors and parked aircraft, solid to aircraft in the sim, whenever one of them has moved. */
+    private syncCarrierBlocks(): void {
+        if (!this.kuz) return;
+        const obstacles: WalkObstacle[] = [];
+        this.parkedAircraft?.footprints(obstacles);
+        this.carrierMachinery?.doorObstacles(obstacles);
+        const blocks = obstacles.map(o => this.carrierBlock(o));
+        const key = blocks.flatMap(b => [b.x, b.y, b.z, b.heading, b.halfWidth, b.halfLength, b.height].map(v => v.toFixed(3))).join();
+        if (key === this.carrierBlocksSent) return;
+        this.carrierBlocksSent = key;
+        this.combatSim.setCarrierBlocks(blocks);
+    }
+    private carrierBlocksSent = '';
+
+    /** A carrier-local obstacle as the sim takes it: turned with the ship, from her origin. */
+    private carrierBlock(o: WalkObstacle): CarrierBlock {
+        const q = this.kuz?.quaternion ?? KUZ_REST_QUAT;
+        const at = new THREE.Vector3(o.x, o.level ?? 0, o.z).applyQuaternion(q);
+        const aft = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+        return {
+            x: at.x, y: at.y, z: at.z, heading: o.heading + Math.atan2(aft.x, aft.z),
+            halfWidth: o.halfWidth, halfLength: o.halfLength, height: o.height ?? 0,
+        };
+    }
+
+    /**
+     * While the player's aircraft is below deck, its outline from above as
+     * drawn (few types have a baked collision mesh), taken again when its
+     * wings have folded or start to unfold.
+     */
+    private syncHangarOutline(): void {
+        // A wreck stays where it is: see wreckedBelowDeck.
+        if (this.player.isCrashed) return;
+        const p = this.player.getDisplayPosition();
+        if (!this.carrierMeshes.some(c => carrierBelowDeck(p.x, p.y, p.z, c, true))) {
+            this.hangarOutline = undefined;
+            this.hangarOutlineKey = '';
+            return;
+        }
+        const key = `${this.currentDef.id}:${this.player.wingsFolded}`;
+        if (key === this.hangarOutlineKey) return;
+        const drawn = this.player.bakeDrawnAirframe();
+        if (!drawn) return;
+        this.hangarOutlineKey = key;
+        this.hangarOutline = outlineFromAbove(drawn);
+        this.combatSim.setAircraftOutline(PLAYER_SIM_ID, this.hangarOutline);
+    }
+    /** Whether the player's aircraft was wrecked below deck. */
+    private wreckedBelowDeck(): boolean {
+        return this.player.isCrashed && this.hangarOutline !== undefined;
+    }
+
+    /** The ground its wreckage lies on: down there the lift or the hangar floor, not the deck above. */
+    private wreckGroundHeightAt(x: number, z: number): number {
+        const c = this.carrierMeshes[0];
+        if (!c || !this.wreckedBelowDeck() || !Number.isFinite(sampleCarrierMeshSurfaceYMax(x, z, this.carrierMeshes))) {
+            return this.drawnGroundHeightAt(x, z);
+        }
+        const lift = sampleCarrierLiftY(x, z, c);
+        return Number.isFinite(lift) ? lift : c.originY + KUZ_HANGAR_FLOOR_Y;
+    }
+    private hangarOutline: AircraftOutline | undefined;
+    private hangarOutlineKey = '';
+
+    /** Whether the player's aircraft stands where a hangar door would roll to. */
+    private playerInDoorway(door: WalkObstacle): boolean {
+        if (!this.hangarOutline || !this.kuz) return false;
+        const at = this.player.getDisplayPosition().clone().sub(this.kuz.position);
+        return blockContact(at, this.player.getDisplayQuaternion(), this.hangarOutline,
+            this.carrierBlock(door), DOOR_CLEARANCE_M) !== undefined;
     }
 
     /** The player's barricade engagement as the sim last reported it. */
@@ -4799,7 +4889,7 @@ export class Game {
         wrecks.onMark = (position, normal, dirX, dirZ, length, width, strength) => {
             marks.add(position, normal, dirX, dirZ, length, width, strength);
         };
-        wrecks.setGroundHeightAt((x, z) => this.drawnGroundHeightAt(x, z));
+        wrecks.setGroundHeightAt((x, z) => this.wreckGroundHeightAt(x, z));
         wrecks.onBreakup = (e) => {
             // A burst per fireball-sized chunk of the hit: harder impacts throw more.
             const bursts = 1 + Math.round(e.severity * 3);
@@ -4883,7 +4973,7 @@ export class Game {
             smoke.spawnDust(position, velocity, count, strength * 0.6);
         };
         const smoke = new DamageSmokeField(this.materials);
-        smoke.setGroundHeightAt((x, z) => this.drawnGroundHeightAt(x, z));
+        smoke.setGroundHeightAt((x, z) => this.wreckGroundHeightAt(x, z));
         smoke.setMovingSurface(this.carrierSurface);
         smoke.setWaterTest((x, z) =>
             !this.planetTerrain.isLandAtWorld(x, z)
@@ -4891,7 +4981,7 @@ export class Game {
             && this.surfacePads.sampleYMax(x, z) === -Infinity);
         // The ground under the lake of fire is scorched as it spreads along the fuselage path.
         smoke.onPoolMark = (position, dirX, dirZ, length, width) => {
-            const ground = (x: number, z: number) => this.drawnGroundHeightAt(x, z);
+            const ground = (x: number, z: number) => this.wreckGroundHeightAt(x, z);
             const h = 2;
             const normal = new THREE.Vector3(
                 -(ground(position.x + h, position.z) - ground(position.x - h, position.z)) / (2 * h),
@@ -7383,7 +7473,12 @@ export class Game {
         this.pushAircraftMeshes(PLAYER_SIM_ID, this.currentDef);
         this.player.setCombatSimClient(this.combatSim);
         this.player.setHasGun(true);
-        this.player.setGroundHeightAt((x, z) => this.drawnGroundHeightAt(x, z));
+        this.player.setGroundHeightAt((x, z) => {
+            // On a lowered lift or in the hangar its shadow falls there, not on the deck above.
+            const p = this.player.getDisplayPosition();
+            const below = this.carrierMeshes.find(c => carrierBelowDeck(p.x, p.y, p.z, c, true));
+            return below ? sampleCarrierBelowDeckY(x, z, below) : this.drawnGroundHeightAt(x, z);
+        });
         this.player.setAltitudeAt(
             (x, y, z) => this.planetTerrain.geodeticAltitudeAtWorld(x, y, z));
 
@@ -8593,6 +8688,8 @@ export class Game {
             ON_FOOT_FUSELAGE_HALF_WIDTH_MIN_M, ON_FOOT_FUSELAGE_HALF_WIDTH_MAX_M);
         out.x = p.x + Math.sin(heading) * mid;
         out.z = p.z + Math.cos(heading) * mid;
+        // On deck, it is not in the way down in the hangar.
+        out.level = frame.onCarrier ? p.y : undefined;
         return out;
     }
 
@@ -9162,6 +9259,7 @@ export class Game {
         let best = 1;
         for (let i = 1; i < obstacles.length; i++) {
             const o = obstacles[i];
+            if (!obstacleOnLevel(o, floorY)) continue;
             const s = Math.sin(o.heading), c = Math.cos(o.heading);
             // Both ends into the footprint's frame: along its length, across it.
             const ax = a.x - o.x, az = a.z - o.z, bx = b.x - o.x, bz = b.z - o.z;
@@ -9873,15 +9971,16 @@ export class Game {
         // paint, walking, the hangar spawn); and for the physics, which only
         // moves its colliders, turned by the carrier's rest rotation as drawn.
         const kuzCollision = bakeCollisionMeshFromModel(kuzModel);
+        const restRotation = new THREE.Matrix4().makeRotationFromQuaternion(this.carrierRestQuat);
         const kuzLevelled = kuzCollision
-            && bakeCollisionMeshFromModel(kuzModel, new THREE.Matrix4().makeRotationFromQuaternion(this.carrierRestQuat));
+            && bakeCollisionMeshFromModel(kuzModel, restRotation, Infinity, name => !name.startsWith('lift_'));
         if (kuzLevelled) {
-            this.carrierMeshes.push(createCarrierMeshCollider(
-                KUZ_POSITION.x,
-                KUZ_POSITION.y,
-                KUZ_POSITION.z,
-                kuzLevelled,
-            ));
+            // The lifts apart, solid wherever they are (syncCarrierLifts).
+            this.carrierMeshes.push({
+                ...createCarrierMeshCollider(KUZ_POSITION.x, KUZ_POSITION.y, KUZ_POSITION.z, kuzLevelled),
+                lifts: bakeLiftColliders(kuzModel, restRotation),
+                hangarFloor: hangarFloorSoup(restRotation),
+            });
         }
         const kuz = new GroundTargetEntity(kuzModel, 0, 'Carrier', 'Stosneehar');
         kuz.position.copy(KUZ_POSITION);
@@ -9904,7 +10003,8 @@ export class Game {
         if (kuzCollision) {
             // The lifts and lift doors, their own nodes in kuz.glb: moved by a click or the hangar spawn.
             this.carrierNodes = kuzModel.lod.flatMap(level => [...level.flats, ...level.volumes]);
-            const machinery = new CarrierMachinery(this.carrierNodes);
+            const machinery = new CarrierMachinery(this.carrierNodes, simStepFor);
+            machinery.doorBlocked = door => this.playerInDoorway(door);
             this.carrierMachinery = machinery;
             scene.add(machinery);
             // Walking: the fixed ship, and each moving part apart, where it is now.
@@ -9930,6 +10030,7 @@ export class Game {
         );
         scene.add(arrestorCables);
         this.player.setArrestorCarrierPoseProvider(() => this.carrierPose());
+        this.player.setCarrierLiftProbe((x, z) => this.carrierMeshes.some(c => Number.isFinite(sampleCarrierLiftY(x, z, c))));
         scene.add(new LandArrestorWiresEntity(this.materials, () => this.landWires, () => this.player));
         this.player.setLandWireProvider(id => landWireById(this.landWires, id));
 

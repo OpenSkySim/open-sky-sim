@@ -27,6 +27,11 @@ function settle(m: CarrierMachinery): void {
     for (let i = 0; i < 20 * 60; i++) m.update(1 / 60);
 }
 
+/** `seconds` of play at 60 frames a second. */
+function run(m: CarrierMachinery, seconds: number): void {
+    for (let i = 0; i < Math.round(seconds * 60); i++) m.update(1 / 60);
+}
+
 describe('carrier machinery', () => {
     it('knows its nodes, and what a click on each moves', () => {
         assert.equal(carrierMachineOfNode('lift_fwd'), 'lift_fwd');
@@ -47,7 +52,7 @@ describe('carrier machinery', () => {
         m.update(0);
         assert.equal(lift.position.y, 0);
         assert.ok(m.toggle('lift_fwd'));
-        m.update(KUZ_LIFT_TRAVEL_S / 2);
+        run(m, KUZ_LIFT_TRAVEL_S / 2);
         assert.ok(m.moving('lift_fwd'));
         assert.ok(Math.abs(lift.position.y - KUZ_LIFT_RISE_M / 2) < 1e-6, 'half way at half time');
         settle(m);
@@ -56,6 +61,17 @@ describe('carrier machinery', () => {
         m.toggle('lift_fwd');
         settle(m);
         assert.ok(Math.abs(lift.position.y) < 1e-6);
+    });
+
+    it('runs on the clock it is given', () => {
+        const slow = new CarrierMachinery([node('lift_fwd')], d => Math.min(d, 0.1)), sim = new CarrierMachinery([node('lift_fwd')]);
+        for (const m of [slow, sim]) m.toggle('lift_fwd');
+        for (let i = 0; i < 30; i++) {
+            slow.update(0.5);
+            sim.update(0.1);
+        }
+        assert.ok(slow.position('lift_fwd') > 0);
+        assert.equal(slow.position('lift_fwd'), sim.position('lift_fwd'));
     });
 
     it('shuts a door by rolling its bay in front of the opening, and opens it again', () => {
@@ -72,11 +88,25 @@ describe('carrier machinery', () => {
         assert.ok(Math.abs(aft.position.z) < 1e-6);
     });
 
+    it('holds a door while something stands in its way, and shuts it after', () => {
+        const bay = new THREE.Mesh(new THREE.BoxGeometry(1, 7, 24).translate(17.7, 7.7, 0));
+        bay.name = 'hdoor_aft_bay';
+        const m = new CarrierMachinery([bay]);
+        let there = true;
+        m.doorBlocked = door => there && door.z + door.halfLength > 20;
+        m.toggle('door_aft');
+        settle(m);
+        assert.ok(bay.position.z > 7.5 && bay.position.z <= 8, `held at ${bay.position.z}`);
+        there = false;
+        settle(m);
+        assert.ok(!m.moving('door_aft'));
+    });
+
     it('turns back when clicked on the way', () => {
         const lift = node('lift_aft');
         const m = new CarrierMachinery([lift]);
         m.toggle('lift_aft');
-        m.update(KUZ_LIFT_TRAVEL_S / 4);
+        run(m, KUZ_LIFT_TRAVEL_S / 4);
         m.toggle('lift_aft');
         settle(m);
         assert.ok(Math.abs(lift.position.y) < 1e-6);
@@ -87,10 +117,10 @@ describe('carrier machinery', () => {
         const m = new CarrierMachinery([lift]);
         m.holdLift('lift_fwd', 4);
         assert.ok(!m.toggle('lift_fwd'), 'no click while held');
-        m.update(1);
+        run(m, 1);
         assert.ok(Math.abs(lift.position.y - 4) < 1e-6);
         m.holdLift('lift_fwd', KUZ_LIFT_RISE_M);
-        m.update(1);
+        run(m, 1);
         m.holdLift('lift_fwd', undefined);
         settle(m);
         assert.ok(Math.abs(lift.position.y - KUZ_LIFT_RISE_M) < 1e-6, 'stays up once let go');

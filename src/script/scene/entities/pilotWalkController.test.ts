@@ -95,6 +95,14 @@ describe('PilotWalkController', () => {
         run(inside, 3);
         assert.ok(!insideObstacle(jet, inside.x, inside.z, 0.3), 'walked out');
     });
+
+    it('walks over an obstacle that stands a deck below', () => {
+        const jet = { x: 0, z: 5, heading: 0, halfWidth: 1, halfLength: 3, level: -9 };
+        const c = new PilotWalkController({ ...FLAT, obstacles: [jet] });
+        c.place(0, 0, 0);
+        run(c, 10);
+        assert.ok(c.z > 8, `${c.z}`);
+    });
 });
 
 describe('insideObstacle', () => {

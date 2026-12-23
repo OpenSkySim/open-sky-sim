@@ -68,6 +68,7 @@ import {
 } from './simTypes';
 import { fm2UsesAfterburner, SimPlayerInput, SimPlayerInputSink } from './simPlayerInput';
 import { FrameShift } from '../../terrain/geodesy';
+import { AircraftOutline, blockContact, CarrierBlock, outlineAt, outlineFromAbove } from './carrierBlocks';
 import { PowerLineColliders, PowerLineUpdate } from './powerLineColliders';
 import { AirframeCollider, BarricadeWeb, buildAirframeCollider, substepsFor } from '../barricade/webBarricade';
 import { WebDeck } from '../barricade/webDeck';
@@ -77,6 +78,12 @@ import type { BarricadeWebSnapshot } from './simTypes';
 const PROJECTILE_LIFESPAN = 2.5;
 /** Max ship-relative groundspeed (m/s) before kinematic deck park engages. */
 const CARRIER_PARK_REL_SPEED_MPS = 2.0;
+/** Into a hangar door or a parked aircraft slower than this (m/s) an aircraft is stopped; faster wrecks it. */
+const HANGAR_BLOCK_WRECK_MPS = 12;
+/** An aircraft already in one (its wings unfolded into it) is pushed clear at this rate (m/s), not thrown. */
+const HANGAR_BLOCK_PUSH_MPS = 2;
+/** Pressed against one it does not creep along it slower than this (m/s): into the door's frame, in time. */
+const HANGAR_BLOCK_GRIP_MPS = 0.3;
 /** Wings fold (R) only on the wheels at or below this throttle... */
 const WING_FOLD_MAX_THROTTLE = 0.5;
 /** ...and spread by themselves above this one (takeoff power). */
@@ -91,6 +98,8 @@ const PROJECTILE_GRAVITY = 9.80665;
 const PROJECTILE_POOL_SIZE = 480;
 /** Allow this much mesh–terrain overlap (m) when gear is down (spring travel). */
 const GEAR_TERRAIN_MARGIN_M = 0.8;
+/** An aircraft standing still higher than this over its place on a lift (m) is held up by the deck's edge. */
+const LIFT_OFF_M = 0.3;
 /** Belly/wingtip scrape margin when gear is up (m). */
 const BELLY_TERRAIN_MARGIN_M = 0.05;
 /** Impact speed into a solid that still destroys the airframe (m/s). */
@@ -258,6 +267,14 @@ class SimAircraft implements PilotableAircraft, Combatant, SimPlayerInputSink {
     carrierParkLocalValid = false;
     carrierParkLocalX = 0;
     carrierParkLocalZ = 0;
+    /** Below the flight deck: let down on a lift, or in the hangar from one. */
+    belowDeck = false;
+    /** It seen from above, for the hangar (resolveHangar): as drawn once the game has said, else of its collision mesh. */
+    outline: AircraftOutline | undefined;
+    /** Its height over the lift it stands still on (m), or NaN when it is on none. */
+    liftClearance = NaN;
+    /** Where that lift was a step ago (scene Y). */
+    liftY = NaN;
     /** Ship-local XZ offset for a wreck riding the moving deck (see setCrashed handling). */
     crashedCarrierLocalValid = false;
     crashedCarrierLocalX = 0;
@@ -380,6 +397,8 @@ class SimAircraft implements PilotableAircraft, Combatant, SimPlayerInputSink {
         this.arrestorSnagAlong = 0;
         this.arrestorHeld = false;
         this.carrierDeckSticky = false;
+        this.belowDeck = false;
+        this.liftClearance = NaN;
         this.carrierParkLocalValid = false;
         this.crashedCarrierLocalValid = false;
         this.hasPrevHook = false;
@@ -1102,6 +1121,24 @@ export class CombatSim implements ProjectileSink {
         this.world?.setCarrierMeshOrigins(origins);
     }
 
+    /** How far up each carrier's lifts are (m), one list per carrier mesh. */
+    setCarrierLiftRises(rises: number[][]): void {
+        this.world?.setCarrierLiftRises(rises);
+    }
+
+    private carrierBlocks: CarrierBlock[] = [];
+
+    /** What stands on the hangar floor: the lift doors and parked aircraft, where they are now. */
+    setCarrierBlocks(blocks: CarrierBlock[]): void {
+        this.carrierBlocks = blocks;
+    }
+
+    /** Aircraft `id` as drawn, seen from above. */
+    setAircraftOutline(id: string, outline: AircraftOutline): void {
+        const a = this.aircraft.get(id);
+        if (a) a.outline = outline;
+    }
+
     /** World-frame carrier velocity for ship-relative arrestor scrub. */
     private readonly tmpArrestorAcross = new THREE.Vector3();
 
@@ -1349,7 +1386,9 @@ export class CombatSim implements ProjectileSink {
     /** Coarse hitbox for bullets, crashes and belly contact. */
     setCollision(id: string, collision: AircraftCollisionMesh | undefined): void {
         const a = this.aircraft.get(id);
-        if (a) a.collision = collision;
+        if (!a) return;
+        a.collision = collision;
+        a.outline = undefined;
     }
 
     private rebuildIfModelChanged(a: SimAircraft, model: SimFlightModelKind): void {
@@ -1506,6 +1545,7 @@ export class CombatSim implements ProjectileSink {
 
     step(delta: number, inputs: Record<string, SimControlInputs>): void {
         this.hits.length = 0;
+        this.world?.stepCarrierLifts(delta);
         // A respawn's autopilot, back on once the new flight is under way.
         for (const [id, input] of this.playerInputs) {
             const a = this.aircraft.get(id);
@@ -1554,6 +1594,10 @@ export class CombatSim implements ProjectileSink {
                 a.slideFxCooldown = Math.max(0, a.slideFxCooldown - delta);
             }
             a.applyInputsToModel();
+            if (this.world) {
+                const p = a.model.position;
+                this.world.belowDeck = a.belowDeck = this.world.isBelowDeck(p.x, p.y, p.z, a.belowDeck);
+            }
             if (this.playerInputs.get(a.id)?.inputEnabled === false) {
                 // The player's flight is held (the spawn's streaming hold,
                 // the menu): the jet holds too. Flown on through it
@@ -1563,7 +1607,7 @@ export class CombatSim implements ProjectileSink {
                 // Held parked on the deck (the pilot has climbed out), it still
                 // rides the ship: frozen in world space the carrier would sail
                 // out from under it.
-                this.applyKinematicCarrierPark(a);
+                if (this.applyKinematicCarrierPark(a)) this.rideLift(a, delta);
                 continue;
             }
             if (a.model.isCrashed()) {
@@ -1571,14 +1615,19 @@ export class CombatSim implements ProjectileSink {
                 // freeze the wreck in world space while the carrier sails on
                 // underneath it. Ride the deck kinematically instead.
                 this.applyCrashedCarrierRide(a);
+                this.rideLift(a, delta);
                 a.resolveFiring();
                 continue;
             }
             const parked = this.applyKinematicCarrierPark(a);
-            if (!parked) {
+            if (parked) {
+                this.rideLift(a, delta);
+            } else {
+                a.liftClearance = NaN;
                 const onCarrierFrame = this.beginCarrierRelativeFrame(a);
                 a.model.update(delta);
                 this.endCarrierRelativeFrame(a, delta, onCarrierFrame);
+                this.resolveHangar(a, delta);
             }
             if (!parked) {
                 // A hard but survivable touchdown (gear down past the sink limit, or a rough belly
@@ -1595,6 +1644,7 @@ export class CombatSim implements ProjectileSink {
             this.resolveBarricade(a, delta);
             a.resolveFiring();
         }
+        if (this.world) this.world.belowDeck = false;
         // 4a. The barricade webbing, with the aircraft it holds.
         this.stepBarricadeWebs(delta);
         // 4b. Aircraft against each other.
@@ -1654,6 +1704,64 @@ export class CombatSim implements ProjectileSink {
 
         this.applySolidWorldResponse(a, contact, delta);
     }
+
+    /**
+     * An aircraft below deck: stopped at a hangar door or a parked aircraft
+     * (run into fast, it is wrecked), and wrecked at a wall, where there is
+     * only the ship's solid hull instead of a floor.
+     */
+    private resolveHangar(a: SimAircraft, delta: number): void {
+        const outline = a.outline ??= a.collision && outlineFromAbove(a.collision);
+        if (!a.belowDeck || !outline || !this.world || a.model.isCrashed()) return;
+        if (!this.world.carrierOrigin(this.carrierOriginScratch)) return;
+        const pos = a.model.position;
+        const vel = a.model.velocityVector;
+        const wreck = (speed: number) => {
+            a.model.setCrashed(true);
+            a.applyDamage(a.health);
+            this.emitScrapeFx(a, pos, /*force*/ true, speed);
+        };
+        const local = this.tmpBlockLocal;
+        const origin = this.tmpBlockOrigin.copy(this.carrierOriginScratch);
+        let touched = false;
+        for (const block of this.carrierBlocks) {
+            local.copy(pos).sub(origin);
+            const hit = blockContact(local, a.model.quaternion, outline, block);
+            if (!hit) continue;
+            const into = -((vel.x - this.carrierVel.x) * hit.x + (vel.z - this.carrierVel.z) * hit.z);
+            if (into > HANGAR_BLOCK_WRECK_MPS) {
+                wreck(into);
+                return;
+            }
+            const out = Math.min(hit.depth, (Math.max(0, into) + HANGAR_BLOCK_PUSH_MPS) * delta);
+            pos.x += hit.x * out;
+            pos.z += hit.z * out;
+            if (into > 0) {
+                vel.x += hit.x * into;
+                vel.z += hit.z * into;
+                const slip = (vel.x - this.carrierVel.x) * -hit.z + (vel.z - this.carrierVel.z) * hit.x;
+                if (Math.abs(slip) < HANGAR_BLOCK_GRIP_MPS) {
+                    vel.x += hit.z * slip;
+                    vel.z -= hit.x * slip;
+                    pos.x += hit.z * slip * delta;
+                    pos.z -= hit.x * slip * delta;
+                }
+            }
+            touched = true;
+        }
+        if (touched) a.model.snapPhysicsState();
+        // On a lift it may stick out over the deck's edge; off it, inside, there is a floor under all of it.
+        if (Number.isFinite(this.world.carrierLiftHeightAt(pos.x, pos.z))) return;
+        const hull = outlineAt(pos, a.model.quaternion, outline);
+        for (let i = 0; i < hull.length; i += 2) {
+            if (this.world.carrierHeightAt(hull[i], hull[i + 1]) > pos.y + 1) {
+                wreck(Math.hypot(vel.x - this.carrierVel.x, vel.z - this.carrierVel.z));
+                return;
+            }
+        }
+    }
+    private readonly tmpBlockLocal = new THREE.Vector3();
+    private readonly tmpBlockOrigin = new THREE.Vector3();
 
     /**
      * Flying into a wire or a mast is the end of the flight: the wire is
@@ -2059,6 +2167,32 @@ export class CombatSim implements ProjectileSink {
         vel.y = 0;
         vel.z = this.carrierVel.z;
         a.model.snapPhysicsState();
+    }
+
+    /**
+     * An aircraft standing still (or a wreck) on a lift goes up and down with
+     * it: neither is run by the flight model, whose gear would follow. One
+     * that overhangs the deck's edge stays on it as the lift goes down.
+     */
+    private rideLift(a: SimAircraft, delta: number): void {
+        const pos = a.model.position;
+        const liftY = this.world?.carrierLiftHeightAt(pos.x, pos.z) ?? -Infinity;
+        if (!Number.isFinite(liftY)) {
+            a.liftClearance = NaN;
+            return;
+        }
+        if (Number.isNaN(a.liftClearance)) {
+            a.liftClearance = pos.y - liftY;
+            a.liftY = liftY;
+        }
+        const onIt = pos.y - (a.liftY + a.liftClearance) < LIFT_OFF_M;
+        a.liftY = liftY;
+        const move = liftY + a.liftClearance - pos.y;
+        // Going down it takes only what stands on it; going up, whatever it meets.
+        if (Math.abs(move) < 1e-6 || (move < 0 && !onIt)) return;
+        pos.y += move;
+        a.model.snapPhysicsState();
+        this.resolveSolidWorldContact(a, delta);
     }
 
     private updateCarrierDeckSticky(a: SimAircraft): void {

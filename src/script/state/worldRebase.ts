@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { FrameShift } from '../terrain/geodesy';
 import { SurfacePadCollider } from '../scene/entities/surfacePad';
-import { CarrierMeshCollider } from '../scene/entities/carrierDeck';
+import { CarrierMeshCollider, CarrierSoup } from '../scene/entities/carrierDeck';
 import { SkiJumpCollider } from '../scene/entities/skiJump';
 
 const _p = new THREE.Vector3();
@@ -65,6 +65,18 @@ export function rebaseMeshCollider(c: CarrierMeshCollider, shift: FrameShift): v
     c.originX = _p.x;
     c.originY = _p.y;
     c.originZ = _p.z;
+    rebaseSoup(c, shift);
+    if (c.hangarFloor) {
+        c.hangarFloor = { ...c.hangarFloor };
+        rebaseSoup(c.hangarFloor, shift);
+    }
+    for (const lift of c.lifts ?? []) {
+        rebaseSoup(lift, shift);
+        lift.up = shift.vector(_p.fromArray(lift.up)).toArray();
+    }
+}
+
+function rebaseSoup(c: CarrierSoup, shift: FrameShift): void {
     const tris = c.triangles.slice();
     const min: [number, number, number] = [Infinity, Infinity, Infinity];
     const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];

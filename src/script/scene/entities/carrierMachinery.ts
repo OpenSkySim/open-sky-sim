@@ -22,7 +22,10 @@ import { CanvasPainter } from '../../render/screen/canvasPainter';
 import { Entity } from '../entity';
 import { Scene } from '../scene';
 import { KUZ_HANGAR_FLOOR_Y } from './carrierParkedAircraft';
+import { CarrierLiftCollider, CarrierSoup, bakeCollisionMeshFromModel } from './carrierDeck';
+import { Model } from '../models/models';
 import { WalkPartOffset } from './carrierWalkSurface';
+import type { WalkObstacle } from './pilotWalkController';
 
 /** The deck beside the lift holes, carrier-local y: where a raised lift's top stops. */
 export const KUZ_DECK_AT_LIFT_Y = perCarrier({ kuznetsov: 14.07, ulyanovsk: 13.5 });
@@ -41,9 +44,8 @@ type LiftName = 'fwd' | 'aft' | 'port';
 
 /**
  * The active carrier's lifts that move, and its bay doors: which way each
- * rolls to shut (+1 aft, -1 forward) and how far. The Kuznetsov's two lifts
- * both work; the Ulyanovsk has three bay doors (tools/build_ulyanovsk.py
- * LIFTS) but only her aft starboard lift moves.
+ * rolls to shut (+1 aft, -1 forward) and how far. The Kuznetsov has two
+ * lifts, the Ulyanovsk three (tools/build_ulyanovsk.py LIFTS), each with its door.
  */
 const MACHINES: { lifts: readonly LiftName[]; doors: readonly { lift: LiftName; sign: number; rollM: number }[] } = perCarrier({
     kuznetsov: {
@@ -51,14 +53,51 @@ const MACHINES: { lifts: readonly LiftName[]; doors: readonly { lift: LiftName; 
         doors: [{ lift: 'fwd', sign: -1, rollM: KUZ_DOOR_ROLL_M }, { lift: 'aft', sign: 1, rollM: KUZ_DOOR_ROLL_M }],
     },
     ulyanovsk: {
-        lifts: ['aft', 'fwd'],
+        lifts: ['aft', 'fwd', 'port'],
         doors: [
             { lift: 'aft', sign: 1, rollM: 17.05 },
             { lift: 'fwd', sign: -1, rollM: 17.35 },
-            { lift: 'port', sign: -1, rollM: 23.3 },
+            { lift: 'port', sign: 1, rollM: 15.35 },
         ],
     },
 });
+/**
+ * Where an aircraft below deck has the hangar floor under it (x0, x1, z0, z1):
+ * the hangar inside its walls, and each lift doorway out to its platform
+ * (tools/build_kuz_hangar.py, tools/build_ulyanovsk.py).
+ */
+const HANGAR_FLOOR_BOXES: readonly (readonly [number, number, number, number])[] = perCarrier({
+    kuznetsov: [[-7.7, 18.3, -55, 98], [18.3, 24, -50.5, -35.5], [18.3, 24, 46.25, 61.25]],
+    ulyanovsk: [
+        [-21, 18, -38, 130], [18, 19.2, 62.65, 78.2], [18, 19.2, -27.6, -11.75], [-22.6, -21, 106.3, 120.15],
+    ],
+});
+
+/** The hangar floor as a collider soup, turned by `root` as the carrier's others are. */
+export function hangarFloorSoup(root: THREE.Matrix4): CarrierSoup {
+    const y = KUZ_HANGAR_FLOOR_Y;
+    const box = new THREE.Box3();
+    const triangles: number[] = [];
+    const v = new THREE.Vector3();
+    for (const [x0, x1, z0, z1] of HANGAR_FLOOR_BOXES) {
+        for (const [x, z] of [[x0, z0], [x1, z0], [x1, z1], [x0, z0], [x1, z1], [x0, z1]]) {
+            box.expandByPoint(v.set(x, y, z).applyMatrix4(root));
+            triangles.push(v.x, v.y, v.z);
+        }
+    }
+    return { triangles, aabb: { min: box.min.toArray(), max: box.max.toArray() } };
+}
+
+/** The active carrier's lifts as colliders (down), in the order of {@link CarrierMachinery.liftRises}. */
+export function bakeLiftColliders(model: Model, root: THREE.Matrix4): CarrierLiftCollider[] {
+    const up = new THREE.Vector3(0, 1, 0).transformDirection(root).toArray();
+    return MACHINES.lifts.map(lift => ({
+        ...(bakeCollisionMeshFromModel(model, root, Infinity, name => name.startsWith(`lift_${lift}`))
+            ?? { triangles: [], aabb: { min: [0, 0, 0] as [number, number, number], max: [0, 0, 0] as [number, number, number] } }),
+        up, rise: 0, fullRise: KUZ_LIFT_RISE_M,
+    }));
+}
+
 /** A lift's travel, bottom to top (s); the hangar spawn's is the same. */
 export const KUZ_LIFT_TRAVEL_S = 12;
 /** A door's travel, open to shut (s). */
@@ -111,6 +150,10 @@ export class CarrierMachinery implements Entity {
     readonly tags: string[] = [];
     enabled = true;
     private readonly machines = new Map<CarrierMachineId, Machine>();
+    /** Whether something stands where a door would roll to: the door then waits for it to go. */
+    doorBlocked: ((door: Required<WalkObstacle>) => boolean) | undefined;
+    /** Each door's block as built (open), carrier-local. */
+    private readonly doorBoxes = new Map<CarrierMachineId, THREE.Box3>();
     /** Every node that answers a click (lifts, doors, buttons). */
     private readonly pickable: THREE.Object3D[] = [];
     private readonly baseY = new WeakMap<THREE.Object3D, THREE.Vector3>();
@@ -122,8 +165,11 @@ export class CarrierMachinery implements Entity {
     private readonly tb = new THREE.Vector3();
     private readonly tc = new THREE.Vector3();
 
-    /** `nodes`: every mesh of the loaded kuz.glb, all levels of detail. */
-    constructor(nodes: readonly THREE.Object3D[]) {
+    /**
+     * `nodes`: every mesh of the loaded kuz.glb, all levels of detail. `stepFor`: the time a
+     * frame is worth, the combat sim's, or a lift would leave its aircraft behind in slow frames.
+     */
+    constructor(nodes: readonly THREE.Object3D[], private readonly stepFor: (frameDelta: number) => number = d => d) {
         const part = (prefix: string, travel: THREE.Vector3): MachinePart => ({
             prefix, travel, offset: { x: 0, y: 0, z: 0 },
             meshes: nodes.filter(n => n.name.startsWith(prefix)),
@@ -140,6 +186,16 @@ export class CarrierMachinery implements Entity {
                 parts: [part(`hdoor_${lift}_bay`, new THREE.Vector3(0, 0, sign * rollM))],
             });
         }
+        for (const { lift } of MACHINES.doors) {
+            const box = new THREE.Box3();
+            for (const n of this.machines.get(`door_${lift}`)?.parts[0].meshes ?? []) {
+                const g = (n as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+                if (!g?.getAttribute('position')) continue;
+                if (!g.boundingBox) g.computeBoundingBox();
+                if (g.boundingBox) box.union(this.box.copy(g.boundingBox).translate(n.position));
+            }
+            if (!box.isEmpty()) this.doorBoxes.set(`door_${lift}`, box);
+        }
         for (const n of nodes) {
             const id = carrierMachineOfNode(n.name);
             if (id && this.machines.has(id)) this.pickable.push(n);
@@ -149,6 +205,37 @@ export class CarrierMachinery implements Entity {
     /** Each moving piece's node-name prefix and live offset, for the walk surface. */
     walkParts(): { prefix: string; offset: WalkPartOffset }[] {
         return [...this.machines.values()].flatMap(m => m.parts.map(p => ({ prefix: p.prefix, offset: p.offset })));
+    }
+
+    /** How far each lift is up now (m), as drawn. */
+    liftRises(): number[] {
+        return MACHINES.lifts.map(lift => this.machines.get(`lift_${lift}`)?.parts[0].offset.y ?? 0);
+    }
+
+    /** Append each door's block where it is now, carrier-local. */
+    doorObstacles(out: WalkObstacle[]): void {
+        for (const id of this.doorBoxes.keys()) {
+            const door = this.doorAt(id, this.position(id));
+            if (door) out.push(door);
+        }
+    }
+
+    private doorAt(id: CarrierMachineId, u: number): Required<WalkObstacle> | undefined {
+        const box = this.doorBoxes.get(id);
+        const travel = this.machines.get(id)?.parts[0].travel;
+        if (!box || !travel) return undefined;
+        return {
+            x: (box.min.x + box.max.x) / 2 + travel.x * u, z: (box.min.z + box.max.z) / 2 + travel.z * u, heading: 0,
+            halfWidth: (box.max.x - box.min.x) / 2, halfLength: (box.max.z - box.min.z) / 2,
+            level: box.min.y, height: box.max.y - box.min.y,
+        };
+    }
+
+    /** Whether a door rolling from stroke `from` to `to` would run into something it is clear of now. */
+    private runsInto(id: CarrierMachineId, from: number, to: number): boolean {
+        const now = this.doorBlocked && this.doorAt(id, smooth(from));
+        const next = now && this.doorAt(id, smooth(to));
+        return !!next && !!this.doorBlocked?.(next) && !this.doorBlocked(now);
     }
 
     /** 0 (as built) .. 1 (the other way), as shown. */
@@ -199,11 +286,13 @@ export class CarrierMachinery implements Entity {
         //
     }
 
-    update(delta: number): void {
+    update(frameDelta: number): void {
+        const delta = this.stepFor(frameDelta);
         for (const m of this.machines.values()) {
             if (m.held === undefined && m.stroke !== m.target) {
                 const step = delta / m.travelS;
-                m.stroke = m.target > m.stroke ? Math.min(m.target, m.stroke + step) : Math.max(m.target, m.stroke - step);
+                const next = m.target > m.stroke ? Math.min(m.target, m.stroke + step) : Math.max(m.target, m.stroke - step);
+                if (!this.runsInto(m.id, m.stroke, next)) m.stroke = next;
             }
             // The hold is the lift's height itself (the spawn eases it), not a stroke to ease again.
             const u = m.held !== undefined ? m.held : smooth(m.stroke);

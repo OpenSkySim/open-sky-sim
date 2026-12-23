@@ -270,6 +270,8 @@ export class PlayerEntity implements Entity {
      * once on park, then display = kuz.position + rideLocal every frame.
      */
     private carrierRideActive = false;
+    /** Whether a carrier's lift is at (x, z). */
+    private isOnCarrierLift: (x: number, z: number) => boolean = () => false;
     private readonly carrierRideLocal = new THREE.Vector3();
 
     readonly tags: string[] = [ENTITY_TAGS.AIRCRAFT];
@@ -606,6 +608,11 @@ export class PlayerEntity implements Entity {
         return this.wingFoldNoticeTimeLeft > 0 ? this.wingFoldNoticeText : undefined;
     }
 
+    /** Its wings are folded all the way. */
+    get wingsFolded(): boolean {
+        return this.wingFoldUnit >= 1;
+    }
+
     /** Move the wing fold toward the sim's state at a fixed rate (a full fold takes WING_FOLD_SECONDS). */
     private updateWingFold(delta: number) {
         const step = delta / WING_FOLD_SECONDS;
@@ -653,6 +660,10 @@ export class PlayerEntity implements Entity {
         this.flightModel.getRenderVelocity(this.displayVelocity);
         if (this.carrierRideActive && this.getArrestorCarrierPose) {
             const pose = this.getArrestorCarrierPose();
+            // On a lift it goes up and down with it, as the sim has it.
+            if (this.isOnCarrierLift(this.displayPosition.x, this.displayPosition.z)) {
+                this.carrierRideLocal.y = this.displayPosition.y - pose.position.y;
+            }
             this.displayPosition.set(
                 pose.position.x + this.carrierRideLocal.x,
                 pose.position.y + this.carrierRideLocal.y,
@@ -1729,6 +1740,11 @@ export class PlayerEntity implements Entity {
     /** Body-frame arrestor hook hinge (matches the visible tailhook). */
     getArrestorHookHingeBody(out: THREE.Vector3): THREE.Vector3 {
         return out.copy(this._hookHingeBody);
+    }
+
+    /** Tell where the carrier's lifts are, so a parked aircraft is drawn going up and down on one. */
+    setCarrierLiftProbe(isOnLift: (x: number, z: number) => boolean): void {
+        this.isOnCarrierLift = isOnLift;
     }
 
     /** Provide the live carrier pose so a latched hook aims at the moving sheave. */

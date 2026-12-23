@@ -2,104 +2,21 @@
  * The Ulyanovsk's ready room walks (assets/ulyanovsk.glb, built by
  * tools/build_ulyanovsk.py), with the walk controller the game uses: from the
  * hangar up the stair shaft into the room, and from the ready room start up
- * the trunk into the island and out of its door onto the flight deck.
+ * the trunk into the island and out of its door onto the flight deck. And her
+ * three lifts and their doors, moved as the game moves them.
  */
 import './ulyanovskSession.test-setup';
-import * as THREE from 'three';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { ACTIVE_CARRIER } from '../../state/activeCarrier';
-import { KUZ_READY_ROOM_START, kuzIndoors } from './carrierParkedAircraft';
+import { KUZ_HANGAR_FLOOR_Y, KUZ_READY_ROOM_START, kuzIndoors, kuzLampShare } from './carrierParkedAircraft';
+import { follow, glbTriangles, itWalksOnAndOffLifts, shipWithMachinery } from './carrierLiftWalk.test-setup';
+import { KUZ_DECK_AT_LIFT_Y, isCarrierMovingNode } from './carrierMachinery';
 import { CarrierWalkSurface } from './carrierWalkSurface';
 import { KUZ_SEATS, seatStandSpot } from './pilotSeats';
 import { PilotWalkController } from './pilotWalkController';
 
 const GLB = 'assets/ulyanovsk.glb';
-const DT = 1 / 60;
-
-interface Gltf {
-    nodes: { mesh?: number; children?: number[]; translation?: number[]; rotation?: number[]; scale?: number[]; matrix?: number[] }[];
-    scenes: { nodes: number[] }[];
-    meshes: { primitives: { attributes: { POSITION: number }; indices?: number }[] }[];
-    accessors: { bufferView: number; byteOffset?: number; componentType: number; count: number; type: string }[];
-    bufferViews: { byteOffset?: number; byteLength: number; byteStride?: number }[];
-}
-
-/** Every triangle of a .glb's default scene, node transforms applied: 9 floats each. */
-function glbTriangles(path: string): number[] {
-    const buf = readFileSync(path);
-    const jsonLen = buf.readUInt32LE(12);
-    const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as Gltf;
-    const binStart = 20 + jsonLen + 8;
-    const read = (index: number): number[] => {
-        const acc = gltf.accessors[index];
-        const view = gltf.bufferViews[acc.bufferView];
-        const width = acc.type === 'VEC3' ? 3 : 1;
-        const size = acc.componentType === 5126 || acc.componentType === 5125 ? 4 : acc.componentType === 5123 ? 2 : 1;
-        const stride = view.byteStride ?? width * size;
-        const base = binStart + (view.byteOffset ?? 0) + (acc.byteOffset ?? 0);
-        const out: number[] = [];
-        for (let i = 0; i < acc.count; i++) {
-            for (let c = 0; c < width; c++) {
-                const at = base + i * stride + c * size;
-                out.push(acc.componentType === 5126 ? buf.readFloatLE(at)
-                    : acc.componentType === 5125 ? buf.readUInt32LE(at)
-                        : acc.componentType === 5123 ? buf.readUInt16LE(at) : buf.readUInt8(at));
-            }
-        }
-        return out;
-    };
-    const soup: number[] = [];
-    const v = new THREE.Vector3();
-    const walk = (n: number, parent: THREE.Matrix4) => {
-        const node = gltf.nodes[n];
-        const local = node.matrix
-            ? new THREE.Matrix4().fromArray(node.matrix)
-            : new THREE.Matrix4().compose(
-                new THREE.Vector3().fromArray(node.translation ?? [0, 0, 0]),
-                new THREE.Quaternion().fromArray(node.rotation ?? [0, 0, 0, 1]),
-                new THREE.Vector3().fromArray(node.scale ?? [1, 1, 1]));
-        const world = parent.clone().multiply(local);
-        if (node.mesh !== undefined) {
-            for (const prim of gltf.meshes[node.mesh].primitives) {
-                const pos = read(prim.attributes.POSITION);
-                const idx = prim.indices !== undefined ? read(prim.indices) : [...Array(pos.length / 3).keys()];
-                for (const i of idx) {
-                    v.fromArray(pos, i * 3).applyMatrix4(world);
-                    soup.push(v.x, v.y, v.z);
-                }
-            }
-        }
-        for (const c of node.children ?? []) walk(c, world);
-    };
-    for (const n of gltf.scenes[0].nodes) walk(n, new THREE.Matrix4());
-    return soup;
-}
-
-/** Steer the controller through `points` (x, z), as a player would on the keys; false if it gets stuck. */
-function follow(c: PilotWalkController, points: [number, number][], maxSeconds: number,
-    onStep?: (c: PilotWalkController) => void): boolean {
-    let i = 0;
-    let stuck = 0;
-    for (let t = 0; t < maxSeconds && i < points.length; t += DT) {
-        const [tx, tz] = points[i];
-        const dx = tx - c.x;
-        const dz = tz - c.z;
-        if (Math.hypot(dx, dz) < 0.25) {
-            i++;
-            continue;
-        }
-        let diff = Math.atan2(dx, dz) - c.heading;
-        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        const x0 = c.x, z0 = c.z;
-        c.update(DT, { forward: Math.abs(diff) < 0.4 ? 1 : 0, turn: Math.max(-1, Math.min(1, diff * 4)), run: false });
-        onStep?.(c);
-        stuck = Math.abs(diff) < 0.4 && Math.hypot(c.x - x0, c.z - z0) < 1e-4 ? stuck + 1 : 0;
-        if (stuck > 60) return false;
-    }
-    return i >= points.length;
-}
 
 describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
     const surface = new CarrierWalkSurface(glbTriangles(GLB));
@@ -181,4 +98,60 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
             assert.ok(Math.abs(surface.floorAt(s.x, s.z, 8.3) - 8) < 0.01, `in front of ${seat.x}, ${seat.z}`);
         }
     });
+});
+
+describe('Ulyanovsk lifts and lift doors (assets/ulyanovsk.glb)', () => {
+    /** Each lift: a spot in the hangar inside its opening, and one out on the platform. */
+    const LIFTS = [
+        { lift: 'fwd', z: -20, inX: 14, outX: 28 },
+        { lift: 'aft', z: 70, inX: 14, outX: 28 },
+        { lift: 'port', z: 113, inX: -17, outX: -32 },
+    ] as const;
+
+    const ship = () => shipWithMachinery(GLB);
+
+    it('raises all three lifts from the hangar floor to the deck, nothing in the way', () => {
+        const { machinery, surface, settle } = ship();
+        const fixed = new CarrierWalkSurface(glbTriangles(GLB, n => !isCarrierMovingNode(n)));
+        for (const { lift, z, outX } of LIFTS) {
+            assert.ok(Math.abs(surface.floorAt(outX, z, 5) - KUZ_HANGAR_FLOOR_Y) < 0.05, `${lift} built down`);
+            for (const dx of [-7, 0, 7]) for (const dz of [-6, 0, 6]) {
+                const under = fixed.floorAt(outX + dx, z + dz, KUZ_DECK_AT_LIFT_Y + 1);
+                assert.ok(!(under > KUZ_HANGAR_FLOOR_Y + 0.1), `${lift}: the ship at y ${under} in its path, ${dx}, ${dz}`);
+            }
+            assert.ok(machinery.toggle(`lift_${lift}`));
+        }
+        settle();
+        for (const { lift, z, outX } of LIFTS) {
+            assert.ok(Math.abs(surface.floorAt(outX, z, 15) - KUZ_DECK_AT_LIFT_Y) < 0.05, `${lift} up at the deck`);
+        }
+    });
+
+    it('lets a pilot out onto each lowered lift, and shuts them in with its door', () => {
+        const { machinery, surface, settle } = ship();
+        const out = (l: typeof LIFTS[number]) => {
+            const c = new PilotWalkController({
+                groundAt: (x, z, fromY) => surface.floorAt(x, z, fromY ?? Infinity),
+                blocked: (x0, z0, x1, z1, y) => surface.blocked(x0, z0, x1, z1, y),
+            });
+            c.place(l.inX, l.z, 0, KUZ_HANGAR_FLOOR_Y);
+            return follow(c, [[l.outX, l.z]], 40);
+        };
+        for (const l of LIFTS) assert.ok(out(l), `${l.lift}: out through the open door`);
+        for (const l of LIFTS) machinery.toggle(`door_${l.lift}`);
+        settle();
+        for (const l of LIFTS) assert.ok(!out(l), `${l.lift}: stopped by the shut door`);
+    });
+
+    it('is daylit out on the port lift, lamp-lit inside its door', () => {
+        assert.equal(kuzLampShare(-20, KUZ_HANGAR_FLOOR_Y, 113), 1);
+        assert.equal(kuzLampShare(-30, KUZ_HANGAR_FLOOR_Y, 113), 0);
+    });
+
+    // Doorways as built (tools/build_ulyanovsk.py LIFTS 'door'), platforms along their inboard edge.
+    itWalksOnAndOffLifts(GLB, [
+        { lift: 'fwd', inX: 14, outX: 28, door: [-27.6, -11.75], platform: [-32.0, -8.4] },
+        { lift: 'aft', inX: 14, outX: 28, door: [62.65, 78.2], platform: [58.6, 82.6] },
+        { lift: 'port', inX: -17, outX: -32, door: [106.3, 120.15], platform: [103.2, 125.0] },
+    ]);
 });

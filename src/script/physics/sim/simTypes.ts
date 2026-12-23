@@ -3,6 +3,7 @@ import { AiPilotOptions, AiRoute } from '../../ai/aiPilot';
 import { ForceVectorSample } from '../model/flightModel';
 import { KeyboardControlLayoutId, KeyboardPitchStickMode } from '../../input/keyboardLayouts';
 import { AircraftCollisionMesh } from '../../scene/entities/aircraftDef';
+import type { AircraftOutline, CarrierBlock } from './carrierBlocks';
 import type { PowerLineUpdate } from './powerLineColliders';
 import { SerializedArrestorCables, SerializedBarricade, SerializedStaticColliders, SerializedWorld } from './serializedWorld';
 import { HeightTileUpdate, SerializedHeightField } from '../../terrain/heightMirror';
@@ -169,6 +170,9 @@ export type SimToWorkerMessage =
     | { type: 'powerLines'; update: PowerLineUpdate }
     | { type: 'setArrestorCables'; cables: SerializedArrestorCables[] }
     | { type: 'setCarrierMeshOrigins'; origins: { originX: number; originY: number; originZ: number }[] }
+    | { type: 'setCarrierLiftRises'; rises: number[][] }
+    | { type: 'setCarrierBlocks'; blocks: CarrierBlock[] }
+    | { type: 'setAircraftOutline'; id: string; outline: AircraftOutline }
     | { type: 'setCarrierVelocity'; velocity: Vec3 }
     | { type: 'addAircraft'; desc: SimAircraftDesc }
     | { type: 'removeAircraft'; id: string }

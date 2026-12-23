@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Obstacle, Runway, SceneWorldQuery } from '../../ai/worldQuery';
-import { CarrierMeshCollider } from '../../scene/entities/carrierDeck';
+import { CarrierLiftCollider, CarrierMeshCollider, CarrierSoup } from '../../scene/entities/carrierDeck';
 import {
     ArrestorCableField,
     buildArrestorCableField,
@@ -62,6 +62,8 @@ interface SerializedCarrierMesh {
     originZ: number;
     triangles: number[];
     aabb: { min: [number, number, number]; max: [number, number, number] };
+    lifts?: CarrierLiftCollider[];
+    hangarFloor?: CarrierSoup;
 }
 
 /** Structured-clone-safe arrestor cable field (one carrier). */
@@ -165,6 +167,8 @@ export function serializeWorld(
             originZ: c.originZ,
             triangles: c.triangles,
             aabb: c.aabb,
+            lifts: c.lifts?.map(l => ({ ...l })),
+            hangarFloor: c.hangarFloor,
         })),
         arrestorCables: arrestorCables.map(serializeArrestorCables),
         barricades: [],
@@ -219,6 +223,8 @@ export function deserializeWorldQuery(
         originZ: c.originZ,
         triangles: c.triangles,
         aabb: c.aabb,
+        lifts: c.lifts?.map(l => ({ ...l })),
+        hangarFloor: c.hangarFloor,
     }));
     // isLand is unused by the AI pilot; stub to land everywhere.
     const sceneryMeshes: CarrierMeshCollider[] = (world.sceneryMeshes ?? []).map(c => ({

@@ -2,6 +2,7 @@ import { carrierWorkerName } from '../../state/activeCarrier';
 import { AirframeCollider, airframeBuffers } from '../barricade/webBarricade';
 import * as THREE from 'three';
 import { Fm2AircraftConfig } from '../fm2/fm2AircraftConfig';
+import type { AircraftOutline, CarrierBlock } from './carrierBlocks';
 import { Faction } from '../../weapons/combatant';
 import { ForceVectorSample } from '../model/flightModel';
 import { KeyboardControlLayoutId, KeyboardPitchStickMode } from '../../input/keyboardLayouts';
@@ -354,6 +355,21 @@ export class CombatSimClient {
 
     setCarrierMeshOrigins(origins: { originX: number; originY: number; originZ: number }[]): void {
         this.post({ type: 'setCarrierMeshOrigins', origins });
+    }
+
+    /** How far up each carrier's lifts are (m), one list per carrier mesh. */
+    setCarrierLiftRises(rises: number[][]): void {
+        this.post({ type: 'setCarrierLiftRises', rises });
+    }
+
+    /** The lift doors and parked aircraft on the hangar floor, where they are now. */
+    setCarrierBlocks(blocks: CarrierBlock[]): void {
+        this.post({ type: 'setCarrierBlocks', blocks });
+    }
+
+    /** An aircraft as drawn, seen from above, for the hangar's walls, doors and parked aircraft to meet. */
+    setAircraftOutline(id: string, outline: AircraftOutline): void {
+        this.post({ type: 'setAircraftOutline', id, outline });
     }
 
     setCarrierVelocity(vx: number, vy: number, vz: number): void {

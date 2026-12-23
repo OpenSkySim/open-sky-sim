@@ -122,11 +122,13 @@ const SU25UTG_IDS = ['su25utg'] as const;
  * lift doors and the curtain bays. The hangar runs x -7.7..18.3, z -55..98.
  * The two forward Su-33s stand out at the sides, leaving the centreline clear
  * from the third one's spot to the forward turntable: that is the hangar
- * spawn's way out (carrierHangarSpawn.ts).
+ * spawn's way out (carrierHangarSpawn.ts). In the Ulyanovsk's wider hangar
+ * (x -21..18, z -38..130) those two stand further to port and the starboard
+ * Ka-29 further aft, clear of her lift doorways (z -27.6..-11.75, 62.65..78.2).
  */
 export const KUZ_PARKED_AIRCRAFT: readonly ParkedAircraftSlot[] = [
-    { ids: SU33_IDS, x: -3.3, z: -20, heading: 0, chaseDistance: 20 },
-    { ids: SU33_IDS, x: 13.2, z: -20, heading: 0, chaseDistance: 20 },
+    { ids: SU33_IDS, x: perCarrier({ kuznetsov: -3.3, ulyanovsk: -12.5 }), z: -20, heading: 0, chaseDistance: 20 },
+    { ids: SU33_IDS, x: perCarrier({ kuznetsov: 13.2, ulyanovsk: -2 }), z: -20, heading: 0, chaseDistance: 20 },
     // The Yak-44 behind it noses in at z 20.
     { ids: SU33_IDS, x: 5.3, z: 4, heading: 0, chaseDistance: 14 },
     // Its camera stays in the gap to the next one's nose (z 38.5..44.6 for the Yak-44E).
@@ -135,7 +137,7 @@ export const KUZ_PARKED_AIRCRAFT: readonly ParkedAircraftSlot[] = [
     { ids: YAK44_IDS, x: 5.3, z: 53.75, heading: 0, chaseDistance: 18, turntable: 1 },
     // Aft of it, out at the walls, blades folded back past the tail; the camera clears them (aft wall z 98).
     { ids: KA29_IDS, x: -4.6, z: 78, heading: 0, chaseDistance: 15 },
-    { ids: KA29_IDS, x: 15.2, z: 78, heading: 0, chaseDistance: 15 },
+    { ids: KA29_IDS, x: perCarrier({ kuznetsov: 15.2, ulyanovsk: 12 }), z: perCarrier({ kuznetsov: 78, ulyanovsk: 100 }), heading: 0, chaseDistance: 15 },
     // Between them on the centreline, outer wings folded (9.5 m wide, 15.2 m long: nose z 72, tail z 87).
     { ids: SU25UTG_IDS, x: 5.3, z: 80, heading: 0, chaseDistance: 10 },
 ];
@@ -179,7 +181,11 @@ const KUZ_ISLAND_BASE = perCarrier({
  */
 export function kuzLampShare(x: number, y: number, z: number): number {
     if (!kuzIndoors(x, y, z)) return 0;
-    if (y >= KUZ_BELOW_DECK_Y || !KUZ_LIFT_RECESSES.some(r => z > r.z0 && z < r.z1)) return 1;
+    if (y >= KUZ_BELOW_DECK_Y) return 1;
+    if (KUZ_PORT_LIFT_RECESS && z > KUZ_PORT_LIFT_RECESS.z0 && z < KUZ_PORT_LIFT_RECESS.z1 && x < KUZ_PORT_LIFT_RECESS.wallX) {
+        return THREE.MathUtils.smoothstep(x, KUZ_PORT_LIFT_RECESS.hullX, KUZ_PORT_LIFT_RECESS.wallX);
+    }
+    if (!KUZ_LIFT_RECESSES.some(r => z > r.z0 && z < r.z1)) return 1;
     return 1 - THREE.MathUtils.smoothstep(x, KUZ_HANGAR_STARBOARD_X, KUZ_HULL_SIDE_X);
 }
 
@@ -190,8 +196,13 @@ const KUZ_HULL_SIDE_X = perCarrier({ kuznetsov: 23.8, ulyanovsk: 19.0 });
 /** The starboard recesses under the deck-edge lifts, forward and aft of the island, along the ship. */
 const KUZ_LIFT_RECESSES: readonly { z0: number; z1: number }[] = perCarrier({
     kuznetsov: [{ z0: -51.0, z1: -35.1 }, { z0: 45.8, z1: 61.7 }],
-    // Her three lift openings (two starboard; the port one, aft, sits outside the x test's starboard side).
     ulyanovsk: [{ z0: -32.0, z1: -8.4 }, { z0: 58.6, z1: 82.6 }],
+});
+
+/** The port lift's recess, the Ulyanovsk's only: from the hangar's port wall out to the hull's side. */
+const KUZ_PORT_LIFT_RECESS = perCarrier<{ z0: number; z1: number; wallX: number; hullX: number } | undefined>({
+    kuznetsov: undefined,
+    ulyanovsk: { z0: 103.2, z1: 125.0, wallX: -21.0, hullX: -22.5 },
 });
 
 /** In the ready room, behind the chairs by the door aisle, turned to the door out to the hangar. */
@@ -459,6 +470,8 @@ export class CarrierParkedAircraftEntity implements Entity {
                 heading: yaw,
                 halfWidth: (box.max.x - box.min.x) / 2,
                 halfLength: (box.max.z - box.min.z) / 2,
+                level: KUZ_HANGAR_FLOOR_Y,
+                height: p.rest + box.max.y,
             });
         });
     }

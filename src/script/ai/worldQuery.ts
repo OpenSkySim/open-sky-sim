@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { CarrierMeshCollider, MeshColliderIndex, sampleCarrierMeshSurfaceYMax } from '../scene/entities/carrierDeck';
+import {
+    CarrierMeshCollider, MeshColliderIndex, NO_SURFACE_Y,
+    carrierBelowDeck, sampleCarrierBelowDeckY, sampleCarrierLiftY, sampleCarrierMeshSurfaceYMax,
+} from '../scene/entities/carrierDeck';
 import { HillCollider, sampleHillSurfaceY } from '../scene/entities/hillCollider';
 import { SurfacePadCollider, SurfacePadIndex } from '../scene/entities/surfacePad';
 import { SkiJumpCollider, sampleSkiJumpSurfaceYMax } from '../scene/entities/skiJump';
@@ -59,6 +62,9 @@ export interface WorldQuery {
     /** Closest runway to a point, for choosing somewhere to come home to. */
     nearestRunway(x: number, z: number): Runway;
 }
+
+/** Just over a carrier lift's top speed (m/s): 9.9 m in 12 s, eased (carrierMachinery.ts). */
+const CARRIER_LIFT_MAX_MPS = 1.4;
 
 const TMP = new THREE.Vector3();
 
@@ -140,7 +146,48 @@ export class SceneWorldQuery implements WorldQuery {
      * is only above Y = 0 near the play area's origin.
      */
     carrierHeightAt(x: number, z: number): number {
+        if (this.belowDeck) {
+            return this.carrierMeshes.reduce((y, c) => Math.max(y, sampleCarrierBelowDeckY(x, z, c)), NO_SURFACE_Y);
+        }
         return sampleCarrierMeshSurfaceYMax(x, z, this.carrierMeshes);
+    }
+
+    /**
+     * Whose ground the queries give: an aircraft's below the flight deck (on a
+     * lowered lift, in the hangar), or anyone else's. The sim sets it around
+     * each aircraft's step.
+     */
+    belowDeck = false;
+
+    /** Whether an aircraft centred there is below a flight deck; `was`: it was a step ago. */
+    isBelowDeck(x: number, y: number, z: number, was: boolean): boolean {
+        return this.carrierMeshes.some(c => carrierBelowDeck(x, y, z, c, was));
+    }
+
+    /** The lift platform over (x, z) where it is now, or -Infinity. */
+    carrierLiftHeightAt(x: number, z: number): number {
+        return this.carrierMeshes.reduce((y, c) => Math.max(y, sampleCarrierLiftY(x, z, c)), NO_SURFACE_Y);
+    }
+
+    /** How far up each carrier's lifts are drawn (m): they get there by {@link stepCarrierLifts}. */
+    setCarrierLiftRises(rises: readonly (readonly number[])[]): void {
+        this.carrierMeshes.forEach((c, i) => c.lifts?.forEach((lift, k) => {
+            lift.riseTarget = rises[i]?.[k];
+        }));
+    }
+
+    /**
+     * Move the lifts to where they are drawn. That is told once a frame: at a
+     * low frame rate in jumps, which would throw an aircraft off its wheels.
+     */
+    stepCarrierLifts(delta: number): void {
+        const most = CARRIER_LIFT_MAX_MPS * delta;
+        for (const c of this.carrierMeshes) {
+            for (const lift of c.lifts ?? []) {
+                const off = (lift.riseTarget ?? lift.rise) - lift.rise;
+                lift.rise += Math.max(-most, Math.min(most, off));
+            }
+        }
     }
 
     /** First carrier mesh origin, or false if none. */

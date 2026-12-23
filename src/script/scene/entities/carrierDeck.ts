@@ -32,6 +32,81 @@ export interface CarrierMeshCollider {
     /** Local-frame triangle soup (same layout as {@link AircraftCollisionMesh}). */
     triangles: number[];
     aabb: { min: [number, number, number]; max: [number, number, number] };
+    /** A carrier's lifts, each solid where it is now (not part of `triangles`). */
+    lifts?: CarrierLiftCollider[];
+    /**
+     * The hangar floor an aircraft let down on a lift stands on, and the way
+     * to it through each lift doorway: the ground there for an aircraft below
+     * the flight deck (see {@link carrierBelowDeck}).
+     */
+    hangarFloor?: CarrierSoup;
+}
+
+/** A triangle soup in its collider's local frame. */
+export interface CarrierSoup {
+    triangles: number[];
+    aabb: { min: [number, number, number]; max: [number, number, number] };
+}
+
+/** One lift: its platform as built (down), and how far up it is. */
+export interface CarrierLiftCollider extends CarrierSoup {
+    /** Unit direction it rises along, in the collider's frame. */
+    up: [number, number, number];
+    /** How far up it is now (m), and at the deck. */
+    rise: number;
+    fullRise: number;
+    /** In the sim: where `rise` is on its way to (see SceneWorldQuery.stepCarrierLifts). */
+    riseTarget?: number;
+}
+
+/**
+ * An aircraft on a lift counts as below deck once its centre is this far under
+ * the flight deck (m): from there nothing of it is held up by the deck's edge.
+ */
+const BELOW_DECK_M = 1.3;
+
+/** Height of a lift's platform at (worldX, worldZ), where it is now, or {@link NO_SURFACE_Y} beside it. */
+function liftSurfaceY(worldX: number, worldZ: number, c: CarrierMeshCollider, lift: CarrierLiftCollider): number {
+    const { rise } = lift;
+    const y = soupSurfaceY(worldX - c.originX - lift.up[0] * rise, worldZ - c.originZ - lift.up[2] * rise, lift);
+    return c.originY + lift.up[1] * rise + y;
+}
+
+/** The lift platform over (worldX, worldZ), where it is now; {@link NO_SURFACE_Y} where there is none. */
+export function sampleCarrierLiftY(worldX: number, worldZ: number, c: CarrierMeshCollider): number {
+    let best = NO_SURFACE_Y;
+    for (const lift of c.lifts ?? []) best = Math.max(best, liftSurfaceY(worldX, worldZ, c, lift));
+    return best;
+}
+
+/**
+ * Is an aircraft centred at (x, y, z) in the hangar or on a lift under the
+ * flight deck? It gets there only on a lift: `was` says it already was. One
+ * that flies at the ship's side meets the deck above, the hull being solid.
+ */
+export function carrierBelowDeck(x: number, y: number, z: number, c: CarrierMeshCollider, was: boolean): boolean {
+    const floor = c.hangarFloor;
+    if (!floor || !c.lifts) return false;
+    for (const lift of c.lifts) {
+        const top = liftSurfaceY(x, z, c, lift);
+        if (top === NO_SURFACE_Y) continue;
+        return y > top - 1 && y < top + lift.up[1] * (lift.fullRise - lift.rise) - BELOW_DECK_M;
+    }
+    if (!was) return false;
+    const floorY = c.originY + soupSurfaceY(x - c.originX, z - c.originZ, floor);
+    const fullRise = c.lifts.length > 0 ? c.lifts[0].fullRise : 0;
+    return y > floorY - 1 && y < floorY + fullRise - BELOW_DECK_M;
+}
+
+/**
+ * The ground for an aircraft below deck: the lift or the hangar floor, not the
+ * flight deck over it. Outside them the hull is solid as ever.
+ */
+export function sampleCarrierBelowDeckY(worldX: number, worldZ: number, c: CarrierMeshCollider): number {
+    const lift = sampleCarrierLiftY(worldX, worldZ, c);
+    if (lift !== NO_SURFACE_Y) return lift;
+    const floor = c.hangarFloor ? soupSurfaceY(worldX - c.originX, worldZ - c.originZ, c.hangarFloor) : NO_SURFACE_Y;
+    return floor !== NO_SURFACE_Y ? c.originY + floor : sampleCarrierMeshSurfaceY(worldX, worldZ, c);
 }
 
 export function createCarrierMeshCollider(
@@ -212,13 +287,17 @@ export function sampleCarrierMeshSurfaceY(
     worldZ: number,
     carrier: CarrierMeshCollider,
 ): number {
-    const lx = worldX - carrier.originX;
-    const lz = worldZ - carrier.originZ;
-    const { min, max } = carrier.aabb;
+    const fixed = carrier.originY + soupSurfaceY(worldX - carrier.originX, worldZ - carrier.originZ, carrier);
+    return carrier.lifts ? Math.max(fixed, sampleCarrierLiftY(worldX, worldZ, carrier)) : fixed;
+}
+
+/** Highest surface of a soup at (lx, lz) in its own frame, or {@link NO_SURFACE_Y}. */
+function soupSurfaceY(lx: number, lz: number, soup: CarrierSoup): number {
+    const { min, max } = soup.aabb;
     if (lx < min[0] || lx > max[0] || lz < min[2] || lz > max[2]) {
         return NO_SURFACE_Y;
     }
-    const tris = carrier.triangles;
+    const tris = soup.triangles;
     let bestY = -Infinity;
     for (let i = 0; i + 8 < tris.length; i += 9) {
         const ax = tris[i], ay = tris[i + 1], az = tris[i + 2];
@@ -232,10 +311,7 @@ export function sampleCarrierMeshSurfaceY(
             bestY = y;
         }
     }
-    if (bestY === -Infinity) {
-        return NO_SURFACE_Y;
-    }
-    return carrier.originY + bestY;
+    return bestY;
 }
 
 /** Highest carrier-mesh surface among colliders, or 0. */

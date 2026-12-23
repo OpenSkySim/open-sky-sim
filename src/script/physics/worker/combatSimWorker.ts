@@ -71,6 +71,15 @@ function handleMessage(data: SimToWorkerMessage): void {
         case 'setCarrierMeshOrigins':
             sim.setCarrierMeshOrigins(data.origins);
             break;
+        case 'setCarrierLiftRises':
+            sim.setCarrierLiftRises(data.rises);
+            break;
+        case 'setAircraftOutline':
+            sim.setAircraftOutline(data.id, data.outline);
+            break;
+        case 'setCarrierBlocks':
+            sim.setCarrierBlocks(data.blocks);
+            break;
         case 'setCarrierVelocity':
             sim.setCarrierVelocity(data.velocity[0], data.velocity[1], data.velocity[2]);
             break;

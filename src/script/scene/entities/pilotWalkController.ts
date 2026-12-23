@@ -50,6 +50,18 @@ export interface WalkObstacle {
     heading: number;
     halfWidth: number;
     halfLength: number;
+    /** The height it stands at, where there are several decks: it is in the way on that one only. */
+    level?: number;
+    /** How far up from there it reaches (m), where that is known. */
+    height?: number;
+}
+
+/** An obstacle's level and a pilot's feet further apart than this (m) are on different decks. */
+const OBSTACLE_LEVEL_REACH_M = 4;
+
+/** Whether `o` stands on the deck of a pilot with feet at `y`. */
+export function obstacleOnLevel(o: WalkObstacle, y: number): boolean {
+    return o.level === undefined || Math.abs(o.level - y) <= OBSTACLE_LEVEL_REACH_M;
 }
 
 export interface WalkWorld {
@@ -180,7 +192,7 @@ export class PilotWalkController {
         const obstacles = this.world.obstacles;
         if (obstacles) {
             for (let i = 0; i < obstacles.length; i++) {
-                if (insideObstacle(obstacles[i], x, z, WALK_BODY_RADIUS_M)
+                if (obstacleOnLevel(obstacles[i], this.y) && insideObstacle(obstacles[i], x, z, WALK_BODY_RADIUS_M)
                     && !insideObstacle(obstacles[i], this.x, this.z, WALK_BODY_RADIUS_M)) {
                     // Entering. (Already inside, e.g. placed there, any move is allowed, so it can get out.)
                     return false;

@@ -23,6 +23,12 @@ const FLOOR_MIN_NORMAL_Y = 0.7;
 /** Clear height a pilot needs over a floor to stand on it (m). */
 export const WALK_HEADROOM_M = 1.8;
 /**
+ * A foot bridges a crack this far from a floor's edge (m): the slot between
+ * the deck and a lift platform (10 cm on the Kuznetsov) is stepped over.
+ */
+const FOOT_BRIDGE_M = 0.15;
+const FOOT_BRIDGE_DIRS: readonly (readonly [number, number])[] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+/**
  * Only faces this near level (|normal.y|, ~25°) count as a ceiling for that
  * headroom: the curved head of a round door, steeper towards its sides, is
  * the doorway's side, not a ceiling to stop a pilot walking a little off centre.
@@ -124,16 +130,29 @@ export class CarrierWalkSurface {
      */
     floorAt(x: number, z: number, fromY: number, headroom = true): number {
         const limit = fromY + WALK_MAX_STEP_UP_M + 0.01;
-        let best = this.highestFloor(x, z, limit);
-        for (const { surface, offset: o } of this.parts) {
-            const y = surface.highestFloor(x - o.x, z - o.z, limit - o.y) + o.y;
-            if (!(y <= best)) best = Number.isFinite(y) ? y : best;
+        let best = this.highestFloorNow(x, z, limit);
+        // Over a crack (nothing there, or a drop too deep to step back up): the floor beside it.
+        if (Number.isFinite(fromY) && !(best >= fromY - WALK_MAX_STEP_UP_M)) {
+            for (const [dx, dz] of FOOT_BRIDGE_DIRS) {
+                const y = this.highestFloorNow(x + dx * FOOT_BRIDGE_M, z + dz * FOOT_BRIDGE_M, limit);
+                if (y >= fromY - WALK_MAX_STEP_UP_M && !(y <= best)) best = y;
+            }
         }
         if (!Number.isFinite(best) || !headroom) return best;
         // Room overhead: no level face just above it.
         if (this.levelBetween(x, z, best + 0.05, best + WALK_HEADROOM_M)) return NaN;
         for (const { surface, offset: o } of this.parts) {
             if (surface.levelBetween(x - o.x, z - o.z, best + 0.05 - o.y, best + WALK_HEADROOM_M - o.y)) return NaN;
+        }
+        return best;
+    }
+
+    /** The highest flat face over (x, z) at or under `limit`, moving parts where they are now; NaN if none. */
+    private highestFloorNow(x: number, z: number, limit: number): number {
+        let best = this.highestFloor(x, z, limit);
+        for (const { surface, offset: o } of this.parts) {
+            const y = surface.highestFloor(x - o.x, z - o.z, limit - o.y) + o.y;
+            if (Number.isFinite(y) && !(y <= best)) best = y;
         }
         return best;
     }
