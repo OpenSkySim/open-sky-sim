@@ -82,6 +82,9 @@ const TERRAIN_SLACK_M = 12_000;
 
 /** View-ray samples on each side of the closest approach. */
 const VIEW_STEPS = 12;
+/** Camera heights (m) over which the globe's clouds go from the impostors' light to the sun's in space. */
+const PUFF_LIGHT_FROM_M = 100_000;
+const PUFF_LIGHT_TO_M = 250_000;
 /** Most steps through the globe's cloud layer per pixel. */
 const GLOBE_CLOUD_STEPS = 64;
 /** Samples along each sun ray. */
@@ -278,12 +281,37 @@ ${GLOBE_CLOUD_PARS}
     return vec2(enter, down > 0.0 ? down : crossing(a, b, uCloudTop, true));
   }
 
+  // globeField() broken up into the impostors' clumps by gClumps (0..1): the
+  // cloud of the nearest cell, there and as big as the layout makes it.
+  // gClumpDir: the way out from its middle, 1 long at the edge.
+  float gClumps = 0.0;
+  vec2 gClumpDir = vec2(0.0);
+  float layerField(vec3 q, vec2 cell, float hh, vec2 w, vec2 oct) {
+    float f = globeField(q, hh, w.x, oct);
+    if (gClumps <= 0.0 || w.x < 0.1) return f;
+    // Too far outside the field for a clump to reach here: most clear sky.
+    if (f + 0.35 * hh * hh < -0.25) return f;
+    vec2 away = globeClumpAway(cell);
+    gClumpDir = away / 1700.0;
+    if (dot(gClumpDir, gClumpDir) > 1.2) return mix(f, -0.1, gClumps);
+    // The layout reads the field at the cloud's middle, 600 m over the base.
+    vec3 middle = q - ecefOf(toSphere(vec3(away.x, 0.0, away.y)))
+      + normalize(q) * (600.0 - hh * w.y * (uCloudTop - uCloudBase));
+    float margin = globeField(middle, 0.0, w.x, vec2(1.0));
+    if (margin <= 0.0) return mix(f, -0.1, gClumps);
+    float grow = min(1.0, margin / 0.12);
+    gClumpDir = away / ((700.0 + 1100.0 * grow) * (0.7 + 0.3 * w.y) * 1.1);
+    float up = hh / (0.35 + 0.65 * grow);
+    float ragged = 0.9 * (cloudNoise3(q * (1.0 / 450.0)) - 0.5);
+    return mix(f, 0.16 * (1.0 + ragged - dot(gClumpDir, gClumpDir) - 0.8 * up * up), gClumps);
+  }
+
   // The globe's clouds along a ray's stretch in the layer: a few steps
   // through the scene clouds' own large shape, so they have height, sides
   // and parallax. As many steps as the stretch has pixels' worth of cloud:
   // from far out, where a cloud is a few pixels, one or two. Returns the
   // opacity, and the scene-lit colour, sun facing and distance of the hit.
-  float globeClouds(vec3 o, vec3 d, vec3 sun, vec2 range, float pixel, float cosTheta,
+  float globeClouds(vec3 o, vec3 d, vec3 sun, vec2 range, float pixel, float cosTheta, vec3 dir,
       out vec3 own, out float facing, out float tHit) {
     own = vec3(0.0);
     facing = 0.5;
@@ -297,6 +325,8 @@ ${GLOBE_CLOUD_PARS}
     oct.y *= 1.0 - smoothstep(20000.0, 50000.0, range.x) * (1.0 - smoothstep(25000.0, 45000.0, uCamHeight));
     float steps = clamp(ceil(span / max(700.0, fw * 3.0)), 1.0, ${GLOBE_CLOUD_STEPS.toFixed(1)});
     float dt = span / steps;
+    // Clumps finer than a few pixels are left to their mean cover.
+    gClumps = uCloudPuffs * (1.0 - smoothstep(500.0, 1500.0, fw));
     vec3 ecefO = ecefOf(o) + uCloudDrift;
     vec3 ecefD = ecefOf(d);
     float best = -1e3, bestCov = 0.0, bestTop = 1.0, prev = -1e3;
@@ -315,7 +345,7 @@ ${GLOBE_CLOUD_PARS}
         tWeather = t;
       }
       float h = clamp((length(o + d * t) - A - uCloudBase) / depth, 0.0, 1.0);
-      float f = globeField(q, h / w.y, w.x, oct);
+      float f = layerField(q, uCloudCamCell + dir.xz * t, h / w.y, w, oct);
       if (f > best) {
         best = f;
         bestCov = w.x;
@@ -331,7 +361,7 @@ ${GLOBE_CLOUD_PARS}
           for (int k = 0; k < 3; k++) {
             float m = mix(lo, hi, clamp(fLo / (fLo - fHi), 0.15, 0.85));
             float hm = clamp((length(o + d * m) - A - uCloudBase) / depth, 0.0, 1.0);
-            float fm = globeField(ecefO + ecefD * m, hm / w.y, w.x, oct);
+            float fm = layerField(ecefO + ecefD * m, uCloudCamCell + dir.xz * m, hm / w.y, w, oct);
             if (fm > 0.0) { hi = m; fHi = fm; } else { lo = m; fLo = fm; }
           }
           tHit = mix(lo, hi, clamp(fLo / (fLo - fHi), 0.0, 1.0));
@@ -342,6 +372,7 @@ ${GLOBE_CLOUD_PARS}
       tPrev = t;
     }
     float alpha = globeOpacity(best, bestCov, oct);
+    alpha *= mix(1.0, 0.7, uCloudPuffs - gClumps);
     if (alpha <= 0.0) return 0.0;
     vec3 q = ecefO + ecefD * tHit;
     float bestH = clamp((length(o + d * tHit) - A - uCloudBase) / depth, 0.0, 1.0);
@@ -358,6 +389,16 @@ ${GLOBE_CLOUD_PARS}
     vec3 ambient = mix(uCloudAmbientBase, uCloudAmbientTop, smoothstep(0.0, 0.7, bestH));
     own = 0.85 * (uCloudSun * 0.5 * phase * max(uSun.y + 0.1, 0.0) + ambient)
       * globeSurface(facing) * globeColumnShade((1.0 - min(hh, 1.0)) * bestTop * depth);
+    if (gClumps > 0.0) {
+      // The impostors' own light, on the clump as one round puff.
+      layerField(q, uCloudCamCell + dir.xz * tHit, hh, vec2(bestCov, bestTop), oct);
+      vec2 away = gClumpDir;
+      vec3 n = normalize(vec3(away.x, 0.35 + hh, away.y));
+      float lambert = clamp(dot(n, uSun) * 0.6 + 0.4, 0.0, 1.0);
+      vec3 puffLit = mix(uCloudAmbientTop * 1.08, uCloudSun * 0.8 + uCloudAmbientTop * 0.45, lambert) * 0.95;
+      own = mix(own, puffLit, gClumps);
+      facing = mix(facing, lambert, gClumps);
+    }
     own = min(own, vec3(1.2));
     return alpha;
   }
@@ -441,13 +482,25 @@ ${GLOBE_CLOUD_PARS}
     // Pixel height in tangent units: the inverse projection's [1][1] is the
     // tangent of half this draw's vertical extent.
     float pixel = 2.0 * uProjInv[1][1] / uViewport.w;
+    // An impostor cloud of the scene in this pixel: its depth lies at cloud
+    // height, where the cloud field has a cloud (a mountain that high mostly
+    // has not). The map must not be painted over it.
+    bool puff = false;
+    if (uCloudPuffs > 0.5 && cloudOn > 0.0 && terrain && terrainT < uCloudHandover.y) {
+      vec3 at = o + d * terrainT;
+      float h = length(at) - A;
+      if (h > uCloudBase - 100.0 && h < uCloudTop + 1500.0) {
+        vec3 q = ecefOf(at) + uCloudDrift;
+        puff = globeField(q, 0.0, globeWeather(q).x, vec2(1.0)) > -0.3;
+      }
+    }
     // The stretch of the ray inside the cloud layer the globe draws: none
     // nearer than the scene's own clouds reach, or behind the scene.
     vec2 cloudRange = vec2(0.0);
     if (cloudOn > 0.0) {
       cloudRange = cloudSpan(a, b);
       cloudRange.x = max(cloudRange.x, uCloudHandover.x);
-      if (terrain && uGlobe < 1.0 && abs(length(o + d * terrainT) - A) <= TERRAIN_SLACK) {
+      if (puff || terrain && uGlobe < 1.0 && abs(length(o + d * terrainT) - A) <= TERRAIN_SLACK) {
         cloudRange.y = min(cloudRange.y, terrainT);
       } else if (discGround > 0.0 && b < 0.0) {
         cloudRange.y = min(cloudRange.y, cGround / (-b + sqrt(discGround)));
@@ -491,7 +544,7 @@ ${GLOBE_CLOUD_PARS}
       // from far enough out those are all there is. Once the map has fully
       // taken over, the air is marched to the ellipsoid too.
       vec3 th = o + d * terrainT;
-      if (uGlobe >= 1.0 || abs(length(th) - A) > TERRAIN_SLACK) {
+      if (!puff && (uGlobe >= 1.0 || abs(length(th) - A) > TERRAIN_SLACK)) {
         terrain = false;
       }
     }
@@ -608,7 +661,7 @@ ${GLOBE_CLOUD_PARS}
     if (cloudOn > 0.0 && uCloudShadow > 0.5 && (terrain || fallback)) {
       vec3 hit = o + d * tEnd;
       float mu = dot(normalize(hit), sun);
-      float there = smoothstep(uCloudHandover.x, mix(uCloudHandover.x, uCloudHandover.y, 0.5), tEnd);
+      float there = smoothstep(uCloudShadowHandover.x, mix(uCloudShadowHandover.x, uCloudShadowHandover.y, 0.5), tEnd);
       float hMid = mix(uCloudBase, uCloudTop, 0.2);
       if (mu > 0.0 && there > 0.0 && length(hit) - A < uCloudBase) {
         groundShadow = globeCloudAlpha(ecefOf(hit + sun * (hMid / max(mu, 0.1))), tEnd * pixel) * 0.7 * cloudOn * there;
@@ -667,6 +720,7 @@ ${GLOBE_CLOUD_PARS}
         globe = max(max(uGlobe, land * (1.0 - water * (1.0 - uLowFill * fill))), beyondMap);
       }
     }
+    if (puff) globe = 0.0;
     if (uMapMode > 0.5) {
       // Premultiplied: the map where nothing was baked, see-through elsewhere.
       float g = fallback ? 1.0 : (terrain ? fill : 0.0);
@@ -686,7 +740,7 @@ ${GLOBE_CLOUD_PARS}
     if (cloudRange.y > cloudRange.x) {
       vec3 own;
       float facing, tc;
-      float cloudA = globeClouds(o, d, sun, cloudRange, pixel, dot(normalize(d), sun), own, facing, tc);
+      float cloudA = globeClouds(o, d, sun, cloudRange, pixel, dot(normalize(d), sun), dir, own, facing, tc);
       cloudA *= cloudOn * smoothstep(uCloudHandover.x, mix(uCloudHandover.x, uCloudHandover.y, 0.5), tc);
       if (cloudA > 0.0) {
         // Low down lit and hazed as the scene's clouds, seen through what air
@@ -696,14 +750,16 @@ ${GLOBE_CLOUD_PARS}
         float mean = dot(transmittance, vec3(1.0 / 3.0)) * mix(0.06, 1.0, smoothstep(-0.08, 0.18, muc));
         vec3 air = 1.0 - exp(-emission * uExposure);
         vec3 cloudColour = applyHaze(own, dir * tc, 0.0) * mix(1.0, mean, uWeight) + air * uWeight;
-        if (uWeight > 0.0) {
+        // Beside impostors the layer keeps their light until they are gone.
+        float space = uWeight * (uCloudPuffs > 0.5 ? smoothstep(${PUFF_LIGHT_FROM_M.toFixed(1)}, ${PUFF_LIGHT_TO_M.toFixed(1)}, uCamHeight) : 1.0);
+        if (space > 0.0) {
           // Lower tops lie in the shade of taller ones, as in the scene's light.
           float relief = mix(0.75, 1.0, smoothstep(0.0, 0.7, (length(pc) - A - uCloudBase) / (uCloudTop - uCloudBase)));
           vec3 sunTc = exp(-sunDepth(pc, sun));
           // Half the low sun's tint: the scene's clouds stay nearly white.
           sunTc = mix(vec3(dot(sunTc, vec3(0.3, 0.55, 0.15))), sunTc, 0.5);
           vec3 lit = 0.5 * globeSurface(facing) * relief * (sunTc * max(0.0, muc) * (3.0 / PI) + 0.03);
-          cloudColour = mix(cloudColour, 1.0 - exp(-(emission + transmittance * lit) * uExposure), uWeight);
+          cloudColour = mix(cloudColour, 1.0 - exp(-(emission + transmittance * lit) * uExposure), space);
         }
         // Premultiplied "over".
         gl_FragColor = mix(gl_FragColor, vec4(cloudColour, 1.0), cloudA);

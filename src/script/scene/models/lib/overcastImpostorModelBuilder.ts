@@ -3,7 +3,7 @@ import { CloudSettings } from '../../../config/cloudSettings';
 import { WGS84_A } from '../../../terrain/geodesy';
 import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
 import { Model, ModelLibBuilder } from '../models';
-import { COLUMN_SHADE_FLOOR, COLUMN_SHADE_FROM_M, COLUMN_SHADE_LENGTH_M, OVERCAST_UNIFORMS, TYPE_MIN_TOP, cloudShape, cloudWeather, ecefOfScene } from './overcastModelBuilder';
+import { COLUMN_SHADE_FLOOR, COLUMN_SHADE_FROM_M, COLUMN_SHADE_LENGTH_M, OVERCAST_UNIFORMS, IMPOSTOR_CELL_M, TYPE_MIN_TOP, cloudShape, cloudWeather, ecefOfScene } from './overcastModelBuilder';
 
 /**
  * The cloud lab's impostor clouds (style D) and their fluff, which style C can
@@ -22,7 +22,6 @@ import { COLUMN_SHADE_FLOOR, COLUMN_SHADE_FROM_M, COLUMN_SHADE_LENGTH_M, OVERCAS
  * and lets them drop with the earth's curvature, as heightOf() does.
  */
 
-const IMPOSTOR_CELL_M = 3000;
 const IMPOSTOR_RANGE_M = 168000;
 /** The layout is rebuilt once the camera has moved this far in cloud space (m). */
 const RELAYOUT_M = 10000;

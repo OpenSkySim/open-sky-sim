@@ -4,6 +4,7 @@ import { EnuBasis, WGS84_A } from '../../../terrain/geodesy';
 import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
 import { Model, ModelLibBuilder } from '../models';
 import { updateUniforms } from '../../utils';
+import { makeCloudBlur } from './cloudBlur';
 
 /**
  * A heavy overcast: a volumetric cloud layer ray-marched over the finished
@@ -84,6 +85,8 @@ const SHADOW_FLOOR = 0.3;
 const FAR_LIGHT_M = 20000;
 /** No march past this distance (m); the far deck is faded into the haze colour. */
 const MAX_DISTANCE_M = 160_000;
+/** Cell (m) holding one impostor cloud at most; the globe's layer draws its clumps on the same cells. */
+export const IMPOSTOR_CELL_M = 3000;
 
 /** Noise lattice cells across the tiling texture, per axis. */
 const NOISE_CELLS = 16;
@@ -119,6 +122,8 @@ const COMMON_PARS = `
   // layer: that one fades in over the first half, these out over the second,
   // so there is no thin ring between them. Huge: no handover by distance.
   uniform vec2 uHandover;
+  // The same for the shadow on the ground.
+  uniform vec2 uShadowHandover;
   uniform vec3 uAnchor;
   // Scene to planet (ECEF) frame: the cloud field is tied to the planet, so
   // the clouds round the camera and those seen from orbit are one field.
@@ -524,6 +529,7 @@ export const OVERCAST_UNIFORMS = {
     uCamPos: { value: new THREE.Vector3() },
     uAnchor: { value: new THREE.Vector3() },
     uHandover: { value: new THREE.Vector2(1e9, 2e9) },
+    uShadowHandover: { value: new THREE.Vector2(1e9, 2e9) },
     uEcefOrigin: { value: new THREE.Vector3() },
     uEcefRot: { value: new THREE.Matrix3() },
     uDrift: { value: new THREE.Vector3() },
@@ -684,6 +690,11 @@ export const GLOBE_CLOUD_UNIFORMS = {
     uCloudShadow: { value: 1 },
     /** The scene clouds' own light and handover distances: the same uniform objects. */
     uCloudHandover: OVERCAST_UNIFORMS.uHandover,
+    uCloudShadowHandover: OVERCAST_UNIFORMS.uShadowHandover,
+    /** Whether the scene's clouds are impostors: they are in the depth buffer. */
+    uCloudPuffs: { value: 0 },
+    /** The camera in the impostor layout's frame (cloud space x, z). */
+    uCloudCamCell: { value: new THREE.Vector2() },
     uCloudSun: OVERCAST_UNIFORMS.uSunColour,
     uCloudAmbientTop: OVERCAST_UNIFORMS.uAmbientTop,
     uCloudAmbientBase: OVERCAST_UNIFORMS.uAmbientBase,
@@ -699,6 +710,9 @@ export const GLOBE_CLOUD_PARS = `
   uniform float uCloudOn;
   uniform float uCloudShadow;
   uniform vec2 uCloudHandover;
+  uniform vec2 uCloudShadowHandover;
+  uniform float uCloudPuffs;
+  uniform vec2 uCloudCamCell;
   uniform vec3 uCloudSun;
   uniform vec3 uCloudAmbientTop;
   uniform vec3 uCloudAmbientBase;
@@ -750,6 +764,31 @@ export const GLOBE_CLOUD_PARS = `
     return globeOpacity(globeField(q, 0.2, w.x, oct), w.x, oct);
   }
 
+  // The impostor layout's random numbers (rand() in overcastImpostorModelBuilder).
+  uint clumpNext(inout uint s) {
+    s = (s ^ (s >> 15)) * 0x2c1b3c6du + 0x6d2b79f5u;
+    s ^= s >> 13;
+    return (s * 0x297a2d39u) ^ (s >> 16);
+  }
+
+  // The way to cloud-space c (m) from the middle of the nearest impostor
+  // cell's cloud, as the layout places them, one per cell.
+  vec2 globeClumpAway(vec2 c) {
+    ivec2 cell = ivec2(floor(c / ${IMPOSTOR_CELL_M.toFixed(1)} + 0.5));
+    vec2 nearest = vec2(1e6);
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        ivec2 at = cell + ivec2(i, j);
+        uint s = (uint(at.x) * 73856093u) ^ (uint(at.y) * 19349663u);
+        float rx = float(clumpNext(s)) / 4294967296.0;
+        float rz = float(clumpNext(s)) / 4294967296.0;
+        vec2 away = c - (vec2(at) + vec2(rx, rz) - 0.5) * ${IMPOSTOR_CELL_M.toFixed(1)};
+        if (dot(away, away) < dot(nearest, nearest)) nearest = away;
+      }
+    }
+    return nearest;
+  }
+
   float globeColumnShade(float aboveM) {
     return clamp(exp(-max(aboveM - ${COLUMN_SHADE_FROM_M.toFixed(1)}, 0.0) / ${COLUMN_SHADE_LENGTH_M.toFixed(1)}), ${COLUMN_SHADE_FLOOR.toFixed(2)}, 1.0);
   }
@@ -765,13 +804,18 @@ const HANDOVER_FAR_M = 160_000;
 
 /**
  * Where the scene's clouds hand over to the globe's layer for a camera
- * `altitudeM` up, as uHandover: the distance shrinks on the climb, so they go
- * from the far ones to the near. Returns whether any scene cloud is still in
- * reach (their tops are at `topM`).
+ * `altitudeM` up, as uHandover. The volumetric clouds' distance shrinks on
+ * the climb, so they go from the far ones to the near. The impostors keep
+ * theirs: next to a smooth cloud a puff only passes unnoticed where it is a
+ * few pixels wide, and from high enough up that is all of them. The ground
+ * shadows change hands at the shrinking distance in both. Returns whether any
+ * scene cloud is still in reach (their tops are at `topM`).
  */
-export function cloudHandover(altitudeM: number, topM: number, out: THREE.Vector2): boolean {
-    const end = HANDOVER_FAR_M + (20_000 - HANDOVER_FAR_M) * smoothJs(15_000, 35_000, altitudeM);
+export function cloudHandover(altitudeM: number, topM: number, impostors: boolean, out: THREE.Vector2, shadow: THREE.Vector2): boolean {
+    const near = HANDOVER_FAR_M + (20_000 - HANDOVER_FAR_M) * smoothJs(15_000, 35_000, altitudeM);
+    const end = impostors ? HANDOVER_FAR_M : near;
     out.set(end * 0.8, end);
+    shadow.set(near * 0.8, near);
     return altitudeM - topM < end;
 }
 
@@ -1070,7 +1114,7 @@ ${COMMON_PARS}
         } else {
           // Past the handover the globe's layer shades the ground, and has
           // drawn its clouds over it already: no shadow on those.
-          float there = smoothstep(uHandover.x, mix(uHandover.x, uHandover.y, 0.5), sceneT);
+          float there = smoothstep(uShadowHandover.x, mix(uShadowHandover.x, uShadowHandover.y, 0.5), sceneT);
           s = there < 1.0 ? mix(deckShadow(hit), 1.0, there) : 1.0;
         }
       }
@@ -1366,7 +1410,7 @@ export class OvercastModelLibBuilder implements ModelLibBuilder {
         // Over the shell: the deck hides what lies behind it.
         mesh.renderOrder = 10;
         return {
-            lod: [{ flats: [], volumes: [mesh] }],
+            lod: [{ flats: [], volumes: [mesh, makeCloudBlur(geometry, VERTEX_PROGRAM, OVERCAST_UNIFORMS, WGS84_A)] }],
             animations: [],
             maxSize: 2,
             center: new THREE.Vector3(),

@@ -30,6 +30,7 @@ import { fitToGamut, GLARE_CLOUD_T, makeSkyPainter, paintSkyDome, SkyDome, skyDo
 import { paintSunBloom } from '../scene/models/lib/sunModelBuilder';
 import { CloudSettings } from '../config/cloudSettings';
 import { setCloudsSoft } from '../scene/models/lib/softClouds';
+import { CLOUD_BLUR } from '../scene/models/lib/cloudBlur';
 import { IMPOSTOR_UNIFORMS, impostorStats, setImpostorBlur, updateImpostorLayout } from '../scene/models/lib/overcastImpostorModelBuilder';
 import { GLOBE_CLOUD_UNIFORMS, cloudHandover, ecefOfScene, setOvercastFrame, OVERCAST_SCALE, OVERCAST_TEMPORAL, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
 import { ATMOSPHERE_SHELL_UNIFORMS, SHELL_MAX_AREAS, bakedInsideRadiusM } from '../scene/models/lib/atmosphereShellModelBuilder';
@@ -4493,6 +4494,8 @@ export class Game {
         u.uSunColour.value.set(l(0) * 1.1, l(1) * 1.05, l(2) * 0.95);
         u.uAmbientTop.value.set(l(0) * 0.45, l(1) * 0.5, l(2) * 0.6);
         u.uAmbientBase.value.set(l(0) * 0.26, l(1) * 0.28, l(2) * 0.32);
+        const cam = this.playerCamera.main.position, at = u.uAnchor.value;
+        g.uCloudCamCell.value.set(cam.x - at.x + u.uDrift.value.x, cam.z - at.z + u.uDrift.value.z);
         // The scene drift, turned into the planet's frame.
         setOvercastFrame(this.planetTerrain.basis);
         const dr = OVERCAST_UNIFORMS.uDrift.value;
@@ -4517,15 +4520,18 @@ export class Game {
         // C and D hand over to the globe's cloud layer by distance, A and B by
         // altitude; the scene's clouds stop once none is in reach.
         const clouds = this.configService.clouds.getActive();
-        const handover = OVERCAST_UNIFORMS.uHandover.value;
+        const handover = OVERCAST_UNIFORMS.uHandover.value, shadow = OVERCAST_UNIFORMS.uShadowHandover.value;
+        GLOBE_CLOUD_UNIFORMS.uCloudPuffs.value = clouds.mode === 'D' ? 1 : 0;
         let sceneClouds = altitude < OVERCAST_HANDOVER_M;
         GLOBE_CLOUD_UNIFORMS.uCloudOn.value = 1;
         if (showcase) {
             handover.set(1e9, 2e9);
+            shadow.set(1e9, 2e9);
         } else if (clouds.mode === 'C' || clouds.mode === 'D') {
-            sceneClouds = cloudHandover(altitude, clouds.top, handover);
+            sceneClouds = cloudHandover(altitude, clouds.top, clouds.mode === 'D', handover, shadow);
         } else {
             handover.set(0, 1);
+            shadow.set(0, 1);
             GLOBE_CLOUD_UNIFORMS.uCloudOn.value = THREE.MathUtils.smoothstep(altitude, 20_000, OVERCAST_HANDOVER_M);
         }
         if (this.cloudField) {
@@ -10094,6 +10100,7 @@ export class Game {
             this.configService.overcastQuality.setActive(quality);
         };
         (globalThis as Record<string, unknown>).__impostors = impostorStats;
+        (globalThis as Record<string, unknown>).__cloudBlur = CLOUD_BLUR;
         // Free camera straight up or down to a height (m), for looking at the clouds' levels of detail.
         (globalThis as Record<string, unknown>).__cloudCam = (y: number, heading: number, pitch: number) => {
             this.setFreeCameraView();
