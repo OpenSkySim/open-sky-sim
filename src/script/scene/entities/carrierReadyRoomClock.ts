@@ -4,7 +4,7 @@
  * (tools/build_kuz_ready_room.py: CLOCK_X, CLOCK_Y, CLOCK_R); only the hands
  * are drawn here, in carrier-local metres, riding with the deck entity.
  */
-import { perCarrier } from '../../state/activeCarrier';
+import { READY_ROOM_SHIFT } from './carrierDeckLayout';
 import * as THREE from 'three';
 import { PaletteCategory } from '../../config/palettes/palette';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../materials/materials';
@@ -14,11 +14,7 @@ import { updateUniforms } from '../utils';
  * The face's centre, on the forward wall facing aft (+z) into the room: the
  * builder's CLOCK_X, CLOCK_Y and the face's z (ROOM_Z_FWD + 0.04).
  */
-export const READY_ROOM_CLOCK = perCarrier({
-    kuznetsov: new THREE.Vector3(24.4, 9.85, 7.84),
-    // tools/build_ulyanovsk.py CLOCK_X, CLOCK_Z, -ROOM_Y[1] + 0.04.
-    ulyanovsk: new THREE.Vector3(23.1, 10.45, 10.04),
-});
+export const READY_ROOM_CLOCK = new THREE.Vector3(24.4 + READY_ROOM_SHIFT.x, 9.85, 7.84 + READY_ROOM_SHIFT.z);
 /** Hand lengths and widths (m): the face's radius is 0.18. */
 const HOUR_HAND = { length: 0.1, tail: 0.02, width: 0.016 };
 const MINUTE_HAND = { length: 0.155, tail: 0.025, width: 0.01 };

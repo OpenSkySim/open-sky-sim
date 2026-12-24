@@ -8831,8 +8831,8 @@ export class Game {
         controller.place(s.x, s.z, s.heading, s.y);
         this.beginOnFoot({
             controller, frame, obstacle, obstacles,
-            hint: 'Your aircraft is on deck at the ski-jump: through the starboard door, up the stair, '
-                + 'out of the island. W A S D: walk, C at its cockpit: board',
+            hint: 'Your aircraft is on deck at the ski-jump: to starboard and through the aft door, up the stair, '
+                + 'out at the island\'s stern. W A S D: walk, C at its cockpit: board',
         });
     }
 

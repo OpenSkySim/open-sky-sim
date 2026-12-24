@@ -1,8 +1,8 @@
-import { perCarrier } from '../../state/activeCarrier';
+import { READY_ROOM_SHIFT } from './carrierDeckLayout';
 import { CrewSpot } from './pilotCrew';
 
 /**
- * The seats a pilot on foot can take aboard the Kuznetsov: the ready room's
+ * The seats a pilot on foot can take aboard a carrier: the ready room's
  * briefing chairs (tools/build_kuz_ready_room.py: five rows of four, facing
  * forward to the board, seats 0.52 m up). Carrier-local, as CrewSpot: each
  * where the seated figure's origin goes (under its hips, on the floor) and
@@ -10,12 +10,8 @@ import { CrewSpot } from './pilotCrew';
  */
 const READY_ROOM_FLOOR_Y = 8;
 const READY_ROOM_FWD_Z = 7.8;
-/** On the Ulyanovsk: four rows of four (tools/build_ulyanovsk.py CHAIR_ROWS_Y, CHAIR_COLUMNS_X). */
-const CHAIR_ROWS_Z = perCarrier({
-    kuznetsov: [2.6, 3.8, 5.0, 6.2, 7.4].map(dz => READY_ROOM_FWD_Z + dz),
-    ulyanovsk: [13.0, 14.2, 15.4, 16.6],
-});
-const CHAIR_COLUMNS_X = perCarrier({ kuznetsov: [26.1, 27.1, 28.1, 29.1], ulyanovsk: [20.9, 21.9, 22.9, 23.9] });
+const CHAIR_ROWS_Z = [2.6, 3.8, 5.0, 6.2, 7.4].map(dz => READY_ROOM_FWD_Z + dz + READY_ROOM_SHIFT.z);
+const CHAIR_COLUMNS_X = [26.1, 27.1, 28.1, 29.1].map(x => x + READY_ROOM_SHIFT.x);
 /**
  * How far behind a chair's middle the hips go (m): sat right back, the seat
  * of the suit against the chair's back (0.2 m behind the middle at the

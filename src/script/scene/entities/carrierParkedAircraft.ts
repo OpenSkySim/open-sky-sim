@@ -24,6 +24,7 @@ import { Scene, SceneLayers } from '../scene';
 import { FlyableAircraftDef } from './aircraftDef';
 import { SHADOW_SURFACE_EPSILON_M } from './aircraftShadow';
 import { ArrestorCarrierPose } from './arrestorCables';
+import { READY_ROOM_SHIFT } from './carrierDeckLayout';
 import { bakeCollisionMeshFromModel } from './carrierDeck';
 import { poseSurface, SurfaceHinge } from './wingSweep';
 import type { ChaseTarget } from '../../state/cameraUpdaters/aiExteriorCameraUpdater';
@@ -166,8 +167,8 @@ const KUZ_BELOW_DECK_Y = 12.5;
 /** The island's base, inboard to outboard wall, and the vestibule's ceiling. */
 const KUZ_ISLAND_BASE = perCarrier({
     kuznetsov: { x0: 25.95, x1: 33.95, z0: -24.6, z1: 38.7, ceilingY: 16.79 },
-    // The Ulyanovsk's trunk head and corridor out (tools/build_ulyanovsk.py).
-    ulyanovsk: { x0: 22.6, x1: 28.05, z0: 10.0, z1: 19.9, ceilingY: 16.1 },
+    // The Ulyanovsk's trunk head and the way out at the island's stern (tools/build_ulyanovsk.py build_stern_lobby).
+    ulyanovsk: { x0: 28.55, x1: 30.15, z0: 31.65, z1: 42.6, ceilingY: 16.35 },
 });
 
 /**
@@ -208,8 +209,8 @@ const KUZ_PORT_LIFT_RECESS = perCarrier<{ z0: number; z1: number; wallX: number;
 /** In the ready room, behind the chairs by the door aisle, turned to the door out to the hangar. */
 export const KUZ_READY_ROOM_START = perCarrier({
     kuznetsov: { x: 25.4, y: 8.0, z: 16.6, heading: Math.atan2(-1.45, -5.6) },
-    // The Ulyanovsk: behind the chairs, by the door to the trunk up to the deck (starboard, +x).
-    ulyanovsk: { x: 25.4, y: 8.0, z: 19.1, heading: Math.PI / 2 },
+    // The Ulyanovsk: the same spot, turned to starboard, towards the aft door and the stair up to the deck.
+    ulyanovsk: { x: 25.4 + READY_ROOM_SHIFT.x, y: 8.0, z: 16.6 + READY_ROOM_SHIFT.z, heading: Math.PI / 2 },
 });
 
 /**

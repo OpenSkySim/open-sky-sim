@@ -26,6 +26,13 @@ export const KUZ_BOW_Z = perCarrier({ kuznetsov: -177.88, ulyanovsk: -162.6 });
 /** Nominal deck height over the landing area, carrier-local Y. */
 export const KUZ_DECK_Y = perCarrier({ kuznetsov: 13.55, ulyanovsk: 13.5 });
 
+/**
+ * Where the ready room is, carrier-local, from the Kuznetsov's place for it
+ * (tools/build_kuz_ready_room.py): the Ulyanovsk has the same room, moved in
+ * under her island (tools/build_ulyanovsk.py READY_ROOM_SHIFT).
+ */
+export const READY_ROOM_SHIFT = perCarrier({ kuznetsov: { x: 0, z: 0 }, ulyanovsk: { x: -1.05, z: 13.5 } });
+
 /** Angled deck: degrees to port of the ship's centreline. */
 export const ANGLED_DECK_DEG = perCarrier({ kuznetsov: 7, ulyanovsk: 9.67 });
 const A = (ANGLED_DECK_DEG * Math.PI) / 180;
