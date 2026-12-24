@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
-import { TileView, nearDistanceInTile, offScreen, skipHiddenMatricesUnder, skipMatrixWhileHidden, sphereInTile } from './tileFrameBounds';
+import { TileView, nearDistanceInTile, offScreen, sphereInTile } from './tileFrameBounds';
 
 /** A tile turned, scaled and placed as baked ones are, with one part in it. */
 function tile(x: number) {
@@ -38,24 +38,6 @@ describe('TileView', () => {
         const { group, part } = tile(0);
         const view = new TileView().set(group, sphereInTile(part, group, new THREE.Sphere()).center);
         assert.equal(view.nearM(view.sphereOf(part)), 0);
-    });
-});
-
-describe('skipMatrixWhileHidden', () => {
-    it('leaves a hidden object behind and catches it up when it shows, though nothing moved since', () => {
-        const root = new THREE.Group();
-        const part = new THREE.Mesh();
-        part.matrixAutoUpdate = false;
-        skipMatrixWhileHidden(part);
-        root.add(part);
-        part.visible = false;
-        root.position.set(5, 0, 0);
-        root.updateMatrixWorld();
-        assert.equal(part.matrixWorld.elements[12], 0);
-        root.updateMatrixWorld();
-        part.visible = true;
-        root.updateMatrixWorld();
-        assert.equal(part.matrixWorld.elements[12], 5);
     });
 });
 
@@ -109,34 +91,5 @@ describe('offScreen', () => {
         position.setXYZ(0, inFront.x, inFront.y, inFront.z);
         position.needsUpdate = true;
         assert.ok(!offScreen(part, group, clip));
-    });
-});
-
-describe('skipHiddenMatricesUnder', () => {
-    function tree() {
-        const root = new THREE.Group();
-        const { group, part } = tile(0);
-        const leaf = new THREE.Object3D();
-        leaf.position.set(3, 4, 5);
-        part.add(leaf);
-        root.add(group);
-        return { root, group, part, leaf };
-    }
-
-    it('puts shown objects where three would, and hidden ones once shown again', () => {
-        const ours = tree(), plain = tree();
-        skipHiddenMatricesUnder(ours.root);
-        const same = (what: string) => (['root', 'group', 'part', 'leaf'] as const).forEach(k =>
-            assert.deepEqual(ours[k].matrixWorld.elements, plain[k].matrixWorld.elements, `${what}: ${k}`));
-        const both = (f: (t: ReturnType<typeof tree>) => void) => [ours, plain].forEach(t => { f(t); t.root.updateMatrixWorld(); });
-        both(() => { });
-        same('at first');
-        const before = ours.leaf.matrixWorld.clone();
-        both(t => { t.part.visible = false; t.root.position.x += 700; });
-        assert.deepEqual(ours.leaf.matrixWorld.elements, before.elements, 'left alone while hidden');
-        both(t => { t.part.visible = true; });
-        same('shown again');
-        both(t => { t.leaf.position.y += 9; });
-        same('moved alone');
     });
 });

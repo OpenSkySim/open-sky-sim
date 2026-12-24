@@ -513,12 +513,11 @@ export class BuildingMeshes {
         // Costed at each patch's centre: the shader cuts every building at its
         // own distance, and the near edge of the patch round the camera is 0 m,
         // where no floor would ever bring it inside the budget.
+        const costed = this.frame.filter(f => f.inView && f.nearM <= this.rangeM);
         const total = (px: number) => {
             let sum = 0;
-            for (const { patch, nearM, midM, inView } of this.frame) {
-                if (inView && nearM <= this.rangeM) {
-                    sum += trianglesFor(patch, px * midM * pixelAngle);
-                }
+            for (const { patch, midM } of costed) {
+                sum += trianglesFor(patch, px * midM * pixelAngle);
             }
             return sum;
         };

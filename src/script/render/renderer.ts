@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ArrayUniformCache } from './arrayUniformCache';
 import { enableTightDepth } from './tightDepth';
 import { ShaderWarmup } from './shaderWarmup';
+import { drawShownOnly } from './shownOnly';
 import { Palette, PaletteCategory, PaletteColor } from '../config/palettes/palette';
 import { SceneMaterialManager } from '../scene/materials/materials';
 import { Scene, SceneLayers } from '../scene/scene';
@@ -972,12 +973,14 @@ export class Renderer {
 
     private renderScene(scene: THREE.Object3D, cam: THREE.Camera): void {
         this.arrayUniforms.sync();
-        this.warmup.begin(scene, cam);
-        try {
-            this.renderer.render(scene, cam);
-        } finally {
-            this.warmup.end();
-        }
+        drawShownOnly(scene, () => {
+            this.warmup.begin(scene, cam);
+            try {
+                this.renderer.render(scene, cam);
+            } finally {
+                this.warmup.end();
+            }
+        });
     }
 
     /**

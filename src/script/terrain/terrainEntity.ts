@@ -101,7 +101,8 @@ import { publishTerrainStats, trackTerrainMaterial } from './debug';
 import { refreshWeldPositions } from './smoothWeld';
 import { SmoothWelder } from './smoothWelder';
 import { PtmDecoder } from './ptmDecoder';
-import { TileView, nearDistanceInTile, offScreen, skipHiddenMatricesUnder, sphereInTile } from './tileFrameBounds';
+import { listShownUnder } from '../render/shownOnly';
+import { TileView, nearDistanceInTile, offScreen, sphereInTile } from './tileFrameBounds';
 import { TREE_QUAD_HEIGHT_M } from '../scene/materials/shaders/treeBillboardVP';
 import { LeafZoomOf, leafZoomOf } from './leafZoom';
 
@@ -1000,7 +1001,7 @@ export class TerrainEntity implements Entity {
             coverOf: mesh => (mesh.userData.cover as CoverBinding | undefined)?.texture,
         });
         this.batcher.root.add(this.landBatch.root);
-        skipHiddenMatricesUnder(this.group);
+        listShownUnder(this.group);
         this.batcher.register(this.materials[TerrainTone.Water] as THREE.ShaderMaterial, 0);
         this.batcher.register(this.riverMaterial, 2);
         for (const m of [majorRoadMaterial, minorRoadMaterial, bothRoadMaterial, railMaterial]) {

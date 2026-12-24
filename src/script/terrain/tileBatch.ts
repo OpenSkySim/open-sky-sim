@@ -107,6 +107,8 @@ interface VertexBlock {
     count: number;
     /** Each source attribute's version when copied. */
     versions: Map<string, number>;
+    /** The geometry last found up to date here, its versions summed (they only go up) and the arena's attributes then. */
+    checked?: { geometry: THREE.BufferGeometry; sum: number; layout: number };
     indices: Map<THREE.BufferAttribute, IndexBlock>;
 }
 
@@ -122,6 +124,16 @@ const MATRICES_PER_ROW = MATRIX_TEXTURE_WIDTH / 4;
 
 const INITIAL_VERTICES = 1 << 16;
 const INITIAL_INDICES = 1 << 17;
+
+function versionSum(geometry: THREE.BufferGeometry): number {
+    let sum = 0;
+    for (const name in geometry.attributes) {
+        const attr = geometry.attributes[name];
+        sum += (attr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute
+            ? (attr as THREE.InterleavedBufferAttribute).data.version : (attr as THREE.BufferAttribute).version;
+    }
+    return sum;
+}
 
 /** A draw's source attribute's element count and copy. */
 function attributeSource(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): {
@@ -311,12 +323,17 @@ export class TileBatch {
     private vertexBlock(
         geometry: THREE.BufferGeometry, position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
     ): VertexBlock | undefined {
+        const known = this.blocks.get(position);
+        const sum = versionSum(geometry);
+        if (known?.checked?.geometry === geometry && known.checked.sum === sum && known.checked.layout === this.layout.size) {
+            return known;
+        }
         for (const [name, attr] of Object.entries(geometry.attributes)) {
             if (!this.layoutAccepts(name, attr)) {
                 return undefined;
             }
         }
-        let vb = this.blocks.get(position);
+        let vb = known;
         const count = position.count;
         if (vb === undefined) {
             let start = this.vertices.alloc(count);
@@ -345,6 +362,7 @@ export class TileBatch {
                 vb.versions.set(name, src.version);
             }
         }
+        vb.checked = { geometry, sum, layout: this.layout.size };
         return vb;
     }
 

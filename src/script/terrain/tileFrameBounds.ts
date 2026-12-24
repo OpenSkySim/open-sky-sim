@@ -99,67 +99,6 @@ export class TileView {
     }
 }
 
-/**
- * Leave `o` out of the frame's matrix update while it is hidden. three moves
- * hidden objects too, and the camera-relative submit moves every one of them
- * every frame; most of a forested view's tree patches are hidden at any time.
- * The skipped update is owed: the first one after `o` shows again makes it.
- * For an object nothing reads the matrixWorld of while it is hidden.
- */
-export function skipMatrixWhileHidden(o: THREE.Object3D): void {
-    o.updateMatrixWorld = updateMatrixWorldIfShown;
-}
-
-function updateMatrixWorldIfShown(this: THREE.Object3D, force?: boolean): void {
-    if (!this.visible) {
-        this.matrixWorldNeedsUpdate = true;
-        return;
-    }
-    THREE.Object3D.prototype.updateMatrixWorld.call(this, force);
-}
-
-/**
- * {@link skipMatrixWhileHidden} for everything under `root`, in one walk: over
- * Berlin two in three of the terrain's 8,000 objects are hidden, and moving
- * them was about a third of the frame's matrix work.
- */
-export function skipHiddenMatricesUnder(root: THREE.Object3D): void {
-    root.updateMatrixWorld = function (force = false) {
-        updateShown(this, force);
-    };
-}
-
-function updateShown(o: THREE.Object3D, force: boolean): void {
-    if (!o.visible) {
-        o.matrixWorldNeedsUpdate = true;
-        return;
-    }
-    if (o.matrixAutoUpdate) {
-        o.updateMatrix();
-    }
-    if (o.matrixWorldNeedsUpdate || force) {
-        if (o.matrixWorldAutoUpdate) {
-            if (o.parent === null) {
-                o.matrixWorld.copy(o.matrix);
-            } else {
-                o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix);
-            }
-        }
-        o.matrixWorldNeedsUpdate = false;
-        force = true;
-    }
-    const children = o.children;
-    for (let i = 0; i < children.length; i++) {
-        const c = children[i];
-        const own = c.updateMatrixWorld;
-        if (own === THREE.Object3D.prototype.updateMatrixWorld || own === updateMatrixWorldIfShown) {
-            updateShown(c, force);
-        } else {
-            c.updateMatrixWorld(force);
-        }
-    }
-}
-
 /** Share of the view's half-width let past its edges: a vertex is snapped by up to half a pixel. */
 const VIEW_SLACK = 1.01;
 

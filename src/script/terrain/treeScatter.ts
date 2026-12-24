@@ -33,7 +33,6 @@ import { TreeBillboardPointVertProgram } from '../scene/materials/shaders/treeBi
 import { TREE_LEAF_GAIN } from '../scene/vegetation/treeSprites';
 import { PtmTile } from './ptm';
 import { INSTANCE_FLOATS, ScatterBatch, ScatterTests, ScatterWorkerClient } from './scatterClient';
-import { skipMatrixWhileHidden } from './tileFrameBounds';
 import { EmitInstance, PatchSpec, generateInstances } from './treeGenerate';
 import {
     CLUTTER_SPACING_M2, GREEN_DENSITY_BOOST, OPEN_GROUND_CLASSES, STONE_HEIGHT_M, STONE_SCALE_JITTER, STONE_SCALE_MIN,
@@ -381,7 +380,6 @@ function pointsOver(mesh: THREE.InstancedMesh, material: THREE.Material, bounds:
     points.frustumCulled = true;
     points.matrixAutoUpdate = false;
     points.visible = false;
-    skipMatrixWhileHidden(points);
     return points;
 }
 
@@ -424,7 +422,6 @@ export function mergedTreePoints(meshes: THREE.InstancedMesh[]): THREE.Points | 
     const points = new THREE.Points(geometry, treePointsOf(parts[0])!.material);
     points.frustumCulled = true;
     points.matrixAutoUpdate = false;
-    skipMatrixWhileHidden(points);
     return points;
 }
 
@@ -552,7 +549,6 @@ class InstanceArrays {
         out.boundingSphere = bounds.clone();
         out.frustumCulled = true;
         out.matrixAutoUpdate = false;
-        skipMatrixWhileHidden(out);
         out.count = n;
         out.userData.treeTotal = n;
         if (mesh?.userData.treeOrder !== undefined) {
