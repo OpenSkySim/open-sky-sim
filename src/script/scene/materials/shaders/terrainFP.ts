@@ -1,4 +1,5 @@
 import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
+import { WANTS_TIGHT_DEPTH } from '../../../render/tightDepth';
 import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
 import { SHARED_CORNERS, SHARED_CORNERS_FACET, SHARED_CORNERS_LIGHT } from './sharedCorners';
@@ -84,6 +85,7 @@ ${SHARED_CORNERS}
 #ifndef TILE_PAGES
   varying float vFacetUp;
 #endif
+${WANTS_TIGHT_DEPTH}
 ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 ${DITHER_PARS_FRAGMENT}

@@ -1,6 +1,7 @@
 import { HAZE_PARS_VERTEX } from './haze';
+import { WANTS_TIGHT_DEPTH } from '../../../render/tightDepth';
 import { COLOUR_ADJUST_PARS } from './colourAdjust';
-import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
+import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX, TIGHT_DEPTH_VERTEX } from './logDepth';
 import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
 import { TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT } from '../../vegetation/treeSprites';
 
@@ -90,6 +91,7 @@ ${COLOUR_ADJUST_PARS}
   varying vec3 vPosition;
   varying vec3 vLeaf;
   varying vec3 vTrunk;
+${WANTS_TIGHT_DEPTH}
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
 `;
@@ -259,7 +261,11 @@ ${TREE_ATLAS_CELL}
       pos.y = floor(pos.y / pos.w * halfHeight + 0.5) / halfHeight * pos.w;
     }
     gl_Position = pos;
+    // The depth of its foot, for the whole quad; near ones span too much of theirs.
+    float footM = -(viewMatrix * worldBase).z;
+    #define TIGHT_DEPTH_FROM (footM > 100.0 ? footM : 0.0)
 ${LOG_DEPTH_VERTEX}
+${TIGHT_DEPTH_VERTEX}
   }
 `;
 
@@ -293,6 +299,9 @@ ${TREE_ATLAS_CELL}
     vPointPx = heightM * projectionMatrix[1][1] * max(halfHeight, 1.0) / max(pos.w, 1.0e-6);
     gl_PointSize = max(vPointPx, 1.0);
     gl_Position = pos;
+    // One depth for the whole sprite, so the bound is the depth itself.
+    #define TIGHT_DEPTH_FROM pos.w
 ${LOG_DEPTH_VERTEX}
+${TIGHT_DEPTH_VERTEX}
   }
 `;

@@ -1,4 +1,5 @@
 import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
+import { WANTS_TIGHT_DEPTH } from '../../../render/tightDepth';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
 import { TREE_ATLAS_CELL_UV, TREE_POINT_DOT_PX, TREE_QUAD_HEIGHT_M, TREE_QUAD_WIDTH_M } from './treeBillboardVP';
 
@@ -21,6 +22,7 @@ const TREE_FRAG_PARS = `
   uniform vec2 uAtlasGrid;
   /** Foliage brightness: the sprites' foliage averages 1 / this (see treeSprites.ts's TREE_LEAF_GAIN); 1 for stones. */
   uniform float uLeafGain;
+${WANTS_TIGHT_DEPTH}
 ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 

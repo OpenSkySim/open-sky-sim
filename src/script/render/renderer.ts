@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ArrayUniformCache } from './arrayUniformCache';
+import { enableTightDepth } from './tightDepth';
 import { ShaderWarmup } from './shaderWarmup';
 import { Palette, PaletteCategory, PaletteColor } from '../config/palettes/palette';
 import { SceneMaterialManager } from '../scene/materials/materials';
@@ -307,6 +308,9 @@ export class Renderer {
             antialias: false, reversedDepthBuffer: reversed, logarithmicDepthBuffer: !reversed,
         });
         this.reversedDepth = this.renderer.capabilities.reversedDepthBuffer;
+        if (!this.reversedDepth) {
+            enableTightDepth(this.renderer.getContext());
+        }
         this.warmup = new ShaderWarmup(this.renderer);
         this.arrayUniforms = new ArrayUniformCache(this.renderer);
         (globalThis as Record<string, unknown>).__shaderWarmup = this.warmup;

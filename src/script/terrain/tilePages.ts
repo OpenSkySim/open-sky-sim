@@ -20,6 +20,7 @@
  */
 
 import * as THREE from 'three';
+import { nearEdgeDistance } from '../render/opaqueOrder';
 import { TILE_DRAW_TEXELS } from '../scene/materials/shaders/tileBatch';
 import { LandWeld, weldLand } from './landWeld';
 import { RangeAllocator } from './tileBatch';
@@ -425,6 +426,8 @@ interface Member {
     start: number;
     count: number;
     cover: CoverLayer | undefined;
+    /** Near edge from the camera, once sorted (sortDraw). */
+    nearM?: number;
 }
 
 /** One multi-draw: a vertex page with a cover page. */
@@ -602,17 +605,37 @@ export class PagedBatch {
                 flags._multiDrawStarts = new Int32Array(g.length * 2);
                 flags._multiDrawCounts = new Int32Array(g.length * 2);
             }
-            d.members.forEach((m, k) => {
-                // Indexed, three passes these on as bytes into the index.
-                flags._multiDrawStarts[k] = this.opts.weld || this.opts.indexed ? (m.block.indexStart + m.start) * 4 : m.block.start + m.start;
-                flags._multiDrawCounts[k] = m.count;
-            });
+            this.fillRanges(d);
             flags._multiDrawCount = g.length;
         });
         if (base > this.rows.image.height * DRAWS_PER_ROW) {
             this.rows.dispose();
             this.rows = PagedBatch.makeRows(base * 2);
         }
+    }
+
+    private fillRanges(d: Draw): void {
+        const flags = d.mesh as unknown as { _multiDrawStarts: Int32Array; _multiDrawCounts: Int32Array };
+        d.members.forEach((m, k) => {
+            // Indexed, three passes these on as bytes into the index.
+            flags._multiDrawStarts[k] = this.opts.weld || this.opts.indexed ? (m.block.indexStart + m.start) * 4 : m.block.start + m.start;
+            flags._multiDrawCounts[k] = m.count;
+        });
+    }
+
+    /**
+     * Put a draw's tiles nearest first, for the GPU to throw away what they
+     * hide (NearFirstOpaqueSort), and say where the draw itself belongs. Asked
+     * for in the pass's own sort, when the matrices are relative to the camera
+     * and before writeRows.
+     */
+    private sortDraw(d: Draw): number {
+        for (const m of d.members) {
+            m.nearM = nearEdgeDistance(m.mesh, (m.mesh as THREE.Mesh).geometry);
+        }
+        d.members.sort((a, b) => a.nearM! - b.nearM!);
+        this.fillRanges(d);
+        return d.members[0]?.nearM ?? 0;
     }
 
     /** Tiles and draws of this pass, and vertices the pages hold. */
@@ -802,6 +825,7 @@ export class PagedBatch {
         flags._multiDrawCounts = new Int32Array(64);
         flags._multiDrawCount = 0;
         const draw: Draw = { mesh, members: [], cover: undefined, base: 0 };
+        mesh.userData.nearEdgeM = () => this.sortDraw(draw);
         mesh.onBeforeRender = (renderer, scene, camera, _geometry, _material, group) => {
             const first = draw.members[0].mesh;
             first.onBeforeRender(renderer, scene, camera, (first as THREE.Mesh).geometry, this.source, group);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { describe, it } from 'node:test';
+import { nearEdgeDistance } from '../render/opaqueOrder';
 import { PagedBatch, groupMembers, landStreams, packLandPositions, sameStreams, streamsOf, weldLandGeometry } from './tilePages';
 
 /** A land geometry as tileMesh.ts lays it out, `n` vertices. */
@@ -271,5 +272,25 @@ describe('PagedBatch', () => {
         pass(batch, [smooth, tile]);
         assert.equal(tile.layers.mask, 1);
         assert.equal(batch.stats.draws, 0);
+    });
+});
+
+describe('PagedBatch order', () => {
+    it('draws a page\'s tiles nearest first, and is sorted by the nearest', () => {
+        const { batch } = landBatch(100);
+        const tiles = [900, 100, 500].map((z, i) => {
+            const g = landGeometry(3, i + 1);
+            g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 10);
+            const mesh = new THREE.Mesh(g, material);
+            mesh.position.z = -z;
+            mesh.updateMatrixWorld();
+            return mesh;
+        });
+        settle(batch, tiles);
+        const draw = (batch as unknown as { draws: { mesh: THREE.Mesh; members: { mesh: THREE.Object3D; start: number; block: { start: number; indexStart: number } }[] }[] }).draws[0];
+        assert.equal(nearEdgeDistance(draw.mesh, draw.mesh.geometry), 90);
+        assert.deepEqual(draw.members.map(m => m.mesh.position.z), [-100, -500, -900]);
+        const starts = (draw.mesh as unknown as { _multiDrawStarts: Int32Array })._multiDrawStarts;
+        assert.deepEqual([...starts.subarray(0, 3)], draw.members.map(m => m.block.start + m.start));
     });
 });

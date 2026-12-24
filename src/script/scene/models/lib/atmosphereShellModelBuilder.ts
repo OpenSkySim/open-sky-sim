@@ -92,9 +92,14 @@ const SUN_STEPS = 5;
 
 const VERTEX_PROGRAM = `
   precision highp float;
+  uniform float uQuadDepth;
+  uniform vec3 uQuadEdge;
   void main() {
-    // A quad already in clip space; no camera is involved.
-    gl_Position = vec4(position.xy, 0.0, 1.0);
+    // A quad already in clip space; no camera is involved. All of the view on
+    // the near side of the line dot(p, uQuadEdge.xy) = uQuadEdge.z.
+    vec2 n = uQuadEdge.xy;
+    vec2 p = n * (uQuadEdge.z + 4.0 * (position.y - 1.0)) + vec2(-n.y, n.x) * 4.0 * position.x;
+    gl_Position = vec4(p, uQuadDepth * 2.0 - 1.0, 1.0);
   }
 `;
 
@@ -809,6 +814,8 @@ export const ATMOSPHERE_SHELL_UNIFORMS = {
     uFillLight: { value: new THREE.Vector3(1, 1, 1) },
     uMapFromM: { value: -1 },
     uInsideM: { value: 0 },
+    uQuadDepth: { value: 0 },
+    uQuadEdge: { value: new THREE.Vector3(0, 1, 2) },
     uRampM: { value: 1 },
     uRampTopM: { value: 0 },
     uAreas: { value: Array.from({ length: SHELL_MAX_AREAS }, () => new THREE.Vector4()) },
@@ -860,6 +867,60 @@ const _rotation = new THREE.Matrix4();
  * The ray uniforms from the camera and viewport of the draw under way, so
  * every pass the shell is drawn in sees the sky through its own camera.
  */
+/**
+ * The depth (0 to 1, logarithmic as the scene's) to draw the shell's quad at,
+ * when all it has to paint is ground at least `insideM` away, or sky: the
+ * depth test then drops every nearer pixel before it is shaded. Those would be
+ * discarded one by one, at 2 ms a frame on an integrated GPU. `insideM` is
+ * along the ray and depth along the view axis, so it is taken at the view's
+ * corner, where the two differ most.
+ */
+export function shellQuadDepth(insideM: number, projectionInverse: THREE.Matrix4, far: number): number {
+    let spread = 0;
+    for (const x of [-1, 1]) {
+        for (const y of [-1, 1]) {
+            _corner.set(x, y, -1).applyMatrix4(projectionInverse);
+            spread = Math.max(spread, Math.hypot(_corner.x, _corner.y) / Math.max(1e-6, -_corner.z));
+        }
+    }
+    // A little short, for the depth buffer's rounding.
+    const w = Math.max(0, insideM) * 0.99 / Math.hypot(1, spread);
+    return Math.min(1, Math.log2(1 + w) / Math.log2(1 + far));
+}
+
+/**
+ * The line in the view (ndc: dot(p, xy) = z) the shell's quad ends at, when
+ * all it has to paint is ground at least `insideM` away: ground lies below
+ * the horizon, and the sky above it would only be worked out to be left
+ * alone. The fill's ground may stand `riseM` above the camera and 2 m in a
+ * kilometre more (fillGround). `up` is geocentric, 0.2 degrees off at worst.
+ */
+export function shellQuadEdge(projectionInverse: THREE.Matrix4, camRot: THREE.Matrix3, up: THREE.Vector3,
+    insideM: number, riseM: number, out: THREE.Vector3): THREE.Vector3 {
+    if (insideM <= 0) {
+        return out.set(0, 1, 2);
+    }
+    const slope = Math.max(0, riseM + 2) / insideM + 0.002 + 0.005;
+    // A pixel's ray, not normalised, is linear in ndc; so is its rise.
+    const rise = (x: number, y: number) => _corner.set(x, y, -1).applyMatrix4(projectionInverse).applyMatrix3(camRot).dot(up);
+    const middle = rise(0, 0);
+    const gx = rise(1, 0) - middle, gy = rise(0, 1) - middle;
+    const steep = Math.hypot(gx, gy);
+    let longest = 0;
+    for (const x of [-1, 1]) {
+        for (const y of [-1, 1]) {
+            longest = Math.max(longest, _corner.set(x, y, -1).applyMatrix4(projectionInverse).length());
+        }
+    }
+    if (steep < 1e-4 * longest) {
+        return out.set(0, 1, 2); // straight up or down
+    }
+    return out.set(gx / steep, gy / steep, THREE.MathUtils.clamp((slope * longest - middle) / steep, -2, 2));
+}
+
+const _corner = new THREE.Vector3();
+const _up = new THREE.Vector3();
+
 function setShellCamera(this: THREE.Object3D, renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
     geometry: THREE.BufferGeometry, material: THREE.Material, group: THREE.Group): void {
     updateUniforms.call(this as THREE.Mesh, renderer, scene, camera, geometry, material, group);
@@ -867,6 +928,16 @@ function setShellCamera(this: THREE.Object3D, renderer: THREE.WebGLRenderer, sce
     u.uCamRot.value.setFromMatrix4(_rotation.extractRotation(camera.matrixWorld));
     u.uProjInv.value.copy(camera.projectionMatrixInverse);
     renderer.getCurrentViewport(u.uViewport.value);
+    const bare = u.uWeight.value <= 0 && (GLOBE_CLOUD_UNIFORMS.uGlobeCloud.value <= 0 || GLOBE_CLOUD_UNIFORMS.uCloudOn.value <= 0
+        || u.uMapMode.value >= 0.5);
+    u.uQuadDepth.value = bare && !renderer.capabilities.reversedDepthBuffer
+        ? shellQuadDepth(u.uInsideM.value, camera.projectionMatrixInverse, SCENE_DEPTH_UNIFORMS.uSceneFar.value) : 0;
+    if (bare) {
+        shellQuadEdge(camera.projectionMatrixInverse, u.uCamRot.value, _up.copy(u.uCentre.value).normalize().negate(),
+            u.uInsideM.value, u.uRampTopM.value - u.uCamHeight.value, u.uQuadEdge.value);
+    } else {
+        u.uQuadEdge.value.set(0, 1, 2);
+    }
     (material as THREE.ShaderMaterial).uniformsNeedUpdate = true;
 }
 // Survives ModelManager's per-entity clone (see cloneObj).
@@ -885,7 +956,9 @@ export class AtmosphereShellModelLibBuilder implements ModelLibBuilder {
             vertexShader: VERTEX_PROGRAM,
             fragmentShader: FRAGMENT_PROGRAM,
             uniforms: { ...ATMOSPHERE_SHELL_UNIFORMS, ...GLOBE_CLOUD_UNIFORMS, ...EARTH_MAP_UNIFORMS, ...SCENE_DEPTH_UNIFORMS, ...HAZE_UNIFORMS },
-            depthTest: false,
+            // Against the scene's own depth, which is still in the target: see
+            // shellQuadDepth.
+            depthTest: true,
             depthWrite: false,
             transparent: true,
             blending: THREE.CustomBlending,

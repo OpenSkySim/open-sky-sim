@@ -26,7 +26,17 @@ enum PlaybackStatus {
     STOPPED
 }
 
+/**
+ * The rooms inside a ship's hull (the Kuznetsov's hangar and ready room, by
+ * their node names): a hundred meshes seen, if at all, through a lift opening
+ * a tenth of their size. Left out once a room is this many pixels across.
+ */
+const INTERIOR_PART = /^(hangar|ready_room|hctl)_/;
+const INTERIOR_MIN_PX = 12;
+
 type LodAttachGroups = {
+    /** The meshes that are INTERIOR_PART, with their size in the model's units. */
+    interior: Array<{ mesh: THREE.Mesh; size: number }>;
     group: THREE.Object3D;
     groupAnim: THREE.Object3D;
     hasAnim: boolean;
@@ -311,19 +321,22 @@ export class LODHelper {
         const lodLevel = resolveLodLevel(this.model, requestedLod);
         this.lastTriangles = 0;
         if (lodLevel < 0) return;
+        const pxPerM = pixelsPerMetre(position, scale, targetWidth, camera, this.model.maxSize);
+        // A figure posed from many meshes, smaller than a pixel.
+        if (this.namedClipActions && modelScaledMaxSize(this.model.maxSize, scale) * pxPerM < 1) return;
 
         if (hasFlats && this.model.lod[lodLevel].flats.length > 0) {
             this.subRender(
                 position, quaternion, scale,
                 this.flatsGroups, this.model.lod[lodLevel].flats,
-                flatsId, lists, palette, lodLevel,
+                flatsId, lists, palette, lodLevel, pxPerM,
             );
         }
         if (hasVolumes && this.model.lod[lodLevel].volumes.length > 0) {
             this.subRender(
                 position, quaternion, scale,
                 this.volumesGroups, this.model.lod[lodLevel].volumes,
-                volumesId, lists, palette, lodLevel,
+                volumesId, lists, palette, lodLevel, pxPerM,
             );
         }
     }
@@ -331,7 +344,7 @@ export class LODHelper {
     private subRender(
         position: THREE.Vector3, quaternion: THREE.Quaternion, scale: THREE.Vector3,
         groups: Map<number, LodAttachGroups>, collection: THREE.Object3D[], listId: string, lists: Map<string, THREE.Scene>,
-        palette: Palette, lodLevel: number) {
+        palette: Palette, lodLevel: number, pxPerM: number) {
 
         const list = lists.get(listId);
         assertIsDefined(list);
@@ -344,6 +357,7 @@ export class LODHelper {
                 hasAnim: false,
                 paletteTime: palette.time,
                 triangles: 0,
+                interior: [],
             };
             groups.set(lodLevel, entry);
             this.populateGroups(entry, collection, palette.time);
@@ -355,6 +369,10 @@ export class LODHelper {
         }
 
         this.lastTriangles += entry.triangles;
+        for (const { mesh, size } of entry.interior) {
+            // By layer: `visible` belongs to whoever moves the part.
+            mesh.layers.mask = modelScaledMaxSize(size, scale) * pxPerM < INTERIOR_MIN_PX ? 0 : 1;
+        }
         const { group, groupAnim, hasAnim } = entry;
         group.position.copy(position);
         group.quaternion.copy(quaternion);
@@ -374,9 +392,17 @@ export class LODHelper {
         entry.group.clear();
         entry.groupAnim.clear();
         entry.hasAnim = false;
+        entry.interior = [];
         for (let i = 0; i < collection.length; i++) {
             const m = collection[i];
             if (modelMatchesPaletteTime(m, time)) {
+                const mesh = m as THREE.Mesh;
+                if (mesh.isMesh && INTERIOR_PART.test(m.name)) {
+                    if (mesh.geometry.boundingSphere === null) {
+                        mesh.geometry.computeBoundingSphere();
+                    }
+                    entry.interior.push({ mesh, size: 2 * mesh.geometry.boundingSphere!.radius });
+                }
                 if (modelHasAnim(m, ModelAnimation.ROTATE_UP)) {
                     entry.hasAnim = true;
                     entry.groupAnim.add(m);
@@ -389,6 +415,15 @@ export class LODHelper {
     }
 }
 
+
+/** Pixels a metre at the near side of a model takes up; Infinity inside it, or without perspective. */
+function pixelsPerMetre(position: THREE.Vector3, scale: THREE.Vector3, targetWidth: number, camera: THREE.Camera, maxSize: number): number {
+    if (!('isPerspectiveCamera' in camera)) {
+        return Infinity;
+    }
+    const nearM = camera.position.distanceTo(position) - modelScaledMaxSize(maxSize, scale);
+    return nearM > 0 ? targetWidth / visibleWidthAtDistance(camera as THREE.PerspectiveCamera, nearM) : Infinity;
+}
 
 export function getLodLevel(position: THREE.Vector3, scale: THREE.Vector3, targetWidth: number, camera: THREE.Camera, modelMaxSize: number, bias: number = DEFAULT_LOD_BIAS): number {
     if ('isPerspectiveCamera' in camera === false || modelMaxSize === 0) {

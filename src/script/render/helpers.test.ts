@@ -159,3 +159,38 @@ describe('LODHelper.poseClips (named clips)', () => {
         assert.ok(Math.abs(leg.position.x - 1) < 1e-9, `${leg.position.x}`);
     });
 });
+
+describe('LODHelper far parts', () => {
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 1, 1e6);
+    const draw = (helper: LODHelper, z: number) => {
+        const list = new THREE.Scene();
+        helper.addToRenderList(new THREE.Vector3(0, 0, -z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1),
+            1920, camera, { time: 'day' } as never, 'flats', 'volumes', new Map([['volumes', list]]));
+        return list;
+    };
+    const part = (name: string, size: number) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(size, size, size));
+        mesh.name = name;
+        return mesh;
+    };
+
+    it('leaves a ship\'s rooms out from far off, not its hull', () => {
+        const hull = part('carrier_1', 300), room = part('ready_room_4', 15);
+        const model: Model = { lod: [{ flats: [], volumes: [hull, room] }], animations: [], maxSize: 300, center: new THREE.Vector3() };
+        const helper = new LODHelper(model);
+        draw(helper, 80_000);
+        assert.deepEqual([hull.layers.mask, room.layers.mask], [1, 0]);
+        draw(helper, 1_000);
+        assert.deepEqual([hull.layers.mask, room.layers.mask], [1, 1], 'back when near');
+        draw(helper, 0);
+        assert.equal(room.layers.mask, 1, 'and from inside');
+    });
+
+    it('leaves a posed figure smaller than a pixel out', () => {
+        const model: Model = { lod: [{ flats: [], volumes: [part('Leg', 1)] }], animations: [], maxSize: 2, center: new THREE.Vector3() };
+        const clip = new THREE.AnimationClip('Walk', 1, [new THREE.VectorKeyframeTrack('Leg.position', [0, 1], [0, 0, 0, 1, 0, 0])]);
+        const helper = new LODHelper({ ...model, animations: [clip] }, undefined, { namedClips: true });
+        assert.equal(draw(helper, 100).children.length, 1);
+        assert.equal(draw(helper, 80_000).children.length, 0);
+    });
+});

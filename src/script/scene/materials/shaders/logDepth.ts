@@ -21,6 +21,31 @@ export const LOG_DEPTH_PARS_VERTEX = `
    */
   uniform float uDepthPush;
 #endif
+#if defined(TIGHT_DEPTH) && defined(USE_LOGARITHMIC_DEPTH_BUFFER)
+  uniform float logDepthBufFC;
+  /**
+   * For a program that WANTS_TIGHT_DEPTH (render/tightDepth.ts): pos with a
+   * rasterised depth that is never past the logarithmic depth its fragments
+   * write, and equal to it at view depth "from". The rasteriser interpolates
+   * a + b / w, and the log depth is convex in 1 / w, so its tangent at any
+   * one "from" lies in front of it everywhere. It must be the same for
+   * all of a triangle. Too large a one would cut what is near the camera
+   * off, where the tangent runs out of the depth range: a surface wholly
+   * past d metres can take 5 d. 0 is always safe, and rejects next to nothing.
+   */
+  vec4 tightDepth(vec4 pos, float from) {
+    if (projectionMatrix[2][3] != -1.0) {
+      return pos;
+    }
+    float w0 = max(from, 2.0 * projectionMatrix[3][2] / (projectionMatrix[2][2] - 1.0));
+    float k = 0.5 * logDepthBufFC;
+    float slope = k * 1.4426950 * w0 / (1.0 + uDepthPush + w0);
+    // A hair in front, for the rounding of either side.
+    float at0 = k * log2(1.0 + uDepthPush + w0) + slope - 2.0e-6;
+    pos.z = pos.w * (2.0 * at0 - 1.0) - 2.0 * slope * w0;
+    return pos;
+  }
+#endif
 `;
 
 export const LOG_DEPTH_VERTEX = `
@@ -41,11 +66,21 @@ export const LOG_DEPTH_VERTEX = `
 #endif
 `;
 
+/** After LOG_DEPTH_VERTEX, in a program that WANTS_TIGHT_DEPTH; see tightDepth. */
+export const TIGHT_DEPTH_VERTEX = `
+#if defined(TIGHT_DEPTH) && defined(USE_LOGARITHMIC_DEPTH_BUFFER)
+  gl_Position = tightDepth(gl_Position, TIGHT_DEPTH_FROM);
+#endif
+`;
+
 export const LOG_DEPTH_PARS_FRAGMENT = `
 #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
   uniform float logDepthBufFC;
   varying float vFragDepth;
   varying float vIsPerspective;
+  #ifdef TIGHT_DEPTH
+  layout(depth_greater) out highp float gl_FragDepth;
+  #endif
 #endif
 `;
 

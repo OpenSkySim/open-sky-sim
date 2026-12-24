@@ -1,6 +1,7 @@
 import { HAZE_PARS_VERTEX } from './haze';
+import { WANTS_TIGHT_DEPTH } from '../../../render/tightDepth';
 import { LOD_FADE_NEAR, LOD_FADE_SOFTNESS } from '../../../terrain/lod';
-import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
+import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX, TIGHT_DEPTH_VERTEX } from './logDepth';
 import { SHARED_CORNERS } from './sharedCorners';
 import { TERRAIN_COVER_PARS } from './terrainCover';
 import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
@@ -158,6 +159,12 @@ ${SHARED_CORNERS}
   /** A batched tile's cover raster: its layer (-1 for none) and uCoverFromM. */
   varying vec2 vCoverDraw;
 #endif
+${WANTS_TIGHT_DEPTH}
+#ifdef USE_BATCHING
+  #define TIGHT_DEPTH_FROM tileDrawB.w
+#else
+  #define TIGHT_DEPTH_FROM 0.0
+#endif
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
 
@@ -258,5 +265,6 @@ ${TILE_DRAW_VERTEX}
     }
     gl_Position = pos;
 ${LOG_DEPTH_VERTEX}
+${TIGHT_DEPTH_VERTEX}
   }
 `;

@@ -258,6 +258,25 @@ function lodFadeCap(lod: TileLodState | undefined): number {
     return lod && lod.fadeM > 0 ? Math.min(1, (performance.now() - lod.fadeFromMs) / LOD_FADE_MS) : 1;
 }
 
+const landCentre = new THREE.Vector3();
+
+/**
+ * A tile's TIGHT_DEPTH_FROM (logDepth.ts): the view depth of its middle, or
+ * less where that would cut its near side off. For matrices relative to the
+ * camera. 0, no early rejection, for the tiles about the camera, which
+ * nothing hides.
+ */
+function tightDepthFrom(mesh: THREE.Mesh): number {
+    const sphere = mesh.geometry.boundingSphere;
+    if (sphere === null) {
+        return 0;
+    }
+    const away = landCentre.copy(sphere.center).applyMatrix4(mesh.matrixWorld).length();
+    // View depth, in the corner of a wide view, is half the distance.
+    const near = 0.5 * (away - sphere.radius * mesh.matrixWorld.getMaxScaleOnAxis());
+    return near > 20 ? Math.min(away, 5 * near) : 0;
+}
+
 /** What tileBeforeRender sets as uniforms, as a batched land draw's row; see terrainVP's tileDraw defines. */
 function describeLand(mesh: THREE.Object3D, layer: number, out: Float32Array, at: number): void {
     const lod = mesh.parent?.userData.lod as TileLodState | undefined;
@@ -270,7 +289,7 @@ function describeLand(mesh: THREE.Object3D, layer: number, out: Float32Array, at
     out[at + 5] = layer;
     const cover = mesh.userData.cover as CoverBinding | undefined;
     out[at + 6] = cover?.fromM ?? 0;
-    out[at + 7] = 0;
+    out[at + 7] = tightDepthFrom(mesh as THREE.Mesh);
     if (cover) {
         cover.east.toArray(out, at + 8);
         out[at + 11] = cover.k;
@@ -885,7 +904,9 @@ export class TerrainEntity implements Entity {
             },
         }) as THREE.ShaderMaterial;
         this.landMaterial.side = THREE.DoubleSide;
-        this.landMaterial.polygonOffset = true;
+        // Turned on with a reversed depth buffer only (render3D): with a depth
+        // of its own the land ignores an offset, and it would push the
+        // rasterised depth past that one (tightDepth.ts).
         this.landMaterial.polygonOffsetFactor = 1;
         this.landMaterial.polygonOffsetUnits = 1;
         trackTerrainMaterial(this.landMaterial);
@@ -1934,6 +1955,10 @@ export class TerrainEntity implements Entity {
         }
         const list = lists.get(SceneLayers.Terrain);
         if (list) {
+            if (camera.reversedDepth && !this.landMaterial.polygonOffset) {
+                this.landMaterial.polygonOffset = true;
+                this.landMaterial.needsUpdate = true; // and in landBatch's copy
+            }
             // Only for a pass that draws terrain: the sky passes run this
             // entity too, and their culling (and the track-detail flips in it)
             // was paid every frame for nothing.

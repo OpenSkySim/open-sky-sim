@@ -13,8 +13,14 @@ const centre = new THREE.Vector3();
  * How far `object`'s bounds are from the origin at their near edge, in
  * world units: the camera's distance, since Renderer.submitCameraRelative
  * draws with the camera at the origin and every matrixWorld relative to it.
+ * A draw of many objects, which has no bounds of its own, answers for itself
+ * (`userData.nearEdgeM`).
  */
 export function nearEdgeDistance(object: THREE.Object3D, geometry: THREE.BufferGeometry | null): number {
+    const { nearEdgeM } = object.userData as { nearEdgeM?: () => number };
+    if (nearEdgeM) {
+        return nearEdgeM();
+    }
     const sphere = (object as THREE.InstancedMesh).boundingSphere ?? geometry?.boundingSphere ?? null;
     if (sphere === null) {
         return centre.setFromMatrixPosition(object.matrixWorld).length();
