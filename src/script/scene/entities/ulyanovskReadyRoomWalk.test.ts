@@ -217,6 +217,13 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         }
     });
 
+    it('has no wall between a ladder niche and its passage', () => {
+        // Along each niche's open side, from the passage across it, clear of the ladder itself.
+        for (const x of [18.5, 19.0, 19.6]) assert.ok(!surface.blocked(x, 16.0, x, 16.5, 4.5), `hangar deck, x ${x}`);
+        for (let z = 34.8; z < 38.6; z += 0.4) assert.ok(!surface.blocked(29.9, z, 30.35, z, 8), `ready room deck, z ${z.toFixed(1)}`);
+        for (const z of [33.6, 34.2, 34.8, 37.8, 38.5]) assert.ok(!surface.blocked(28.2, z, 28.8, z, 10.9), `gallery deck, z ${z}`);
+    });
+
     it('keeps a pilot out of each hatch but at the top of its ladder', () => {
         for (const l of LADDERS) {
             const way = Math.sign(l.z1 - l.z0);
