@@ -84,6 +84,11 @@ export class PilotGait {
 
     constructor(private readonly durations: PilotClipDurations) { }
 
+    /** Puts the Idle clip `share` (0..1) of the way through. */
+    idleAt(share: number): void {
+        this.idleTime = share * this.durations.idle;
+    }
+
     /**
      * Advance by `delta` (s) at ground speed `speedMps`; returns the clip
      * poses (reused array). On a stair the pace is slower (`speedScale` of

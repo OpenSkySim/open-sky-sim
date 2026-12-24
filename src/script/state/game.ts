@@ -96,7 +96,8 @@ import { ExteriorDataEntity } from '../scene/entities/overlay/exteriorData';
 import { HUDEntity } from '../scene/entities/overlay/hud';
 import { PerfHudEntity } from '../scene/entities/overlay/perfHud';
 import { PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
-import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
+import { CrewPost, SHIP_CREW_POSTS, crewPostInView } from '../scene/entities/shipCrew';
+import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, CREW_PICK_HEIGHT_M, CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
 import { pilotLook } from '../scene/entities/pilotLook';
 import { KUZ_SEATS, SEAT_PICK_HEIGHT_M, nearestSeat, sameSeat, seatStandSpot } from '../scene/entities/pilotSeats';
 import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalker';
@@ -1154,6 +1155,8 @@ export class Game {
      * (KUZ_CREW_SPOTS, carrier-local): a click on one takes it over.
      */
     private crew: { walker: PilotWalkerEntity; spot: CrewSpot }[] = [];
+    /** The ship's company at their posts (SHIP_CREW_POSTS), each figure made when first in view; no click takes them over. */
+    private readonly shipCrew: { walker?: PilotWalkerEntity; post: CrewPost }[] = SHIP_CREW_POSTS.map(post => ({ post }));
     /** Where the left button went down on the view (page px), for a click that is not a drag. */
     private pilotClickDown: { x: number; y: number } | undefined;
     private readonly pilotPickRaycaster = new THREE.Raycaster();
@@ -9067,6 +9070,45 @@ export class Game {
             // In flight, or from a URL's camera (or behind the menus): wherever the camera is near.
             walker.enabled = walker.position.distanceTo(camera) < CREW_SHOWN_WITHIN_M;
         }
+        this.syncShipCrew(camera);
+    }
+
+    /** The ship's company in the rooms of the deck the pilot on foot is on (or the camera, with nobody on foot), moving with the ship. */
+    private syncShipCrew(camera: THREE.Vector3): void {
+        if (this.shipCrew.length === 0) return;
+        const frame = this.carrierWalkFrame;
+        const at = this._crewV;
+        if (this.onFoot?.frame.onCarrier) {
+            const c = this.onFoot.controller;
+            at.set(c.x, c.y, c.z);
+        } else {
+            frame.toLocal(camera, at);
+            at.y -= CREW_PICK_HEIGHT_M;
+        }
+        for (const member of this.shipCrew) {
+            const { post } = member;
+            const shown = kuzIndoors(at.x, at.y, at.z) && crewPostInView(post, at.x, at.y, at.z);
+            if (!shown) {
+                if (member.walker) member.walker.enabled = false;
+                continue;
+            }
+            if (!member.walker) {
+                const made = new PilotWalkerEntity(this.models, false, post.look);
+                made.seated = post.seated === true;
+                made.upright = true;
+                made.settle();
+                made.xray = false;
+                made.indoors = true;
+                made.lampShare = 1;
+                this.scene.add(made);
+                member.walker = made;
+            }
+            const walker = member.walker;
+            frame.toWorld(this._frameV.set(post.x, post.y, post.z), walker.position);
+            frame.toWorld(this._frameV.set(0, 0, 0), walker.floorOrigin);
+            walker.heading = post.heading + frame.yaw();
+            walker.enabled = true;
+        }
     }
 
     /**
@@ -9307,8 +9349,8 @@ export class Game {
         onFoot.obstacles.length = 1;
         if (onFoot.frame.onCarrier) {
             this.parkedAircraft?.footprints(onFoot.obstacles);
-            // The other pilots, on your level: walked round, not through.
-            for (const { spot } of this.crew) {
+            // The other pilots and the ship's company, on your level: walked round, not through.
+            for (const spot of [...this.crew.map(m => m.spot), ...SHIP_CREW_POSTS]) {
                 if (Math.abs(spot.y - onFoot.controller.y) > 1) continue;
                 onFoot.obstacles.push({ x: spot.x, z: spot.z, heading: spot.heading, halfWidth: CREW_HALF_WIDTH_M, halfLength: CREW_HALF_DEPTH_M });
             }

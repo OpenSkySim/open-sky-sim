@@ -17,6 +17,8 @@ import { CarrierWalkSurface } from './carrierWalkSurface';
 import { READY_ROOM_SHIFT } from './carrierDeckLayout';
 import { READY_ROOM_CLOCK } from './carrierReadyRoomClock';
 import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, KUZ_CREW_SPOTS } from './pilotCrew';
+import { CREW_CLOTHES, SHIP_CREW_POSTS, crewPostInView } from './shipCrew';
+import { SUIT_COLOURS } from './pilotLook';
 import { KUZ_SEATS, sameSeat, seatStandSpot } from './pilotSeats';
 import { PilotWalkController } from './pilotWalkController';
 
@@ -286,6 +288,61 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
             c.place(s.x, s.z, s.heading, s.y);
             assert.ok(follow(c, [[27.45, 30.0 + off], ...UP_TO_DECK], 120), `${off} m off: stuck at ${c.x.toFixed(2)}, ${c.z.toFixed(2)}`);
         }
+    });
+
+    describe('the ship\'s company in the new rooms', () => {
+        const rooms: Record<string, string> = {
+            workshop: 'workshop', stores: 'stores', engine_shop: 'engine shop', pump_room: 'pump room', gear: 'flight gear', mess: 'mess',
+            cabins: 'cabins', flight_ops: 'flight operations', bunk_room: 'bunk room', wardroom: 'wardroom', chart_room: 'chart room', radio_room: 'radio room',
+        };
+
+        it('has someone in every room, on its deck, and nobody in a pilot\'s suit', () => {
+            assert.deepEqual([...new Set(SHIP_CREW_POSTS.map(p => rooms[p.room]))].sort(), ROOMS.map(r => r.name).sort());
+            for (const p of SHIP_CREW_POSTS) {
+                assert.equal(p.y, DECKS[ROOMS.find(r => r.name === rooms[p.room])!.deck].y, p.room);
+                assert.ok(!SUIT_COLOURS.includes(p.look.suit) && Object.values(CREW_CLOTHES).some(c => c === p.look.suit), p.room);
+            }
+        });
+
+        it('stands them on open floor, or sits them on a seat, apart from each other', () => {
+            for (const p of SHIP_CREW_POSTS) {
+                const at = `${p.room} ${p.x}, ${p.z}`;
+                if (p.seated) {
+                    // The seat's middle, 0.1 m ahead of the hips; 0.52 m up, as the figure sits.
+                    const seat = surface.floorAt(p.x + 0.1 * Math.sin(p.heading), p.z + 0.1 * Math.cos(p.heading), p.y + 0.6);
+                    assert.ok(Math.abs(seat - (p.y + 0.52)) < 0.01, `${at}: a seat at ${(seat - p.y).toFixed(2)}`);
+                } else {
+                    assert.ok(Math.abs(surface.floorAt(p.x, p.z, p.y + 0.3) - p.y) < 0.02, `${at}: on the floor`);
+                    for (let k = 0; k < 8; k++) {
+                        const a = k * Math.PI / 4;
+                        assert.ok(!surface.blocked(p.x, p.z, p.x + 0.12 * Math.sin(a), p.z + 0.12 * Math.cos(a), p.y), `${at}: clear`);
+                    }
+                }
+                for (const o of SHIP_CREW_POSTS) if (o !== p && o.y === p.y) assert.ok(Math.hypot(o.x - p.x, o.z - p.z) > 0.9, `${at}: apart`);
+            }
+        });
+
+        it('leaves the way into every room free', () => {
+            const obstacles = SHIP_CREW_POSTS.map(s => ({ x: s.x, z: s.z, heading: s.heading, halfWidth: CREW_HALF_WIDTH_M, halfLength: CREW_HALF_DEPTH_M, y: s.y }));
+            for (const { name, deck, into } of ROOMS) {
+                const { y } = DECKS[deck];
+                const c = new PilotWalkController({
+                    groundAt: (x, z, fromY) => surface.floorAt(x, z, fromY ?? Infinity),
+                    blocked: (x0, z0, x1, z1, h) => surface.blocked(x0, z0, x1, z1, h),
+                    obstacles: obstacles.filter(o => o.y === y),
+                });
+                c.place(into[0][0], into[0][1], 0, y);
+                assert.ok(follow(c, into, 60), `${name}: stuck at ${c.x.toFixed(2)}, ${c.z.toFixed(2)}`);
+            }
+        });
+
+        it('shows them to someone on their own deck only', () => {
+            const at = (x: number, y: number, z: number) => new Set(SHIP_CREW_POSTS.filter(p => crewPostInView(p, x, y, z)).map(p => p.y));
+            assert.deepEqual([...at(22, 4.5, 15.5)], [4.5]);
+            assert.deepEqual([...at(19, 8, 30)], [8]);
+            assert.deepEqual([...at(27.6, 10.9, 34)], [10.9]);
+            assert.equal(at(0, 13.5, 0).size, 0);
+        });
     });
 
     it('walks back in from the deck and down to the ready room', () => {

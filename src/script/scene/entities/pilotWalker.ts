@@ -38,6 +38,10 @@ const XRAY_PULL_M = 1.0;
 
 /** Sitting down or getting up takes this long (s). */
 const SIT_S = 0.6;
+/** Sitting up (set upright): how far the trunk comes forward of the Chair clip's leaning back (rad). */
+const SIT_UP_RAD = 0.33;
+/** Sitting up, they keep to the Chair clip's first pose, hands on the thighs: this long of it (s). */
+const SIT_UP_POSE_S = 8.5;
 /** A turn this big in one frame (rad) is a jump (placed, taken over), not a turn. */
 const TURN_JUMP_RAD = 0.6;
 /** How quickly the turn rate the feet step to follows the heading (1/s): steps start and stop smoothly. */
@@ -157,6 +161,10 @@ export class PilotWalkerEntity implements Entity {
     private _look: PilotLook = DEFAULT_PILOT_LOOK;
     /** Sitting in a chair (the Chair clip), or standing and walking: the figure goes from one to the other in SIT_S. */
     seated = false;
+    /** Seated, sits up, hands on the thighs, looking down at a desk or table, where a pilot leans back in a chair. */
+    upright = false;
+    /** Where in the Idle clip a figure found standing starts (0..1), so that no two breathe in step. */
+    private idleFrom = 0;
     private _seatedShare = 0;
     private chairTime = 0;
     private readonly poses: ClipPose[] = [];
@@ -195,6 +203,8 @@ export class PilotWalkerEntity implements Entity {
     settle(): void {
         this._seatedShare = this.seated ? 1 : 0;
         if (this.seated) this.chairTime = Math.random() * PILOT_CHAIR_CYCLE_S;
+        this.idleFrom = Math.random();
+        this.gait?.idleAt(this.idleFrom);
     }
 
     /** Helmet and mask on, or bare-headed: the same figure, its head's parts shown or hidden. */
@@ -244,11 +254,14 @@ export class PilotWalkerEntity implements Entity {
         figure.helmet = this._helmet;
         figure.lampShare = this._lampShare;
         // Every figure has the same clips: the gait (its phase) carries on across a change.
-        this.gait ??= new PilotGait({
-            idle: lod.clipDuration(PILOT_CLIP_IDLE),
-            walk: lod.clipDuration(PILOT_CLIP_WALK),
-            run: lod.clipDuration(PILOT_CLIP_RUN),
-        });
+        if (!this.gait) {
+            this.gait = new PilotGait({
+                idle: lod.clipDuration(PILOT_CLIP_IDLE),
+                walk: lod.clipDuration(PILOT_CLIP_WALK),
+                run: lod.clipDuration(PILOT_CLIP_RUN),
+            });
+            this.gait.idleAt(this.idleFrom);
+        }
         this.legs = legParts(model);
         this.limbs = limbParts(model);
         this.upper = upperBodyParts(model);
@@ -312,6 +325,7 @@ export class PilotWalkerEntity implements Entity {
             for (const limb of this.limbs) limitLimbParts(limb);
             this.spreadArms(armSpreadRad(this._look.girth));
             if (sat === 0) this.lean(this.feet.lean);
+            else if (this.upright) this.sitUp(SIT_UP_RAD * sat);
             this.keeper?.end();
             this.figure?.skin();
         }
@@ -336,7 +350,7 @@ export class PilotWalkerEntity implements Entity {
         const poses = this.poses;
         poses.length = 0;
         for (const p of walking) poses.push({ clip: p.clip, time: p.time, weight: p.weight * (1 - sat) });
-        poses.push({ clip: PILOT_CLIP_CHAIR, time: this.chairTime, weight: sat });
+        poses.push({ clip: PILOT_CLIP_CHAIR, time: this.upright ? thereAndBack(this.chairTime, SIT_UP_POSE_S) : this.chairTime, weight: sat });
         return poses;
     }
 
@@ -361,6 +375,28 @@ export class PilotWalkerEntity implements Entity {
         _leanPivot.copy(this.waist.position);
         _leanQ.setFromAxisAngle(_leanAxis, rad);
         for (const o of this.upper) {
+            o.position.sub(_leanPivot).applyQuaternion(_leanQ).add(_leanPivot);
+            o.quaternion.premultiply(_leanQ);
+        }
+    }
+
+    /**
+     * Seated, the trunk and head brought forward by `rad` about the waist; the
+     * arms go along with their shoulders but turn no more than they were, so
+     * the hands stay on the thighs, only further along them.
+     */
+    private sitUp(rad: number): void {
+        if (!this.waist) return;
+        _leanPivot.copy(this.waist.position);
+        _leanQ.setFromAxisAngle(_leanAxis, rad);
+        for (const parts of this.arms) {
+            const shoulder = parts.find(o => partBone(o).startsWith('UpperArm'));
+            if (!shoulder) continue;
+            _shoulderShift.copy(shoulder.position).sub(_leanPivot).applyQuaternion(_leanQ).add(_leanPivot).sub(shoulder.position);
+            for (const o of parts) o.position.add(_shoulderShift);
+        }
+        for (const o of this.upper) {
+            if (this.arms.some(parts => parts.includes(o))) continue;
             o.position.sub(_leanPivot).applyQuaternion(_leanQ).add(_leanPivot);
             o.quaternion.premultiply(_leanQ);
         }
@@ -397,6 +433,13 @@ export class PilotWalkerEntity implements Entity {
     }
 }
 
+/** `time` run up to `length` and back down again, over and over. */
+function thereAndBack(time: number, length: number): number {
+    const t = time % (2 * length);
+    return t > length ? 2 * length - t : t;
+}
+
+const _shoulderShift = new THREE.Vector3();
 const _leanPivot = new THREE.Vector3();
 const _leanQ = new THREE.Quaternion();
 /** Forward lean is about the model's +X: +Y tips towards +Z. */
