@@ -136,6 +136,82 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         assert.ok(!indoors && Math.abs(c.z - 45) < 0.3, `out under the sky, aft of the island: ${outAt}`);
     });
 
+    // The rooms of tools/ulyanovsk_decks.py: into each from the passage of its deck, and what floor it is on.
+    const ROOMS: { name: string; deck: 'hangar' | 'ready room' | 'gallery'; into: [number, number][] }[] = [
+        { name: 'workshop', deck: 'hangar', into: [[22.8, 15.5], [22.8, 13.2]] },
+        { name: 'stores', deck: 'hangar', into: [[29.6, 15.5], [29.6, 13.2]] },
+        { name: 'engine shop', deck: 'hangar', into: [[22.8, 15.5], [22.8, 17.8]] },
+        { name: 'pump room', deck: 'hangar', into: [[29.6, 15.5], [29.6, 17.8]] },
+        { name: 'flight gear', deck: 'ready room', into: [[18.9, 28.4], [21.0, 28.4]] },
+        { name: 'mess', deck: 'ready room', into: [[18.9, 35.8], [21.0, 35.8], [26.0, 36.0]] },
+        { name: 'cabins', deck: 'ready room', into: [[18.9, 43.6], [21.3, 43.6], [25.0, 43.6]] },
+        { name: 'flight operations', deck: 'gallery', into: [[27.65, 26.0], [25.4, 26.0]] },
+        { name: 'bunk room', deck: 'gallery', into: [[27.65, 34.0], [25.0, 34.0]] },
+        { name: 'wardroom', deck: 'gallery', into: [[27.65, 42.5], [25.2, 42.5]] },
+        { name: 'chart room', deck: 'gallery', into: [[27.65, 26.8], [30.2, 26.8]] },
+        { name: 'radio room', deck: 'gallery', into: [[29.35, 36.95], [31.5, 36.95]] },
+    ];
+    const DECKS = {
+        // From the hangar's side of its door, the foot of the stair, across into the passage.
+        hangar: { y: 4.5, start: [16.5, 15.5], way: [[18.85, 15.5], [21, 15.5]] },
+        // From the ready room's door in the corridor, to the passage aft off it.
+        'ready room': { y: 8, start: [21.5, 24.5], way: [[18.9, 24.5], [18.9, 26.5]] },
+        // From the ready room up the trunk to its landing, and into the passage.
+        gallery: { y: 10.9, start: [29.35, 30], way: [[29.35, 32.2], [29.35, 36.95]] },
+    } as const;
+
+    for (const { name, deck, into } of ROOMS) {
+        it(`walks into the ${name} on the ${deck} deck, and back`, () => {
+            const { y, start, way } = DECKS[deck];
+            const route = [...way.map(p => [...p] as [number, number])];
+            if (deck === 'gallery' && name !== 'radio room') route.push([27.65, 36.95]);
+            route.push(...into);
+            const c = pilot();
+            c.place(start[0], start[1], 0, deck === 'hangar' ? 4.5 : 8);
+            assert.ok(follow(c, route, 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
+            assert.ok(Math.abs(c.y - y) < 0.03, `on its floor: y ${c.y}`);
+            assert.ok(kuzIndoors(c.x, c.y, c.z) && kuzLampShare(c.x, c.y, c.z) === 1, 'under the lamps');
+            const back = [...route].reverse().slice(1).concat([[start[0], start[1]]]);
+            assert.ok(follow(c, back, 120), `back: stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
+        });
+    }
+
+    it('goes from the hangar through every deck out onto the flight deck', () => {
+        const c = pilot();
+        c.place(16.5, 15.5, 0, 4.5);
+        const levels: number[] = [];
+        const route: [number, number][] = [...UP_FROM_HANGAR, [24.35, 30.1], ...UP_TO_DECK];
+        assert.ok(follow(c, route, 200, p => {
+            for (const y of [4.5, 8, 10.9, 13.5]) if (Math.abs(p.y - y) < 0.01 && !levels.includes(y)) levels.push(y);
+        }), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
+        assert.deepEqual(levels, [4.5, 8, 10.9, 13.5]);
+    });
+
+    it('has no way through the walls of the new rooms, nor up onto their furniture', () => {
+        // Everywhere a pilot can get to from the hangar, a step at a time: on a deck, on a stair, or on a door's coaming.
+        const STEP = 0.2;
+        const seen = new Set<string>();
+        const todo: [number, number, number][] = [[18.8, 15.4, 4.5]];
+        const odd: string[] = [];
+        while (todo.length) {
+            const [x, z, y] = todo.pop()!;
+            const key = `${Math.round(x / STEP)},${Math.round(z / STEP)},${Math.round(y / 0.5)}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const stair = (x < 19.6 && z > 16.6 && z < 21.6) || (x > 28.5 && x < 30.2 && z > 32.2 && z < 41.2);
+            const over = Math.min(...[4.5, 8, 10.9, 13.5].map(d => y - d).filter(d => d > -0.01));
+            if (!stair && over > 0.4) odd.push(`${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`);
+            if (x < 18.1 || x > 33.05 || z < 4.95 || z > 47.05) { if (y < 13 && x > 18.1) odd.push(`out at ${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`); continue; }
+            for (const [dx, dz] of [[STEP, 0], [-STEP, 0], [0, STEP], [0, -STEP]]) {
+                const h = surface.floorAt(x + dx, z + dz, y);
+                if (!Number.isFinite(h) || h - y > 0.4 || surface.blocked(x, z, x + dx, z + dz, y)) continue;
+                todo.push([x + dx, z + dz, h]);
+            }
+        }
+        assert.deepEqual(odd.slice(0, 5), [], `${odd.length} of ${seen.size}`);
+        assert.ok(seen.size > 5000, `${seen.size} spots`);
+    });
+
     it('has the other pilots in the ready room, on open floor or in a seat, and none in the way up to the deck', () => {
         assert.equal(KUZ_CREW_SPOTS.length, 4);
         assert.equal(KUZ_CREW_SPOTS.filter(s => s.seated).length, 1);
