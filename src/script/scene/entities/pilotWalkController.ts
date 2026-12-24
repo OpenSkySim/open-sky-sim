@@ -12,7 +12,7 @@
  * sticking to it.
  */
 import { PILOT_RUN_SPEED_MPS, PILOT_WALK_SPEED_MPS } from './pilotWalk';
-import { stairShare, stairSpeedScale } from './pilotStairs';
+import { stairPace } from './pilotStairs';
 
 /** Highest step the pilot takes in stride (m): a kerb, a low step. */
 export const WALK_MAX_STEP_UP_M = 0.4;
@@ -28,12 +28,8 @@ const TURN_RATE_RAD_S = 150 * Math.PI / 180;
 const MAX_SUBSTEP_M = 0.1;
 /** The floor's grade is measured this far ahead of and behind the pilot (m). */
 const GRADE_PROBE_M = 0.6;
-/**
- * The steepest floor the grade counts (rise per metre): a ship's stair is
- * ~0.75, so a probe GRADE_PROBE_M off finds up to ~0.45 m of it, more than a
- * single step up. Higher there is a wall or a ledge, not a slope.
- */
-const GRADE_MAX = 1;
+/** ... followed there in steps this long (m), less than a ladder's tread, so a steep one is climbed tread by tread. */
+const GRADE_STEP_M = 0.1;
 /**
  * How fast the grade follows the floor (per second): a stair's floor, probed
  * at two points, reads one riser more or less as each passes underfoot, and
@@ -124,7 +120,7 @@ export class PilotWalkController {
 
         const forward = clamp(intent.forward, -1, 1);
         // A stair is taken more slowly, a tread at a time.
-        const stair = stairSpeedScale(stairShare(this.grade));
+        const stair = stairPace(this.grade);
         const target = stair * (forward >= 0
             ? forward * (intent.run ? PILOT_RUN_SPEED_MPS : PILOT_WALK_SPEED_MPS)
             : forward * BACK_SPEED_MPS);
@@ -153,17 +149,24 @@ export class PilotWalkController {
 
     /**
      * The floor's rise per metre along the heading, from GRADE_PROBE_M behind
-     * to as far ahead. A wall, an edge or no floor there (more than a step
-     * off) counts as level: it is not a slope.
+     * to as far ahead. From a wall, an edge or no floor on the way (more than
+     * a step off) on it counts as level: it is not a slope.
      */
     private gradeHere(): number {
-        const dx = Math.sin(this.heading) * GRADE_PROBE_M;
-        const dz = Math.cos(this.heading) * GRADE_PROBE_M;
-        const reach = Math.max(WALK_MAX_STEP_UP_M, GRADE_PROBE_M * GRADE_MAX);
-        const level = (h: number) => (Number.isFinite(h) && Math.abs(h - this.y) <= reach ? h : this.y);
-        const ahead = level(this.world.groundAt(this.x + dx, this.z + dz, this.y));
-        const behind = level(this.world.groundAt(this.x - dx, this.z - dz, this.y));
-        return (ahead - behind) / (2 * GRADE_PROBE_M);
+        return (this.floorAlong(1) - this.floorAlong(-1)) / (2 * GRADE_PROBE_M);
+    }
+
+    /** The floor's height GRADE_PROBE_M ahead (`way` 1) or behind (-1), followed there a step at a time. */
+    private floorAlong(way: 1 | -1): number {
+        const sx = Math.sin(this.heading) * way, sz = Math.cos(this.heading) * way;
+        const steps = Math.round(GRADE_PROBE_M / GRADE_STEP_M);
+        let y = this.y;
+        for (let i = 1; i <= steps; i++) {
+            const h = this.world.groundAt(this.x + sx * GRADE_STEP_M * i, this.z + sz * GRADE_STEP_M * i, y);
+            if (!(Math.abs(h - y) <= WALK_MAX_STEP_UP_M)) break;
+            y = h;
+        }
+        return y;
     }
 
     /** Rise per metre from here toward (x, z), over SLOPE_PROBE_M, past any kerb at the near end. */

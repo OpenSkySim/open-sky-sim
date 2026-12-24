@@ -89,11 +89,11 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         assert.ok(face >= 20, `${face} faces`);
     });
 
-    // Through the round door in the hangar's starboard wall, up the stair aft
-    // in the shaft along it, along the corridor and into the room.
+    // Through the round door in the hangar's starboard wall, up the ladder in the
+    // niche aft of it, along the passage and into the room.
     const UP_FROM_HANGAR: [number, number][] = [
-        [16, 15.5], [18.85, 15.5],
-        [18.85, 22.1], [18.85, 24.5],
+        [16, 15.5], [19.05, 15.5],
+        [19.05, 22.1], [19.05, 24.5],
         [23.45, 24.5], [24.35, 24.8],
         [24.35, 28.5],
     ];
@@ -113,10 +113,13 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         assert.ok(Math.abs(c.y - 4.5) < 0.01, `on the hangar floor: y ${c.y}`);
     });
 
-    // From the start, across behind the chairs to the aft door, up the trunk's
-    // stair aft into the island, and straight on out of the door in its stern.
+    // From the start, across behind the chairs to the aft door, along the passage
+    // to the niche and up its ladder forward, round to the next one and up that aft
+    // into the island, and straight on out of the door in its stern.
     const UP_TO_DECK: [number, number][] = [
         [29.35, 30.0], [29.35, 32.3],
+        [29.35, 38.15], [31.35, 38.15],
+        [31.35, 34.2], [29.35, 34.2],
         [29.35, 41.5], [29.35, 45.0],
     ];
 
@@ -149,22 +152,21 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         { name: 'bunk room', deck: 'gallery', into: [[27.65, 34.0], [25.0, 34.0]] },
         { name: 'wardroom', deck: 'gallery', into: [[27.65, 42.5], [25.2, 42.5]] },
         { name: 'chart room', deck: 'gallery', into: [[27.65, 26.8], [30.2, 26.8]] },
-        { name: 'radio room', deck: 'gallery', into: [[29.35, 36.95], [31.5, 36.95]] },
+        { name: 'radio room', deck: 'gallery', into: [[27.65, 43.0], [30.2, 43.0]] },
     ];
     const DECKS = {
-        // From the hangar's side of its door, the foot of the stair, across into the passage.
-        hangar: { y: 4.5, start: [16.5, 15.5], way: [[18.85, 15.5], [21, 15.5]] },
+        // From the hangar's side of its door, the foot of the stair, in the passage.
+        hangar: { y: 4.5, start: [16.5, 15.5], way: [[19.05, 15.5], [21, 15.5]] },
         // From the ready room's door in the corridor, to the passage aft off it.
-        'ready room': { y: 8, start: [21.5, 24.5], way: [[18.9, 24.5], [18.9, 26.5]] },
-        // From the ready room up the trunk to its landing, and into the passage.
-        gallery: { y: 10.9, start: [29.35, 30], way: [[29.35, 32.2], [29.35, 36.95]] },
+        'ready room': { y: 8, start: [21.5, 24.5], way: [[19.05, 24.5], [19.05, 26.5]] },
+        // From the ready room up the ladder in the niche aft of it, and out into the passage.
+        gallery: { y: 10.9, start: [29.35, 30], way: [[29.35, 32.2], [29.35, 38.15], [31.35, 38.15], [31.35, 34.2], [27.65, 34.2]] },
     } as const;
 
     for (const { name, deck, into } of ROOMS) {
         it(`walks into the ${name} on the ${deck} deck, and back`, () => {
             const { y, start, way } = DECKS[deck];
             const route = [...way.map(p => [...p] as [number, number])];
-            if (deck === 'gallery' && name !== 'radio room') route.push([27.65, 36.95]);
             route.push(...into);
             const c = pilot();
             c.place(start[0], start[1], 0, deck === 'hangar' ? 4.5 : 8);
@@ -187,6 +189,43 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         assert.deepEqual(levels, [4.5, 8, 10.9, 13.5]);
     });
 
+    // The ladders (ulyanovsk_decks.py LADDERS): the middle, the foot and the top, and the decks they join.
+    const LADDERS = [
+        { x: 19.05, z0: 17.1, z1: 19.62, y0: 4.5, y1: 8 },
+        { x: 31.35, z0: 37.5, z1: 35.34, y0: 8, y1: 10.9 },
+        { x: 29.35, z0: 35.3, z1: 37.28, y0: 10.9, y1: 13.5 },
+    ];
+
+    it('climbs each steep ladder up and down, a little off its middle too, no faster than a climb', () => {
+        for (const l of LADDERS) {
+            const way = Math.sign(l.z1 - l.z0);
+            for (const off of [-0.2, 0, 0.2]) {
+                const c = pilot();
+                c.place(l.x + off, l.z0 - way * 0.5, way > 0 ? 0 : Math.PI, l.y0);
+                let last = c.y, steepest = 0, frames = 0;
+                const seen = (p: PilotWalkController) => {
+                    steepest = Math.max(steepest, Math.abs(p.grade));
+                    if (Math.abs(p.y - last) > 1e-6) last = p.y;
+                    if (p.y > l.y0 + 0.01 && p.y < l.y1 - 0.01) frames++;
+                };
+                const at = () => `ladder ${l.x}, ${off} off: at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`;
+                assert.ok(follow(c, [[l.x + off, l.z1 + way * 0.5]], 30, seen) && Math.abs(c.y - l.y1) < 0.02, `up ${at()}`);
+                assert.ok(steepest > 1.1, `steep: ${steepest.toFixed(2)}`);
+                assert.ok(frames / 60 > 2, `${(frames / 60).toFixed(1)} s on it`);
+                assert.ok(follow(c, [[l.x + off, l.z0 - way * 0.5]], 30, seen) && Math.abs(c.y - l.y0) < 0.02, `down ${at()}`);
+            }
+        }
+    });
+
+    it('keeps a pilot out of each hatch but at the top of its ladder', () => {
+        for (const l of LADDERS) {
+            const way = Math.sign(l.z1 - l.z0);
+            const mid = l.z1 - way * 0.6;
+            assert.ok(surface.blocked(l.x, l.z0 - way * 0.6, l.x, l.z0 + way * 1.0, l.y1), `ladder ${l.x}: chained at the back`);
+            for (const s of [-1, 1]) assert.ok(surface.blocked(l.x + s * 0.8, mid, l.x + s * 0.5, mid, l.y1), `ladder ${l.x}: chained at the side`);
+        }
+    });
+
     it('has no way through the walls of the new rooms, nor up onto their furniture', () => {
         // Everywhere a pilot can get to from the hangar, a step at a time: on a deck, on a stair, or on a door's coaming.
         const STEP = 0.2;
@@ -198,7 +237,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
             const key = `${Math.round(x / STEP)},${Math.round(z / STEP)},${Math.round(y / 0.5)}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            const stair = (x < 19.6 && z > 16.6 && z < 21.6) || (x > 28.5 && x < 30.2 && z > 32.2 && z < 41.2);
+            const stair = LADDERS.some(l => Math.abs(x - l.x) < 0.66 && z > Math.min(l.z0, l.z1) - 0.05 && z < Math.max(l.z0, l.z1) + 0.05);
             const over = Math.min(...[4.5, 8, 10.9, 13.5].map(d => y - d).filter(d => d > -0.01));
             if (!stair && over > 0.4) odd.push(`${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`);
             if (x < 18.1 || x > 33.05 || z < 4.95 || z > 47.05) { if (y < 13 && x > 18.1) odd.push(`out at ${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`); continue; }

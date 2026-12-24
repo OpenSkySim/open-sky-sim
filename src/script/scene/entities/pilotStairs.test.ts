@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { LegParts, SizedFootPlacer, solveLeg, stairShare, stairSpeedScale, stairStrideScale, STAIR_STRIDE_M } from './pilotStairs';
+import { LegParts, SizedFootPlacer, solveLeg, stairPace, stairShare, stairSpeedScale, stairStrideScale, STAIR_STRIDE_M } from './pilotStairs';
 import { PILOT_MODEL_URL } from './pilotFigure';
 import { PilotGait, PILOT_CLIP_WALK, PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M } from './pilotWalk';
 
@@ -34,7 +34,7 @@ async function walkStair(dir: 1 | -1, tread: number, riser: number, size = 1) {
     mixer.setTime(0);
     const floor = (z: number) => Math.floor(z / tread) * riser;
     const share = stairShare(riser / tread);
-    const speed = PILOT_WALK_SPEED_MPS * stairSpeedScale(share);
+    const speed = PILOT_WALK_SPEED_MPS * stairPace(riser / tread);
     const scale = (v: THREE.Vector3) => v.clone().multiplyScalar(size);
     const gait = new PilotGait({ idle: 1, walk: 1, run: 1 });
     const placer = new SizedFootPlacer();
@@ -48,7 +48,7 @@ async function walkStair(dir: 1 | -1, tread: number, riser: number, size = 1) {
     const last = legs.map(() => ({ planted: false, y: NaN, x: NaN, z: NaN, v: [NaN, NaN, NaN] }));
     for (let f = 0; f < 480; f++) {
         z += dir * speed * dt;
-        gait.update(dt, speed / size, stairStrideScale(share, placer.stairStride), stairSpeedScale(share));
+        gait.update(dt, speed / size, stairStrideScale(share, placer.stairStride), stairPace(riser / tread));
         mixer.setTime(gait.gaitPhase * clip.duration);
         const at = new THREE.Vector3(0, floor(z), z);
         const y = placer.place(dt, legs, at, dir > 0 ? 0 : Math.PI, share, (_x, wz) => floor(wz), gait.stride, size);
@@ -102,6 +102,22 @@ describe('pilot on stairs (pilotStairs.ts)', () => {
         assert.equal(stairStrideScale(0), 1);
         assert.ok(Math.abs(stairStrideScale(1) * PILOT_WALK_STRIDE_M - STAIR_STRIDE_M) < 1e-9);
     });
+
+    for (const dir of [1, -1] as const) {
+        it(`climbs ${dir > 0 ? 'up' : 'down'} a ship's ladder (tread 0.18 m, riser 0.25 m) a tread a step`, async () => {
+            const flat = await walkStair(dir, 1000, 0);
+            const r = await walkStair(dir, 0.18, 0.25);
+            assert.ok(r.falls.length >= 8, `${r.falls.length} footfalls`);
+            for (const f of r.falls) assert.ok(f.off < 0.03, `footfall ${f.off.toFixed(3)} m off its tread's middle`);
+            for (let k = 1; k < r.falls.length; k++) {
+                assert.equal(r.falls[k].tread - r.falls[k - 1].tread, dir, `one tread a step: ${r.falls.map(f => f.tread).join(', ')}`);
+            }
+            assert.ok(r.slide < 0.01, `a planted foot moved ${r.slide.toFixed(3)} m in a frame`);
+            assert.ok(r.gap - flat.gap < 0.09, `lower foot ${(r.gap - flat.gap).toFixed(3)} m higher than on the flat`);
+            assert.ok(r.straight >= 0.6, `one leg nearly straight ${(r.straight * 100).toFixed(0)}% of the time`);
+            assert.ok(r.bodyJump < 0.02 && r.bodyJerk < 15, `the body jumped ${r.bodyJump.toFixed(3)} m, jolted ${r.bodyJerk.toFixed(1)} m/s2`);
+        });
+    }
 
     describe('the walker on a stair, up and down, as on board (treads 0.35 and 0.27 m, risers 0.2 m)', () => {
         for (const [tread, riser] of [[0.35, 0.2], [0.27, 0.198]]) {

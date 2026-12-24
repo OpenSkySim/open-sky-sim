@@ -10,7 +10,7 @@ import { updateUniforms } from '../utils';
 import { PILOT_BARE_HEAD_NODES, PILOT_HELMET_NODES, PilotFigure, partBone } from './pilotFigure';
 import { ARM_LIMITS, ClipPoseKeeper, LEG_LIMITS, LimbParts, limitLimbParts } from './pilotJoints';
 import { DEFAULT_PILOT_LOOK, PilotLook, armSpreadRad } from './pilotLook';
-import { FootGround, LegParts, SizedFootPlacer, stairShare, stairSpeedScale, stairStrideScale } from './pilotStairs';
+import { FootGround, LegParts, SizedFootPlacer, stairPace, stairShare, stairStrideScale } from './pilotStairs';
 import {
     PILOT_CHAIR_CYCLE_S, PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_RUN, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS,
     PILOT_WALK_SPEED_MPS, PilotGait,
@@ -299,7 +299,7 @@ export class PilotWalkerEntity implements Entity {
             const sat = this.seatedShare;
             this.updateTurnRate(delta, sat > 0);
             const walking = this.gait.update(delta, sat > 0 ? 0 : this.speedMps / size,
-                stairStrideScale(stair, this.feet.stairStride), stairSpeedScale(stair), this.turnRate);
+                stairStrideScale(stair, this.feet.stairStride), stairPace(this.grade), this.turnRate);
             this.chairTime = sat > 0 ? this.chairTime + delta : 0;
             this.lod.poseClips(this.blendSeated(walking, sat));
             // Bent from the clips' pose each frame, never from last frame's bend.

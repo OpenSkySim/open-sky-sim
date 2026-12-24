@@ -26,7 +26,7 @@ import { PILOT_WALK_STRIDE_M } from './pilotWalk';
 /** One cycle (two steps) on a stair before its treads are measured (m): a tread a step. */
 export const STAIR_STRIDE_M = 0.6;
 /** The stair stride, two treads, is kept within these (m). */
-const STAIR_STRIDE_MIN_M = 0.4;
+const STAIR_STRIDE_MIN_M = 0.3;
 const STAIR_STRIDE_MAX_M = 0.8;
 /** Grade (rise per metre along the heading) from which the floor counts as a stair, and by which it fully does. */
 const STAIR_GRADE_FROM = 0.15;
@@ -146,6 +146,15 @@ const STAIR_SLOWDOWN = 0.55;
 /** Walking and running speed at stair share `share`, as a share of the flat floor's. */
 export function stairSpeedScale(share: number): number {
     return 1 - STAIR_SLOWDOWN * share;
+}
+
+/**
+ * Walking and running speed on a floor of `grade` (rise per metre along the heading), as a share of
+ * the flat floor's: a stair's, and on one steeper than 45 degrees (a ship's ladder) less again, so
+ * it is climbed no faster than that.
+ */
+export function stairPace(grade: number): number {
+    return stairSpeedScale(stairShare(grade)) / Math.max(1, Math.abs(grade));
 }
 
 /** The gait's stride at stair share `share`, as a share of the flat walk's; `stairStride`: the stair's, two treads (m). */
@@ -307,6 +316,8 @@ export class PilotFootPlacer {
     private strideTrim = 0;
     /** The depth of the last tread found (m), NaN if none. */
     private foundTread = NaN;
+    /** The stair being walked has been measured (measure), since it was stepped onto. */
+    private measured = false;
     /** How far the body has gone over from riding the floor to riding the planned steps (0..1). */
     private stairRideW = 0;
     /** The upper body's lean (rad, forward positive), eased. */
@@ -361,6 +372,8 @@ export class PilotFootPlacer {
         if (before !== after) this.down = before < after;
         const stair = share > 0;
         const down = stair && this.down;
+        if (!stair) this.measured = false;
+        else if (!this.measured) this.measure(position, sin, cos, footGround);
         this.leanRad += ((stair ? (down ? LEAN_DOWN_RAD : LEAN_UP_RAD) * share : 0) - this.leanRad)
             * (1 - Math.exp(-LEAN_EASE_PER_S * delta));
         let feet = 0;
@@ -483,6 +496,27 @@ export class PilotFootPlacer {
             this.bendLeg(legs[i], this.spotX[i], this.restAnkleY + rise + this.lift[i], this.spotZ[i], scale);
         }
         return this.bodyY;
+    }
+
+    /**
+     * The tread under the walker and the riser at its edge, as a ship's ladder is stepped onto: they
+     * are far from a stair's, and a stride planned for those would miss its treads. An ordinary
+     * stair (no steeper than 45 degrees) is learnt as it is climbed.
+     */
+    private measure(position: THREE.Vector3, sin: number, cos: number, footGround: FootGround): void {
+        this.foundTread = NaN;
+        const z = this.treadMiddle(position, sin, cos, 0, 0, position.y, footGround) + FOOT_SOLE_M;
+        const tread = this.foundTread;
+        if (!Number.isFinite(tread)) return;
+        const h = this.floorAt(position, sin, cos, 0, z, position.y, footGround);
+        const rise = Math.abs(this.floorAt(position, sin, cos, 0, z + tread, h, footGround) - h);
+        const back = Math.abs(this.floorAt(position, sin, cos, 0, z - tread, h, footGround) - h);
+        if (Math.abs(rise - back) > RISER_MIN_M || rise < RISER_MIN_M || rise > RISER_MAX_M) return;
+        this.measured = true;
+        if (rise <= tread) return;
+        this.tread = tread;
+        this.riser = rise;
+        this.strideTrim = 0;
     }
 
     /** Foot `i` lifts off (`wx`, `wz`: where the clip has it, world; `rz` ahead of the hip): it swings from where it stood. */
