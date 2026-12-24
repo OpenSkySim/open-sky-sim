@@ -7,7 +7,7 @@ import { Entity } from '../entity';
 import { Model, ModelManager } from '../models/models';
 import { Scene, SceneLayers } from '../scene';
 import { updateUniforms } from '../utils';
-import { PilotFigure, partBone } from './pilotFigure';
+import { PILOT_BARE_HEAD_NODES, PILOT_HELMET_NODES, PilotFigure, partBone } from './pilotFigure';
 import { ARM_LIMITS, ClipPoseKeeper, LEG_LIMITS, LimbParts, limitLimbParts } from './pilotJoints';
 import { DEFAULT_PILOT_LOOK, PilotLook, armSpreadRad } from './pilotLook';
 import { FootGround, LegParts, SizedFootPlacer, stairShare, stairSpeedScale, stairStrideScale } from './pilotStairs';
@@ -106,6 +106,18 @@ export class PilotWalkerEntity implements Entity {
      * treads); without, the figure walks the flat ground at its feet.
      */
     footGround: FootGround | undefined;
+    /**
+     * Where the floor walked on is (scene frame), if it moves: the ship's
+     * place, set with `position`. The steps are planned and the body climbs
+     * on the deck, not in the sea she sails through.
+     */
+    readonly floorOrigin = new THREE.Vector3();
+    private readonly onFloor = new THREE.Vector3();
+    /** footGround, in the floor's own frame. */
+    private readonly floorGround: FootGround = (x, z, fromY) => {
+        const o = this.floorOrigin;
+        return this.footGround ? this.footGround(x + o.x, z + o.z, fromY + o.y) - o.y : NaN;
+    };
     /** Each leg's parts (left, right), and what puts their feet on the floor (pilotStairs.ts). */
     private legs: LegParts[] = [];
     /** Legs and arms, held to their joints' ranges each frame (pilotJoints.ts). */
@@ -293,8 +305,9 @@ export class PilotWalkerEntity implements Entity {
             // Bent from the clips' pose each frame, never from last frame's bend.
             this.keeper?.begin();
             if (this.footGround && this.legs.length === 2 && sat === 0) {
-                this.drawPosition.y = this.feet.place(delta, this.legs, this.position, this.heading, stair, this.footGround,
-                    this.gait.stride, size);
+                this.onFloor.subVectors(this.position, this.floorOrigin);
+                this.drawPosition.y = this.floorOrigin.y + this.feet.place(delta, this.legs, this.onFloor, this.heading, stair,
+                    this.floorGround, this.gait.stride, size);
             }
             for (const limb of this.limbs) limitLimbParts(limb);
             this.spreadArms(armSpreadRad(this._look.girth));
@@ -380,6 +393,7 @@ export class PilotWalkerEntity implements Entity {
 
     rebase(shift: FrameShift): void {
         shift.point(this.position);
+        shift.point(this.floorOrigin);
     }
 }
 
@@ -390,9 +404,10 @@ const _leanAxis = new THREE.Vector3(1, 0, 0);
 /** An arm spreads about the model's +Z: down (-Y) swings towards +X. */
 const _spreadAxis = new THREE.Vector3(0, 0, 1);
 
-/** The meshes of the upper body, waist up: torso, head, both arms. */
+/** The meshes of the upper body, waist up: torso, head with what it wears (hair or helmet), both arms. */
 function upperBodyParts(model: Model): THREE.Object3D[] {
-    const bones = new Set(['Torso', 'Head', 'UpperArmL', 'ForearmL', 'UpperArmR', 'ForearmR']);
+    const bones = new Set(['Torso', 'Head', 'UpperArmL', 'ForearmL', 'UpperArmR', 'ForearmR',
+        ...PILOT_BARE_HEAD_NODES, ...PILOT_HELMET_NODES]);
     return (model.lod[0]?.volumes ?? []).filter(o => bones.has(partBone(o)));
 }
 

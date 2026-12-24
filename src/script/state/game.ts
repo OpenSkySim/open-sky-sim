@@ -8919,6 +8919,7 @@ export class Game {
         const camera = this.playerCamera.main.position;
         for (const { walker, spot } of this.crew) {
             frame.toWorld(this._frameV.set(spot.x, spot.y, spot.z), walker.position);
+            frame.toWorld(this._frameV.set(0, 0, 0), walker.floorOrigin);
             walker.heading = spot.heading + frame.yaw();
             walker.speedMps = 0;
             walker.grade = 0;
@@ -9421,6 +9422,7 @@ export class Game {
         const z = seat ? c.z + (seat.z - c.z) * sat : c.z;
         const heading = seat ? c.heading + wrapAngle(seat.heading - c.heading) * sat : c.heading;
         onFoot.frame.toWorld(this._frameV.set(x, c.y, z), w.position);
+        onFoot.frame.toWorld(this._frameV.set(0, 0, 0), w.floorOrigin);
         w.heading = heading + onFoot.frame.yaw();
         w.speedMps = seat?.seated ? 0 : c.groundSpeed;
         w.grade = seat ? 0 : c.grade;

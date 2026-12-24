@@ -12,6 +12,8 @@ import {
     CHAIR_ARMREST_HALF_LENGTH_M, CHAIR_ARMREST_HALF_WIDTH_M, CHAIR_ARMREST_TOP_M, CHAIR_ARMREST_X_M, CHAIR_BACK_BEHIND_M,
     CHAIR_BACK_HEIGHT_M, CHAIR_BACK_LEAN_M, CHAIR_SEAT_TOP_M, SEAT_HIPS_BACK_M,
 } from './pilotSeats';
+import { stairSpeedScale } from './pilotStairs';
+import { PilotWalkerEntity } from './pilotWalker';
 import {
     PILOT_CHAIR_CYCLE_S, PILOT_CHAIR_POSE_S, PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_SIT, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS,
     PILOT_WALK_SPEED_MPS, PILOT_WALK_STRIDE_M, PilotGait, TURN_STEP_WEIGHT, pilotGaitWeights,
@@ -470,8 +472,63 @@ async function fakeModels(): Promise<ModelManager> {
         },
         tintModel: () => { },
         setLampShare: () => { },
+        xrayMaterial: () => new THREE.MeshBasicMaterial(),
     } as unknown as ModelManager;
 }
+
+describe('PilotWalkerEntity on a ship\'s stair', () => {
+    const TREAD = 0.27, RISER = 0.198;
+    /** Walks a stair on a deck going `ship` (m/s) along it, `dir` 1 up, -1 down: per frame the body over the stair's line, and the ankles, on deck (m). */
+    const climb = async (dir: 1 | -1, ship: number, dt: number) => {
+        const models = await fakeModels();
+        const walker = new PilotWalkerEntity(models);
+        const floor = (z: number) => Math.floor(z / TREAD) * RISER;
+        const deck = new THREE.Vector3(3000, -4, -2000);
+        const parts = models.getModel(PILOT_MODEL_URL).lod[0].volumes;
+        const head = parts.find(o => partBone(o) === 'Head')!;
+        const worn = parts.filter(o => [...PILOT_BARE_HEAD_NODES, ...PILOT_HELMET_NODES].includes(partBone(o)));
+        assert.ok(worn.length >= 3);
+        walker.footGround = (_x, z, _fromY) => deck.y + floor(z - deck.z);
+        walker.heading = dir > 0 ? 0 : Math.PI;
+        walker.grade = dir * RISER / TREAD;
+        walker.speedMps = PILOT_WALK_SPEED_MPS * stairSpeedScale(1);
+        const body: number[] = [], ankles: number[] = [];
+        let hairOff = 0;
+        let z = 5;
+        for (let t = 0; t < 8; t += dt) {
+            z += dir * walker.speedMps * dt;
+            deck.z += ship * dt;
+            walker.position.set(deck.x, deck.y + floor(z), deck.z + z);
+            walker.floorOrigin.copy(deck);
+            walker.update(dt);
+            if (t < 2) continue;
+            body.push(walker.shownY - deck.y - z / TREAD * RISER);
+            for (const o of worn) hairOff = Math.max(hairOff, o.position.distanceTo(head.position), o.quaternion.angleTo(head.quaternion));
+            for (const a of walker.debugFeet().ankles) ankles.push(a[1] - deck.y, a[2] - deck.z);
+        }
+        return { body, ankles, hairOff };
+    };
+
+    for (const dir of [1, -1] as const) {
+        it(`walks ${dir > 0 ? 'up' : 'down'} upright, the same under way as at anchor`, async () => {
+            const still = await climb(dir, 0, 1 / 60);
+            assert.ok(still.body.every(b => Math.abs(b) < 0.25), `body ${Math.min(...still.body)}..${Math.max(...still.body)} m off the stair`);
+            assert.ok(still.hairOff < 1e-3, `hair and helmet ${still.hairOff} off the head as it leans`);
+            for (const ship of [11.1, -11.1]) {
+                const sailing = await climb(dir, ship, 1 / 60);
+                sailing.body.forEach((b, i) => assert.ok(Math.abs(b - still.body[i]) < 0.01, `${ship} m/s: body ${b} m, at anchor ${still.body[i]}`));
+                sailing.ankles.forEach((a, i) => assert.ok(Math.abs(a - still.ankles[i]) < 0.02, `${ship} m/s: ankle ${a} m, at anchor ${still.ankles[i]}`));
+            }
+        });
+
+        it(`stays on the stair ${dir > 0 ? 'up' : 'down'} at a low frame rate`, async () => {
+            for (const fps of [15, 5, 2]) {
+                const { body } = await climb(dir, -11.1, 1 / fps);
+                assert.ok(body.every(b => Math.abs(b) < 0.45), `${fps} fps: body ${Math.min(...body)}..${Math.max(...body)} m off the stair`);
+            }
+        });
+    }
+});
 
 describe('PilotFigure', () => {
     it('wears the helmet or goes bare-headed by showing its head\'s parts, the same model', async () => {

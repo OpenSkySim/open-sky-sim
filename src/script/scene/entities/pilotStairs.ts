@@ -65,6 +65,8 @@ const FOOT_REACH_M = 0.6;
 /** Treads are found by stepping this far along the heading (m); a riser is a change of floor of more than RISER_MIN_M. */
 const SCAN_STEP_M = 0.02;
 const RISER_MIN_M = 0.03;
+/** ... and a stair's riser is no higher than this (m): two footfalls further apart are not two treads on (a long frame's stride). */
+const RISER_MAX_M = 0.3;
 /** A tread is between these deep (m): otherwise it is no stair's, and the footfall stays where the stride puts it. */
 const TREAD_MIN_M = 0.15;
 const TREAD_MAX_M = 0.5;
@@ -332,7 +334,9 @@ export class PilotFootPlacer {
      * Place both feet. `position` and `heading`: where the walker stands (its
      * controller's ground under its middle); `share`: how much of a stair this
      * is (stairShare); `stride`: the ground one gait cycle covers (m).
-     * Returns the world y to draw the model at.
+     * All in the frame of the floor walked on: aboard a ship under way, the
+     * deck's, or her speed would count as the walker's.
+     * Returns the y to draw the model at.
      */
     place(delta: number, legs: readonly LegParts[], position: THREE.Vector3, heading: number, share: number,
         footGround: FootGround, stride = PILOT_WALK_STRIDE_M * stairStrideScale(share, this.stairStride)): number {
@@ -459,10 +463,13 @@ export class PilotFootPlacer {
             // The climb's own rate (the stair's slope, as measured, at the walker's speed) and the
             // spring on what is left over.
             const climb = (down ? -1 : 1) * this.riser / Math.max(this.tread, TREAD_MIN_M) * along * share;
+            // Solved over the frame, not stepped: stepped, it blows up in a long frame (below 6 fps).
             const w = BODY_SPRING_PER_S;
-            const h = Math.min(delta, 0.05);
-            this.bodyV += (w * w * (ride - this.bodyY) + 2 * w * (climb - this.bodyV)) * h;
-            this.bodyY += this.bodyV * h;
+            const off = this.bodyY - (ride - climb * delta);
+            const drift = this.bodyV - climb + w * off;
+            const left = Math.exp(-w * delta);
+            this.bodyY = ride + (off + drift * delta) * left;
+            this.bodyV = climb + (drift - w * (off + drift * delta)) * left;
         } else {
             const y0 = this.bodyY;
             this.bodyY += (ride - this.bodyY) * (1 - Math.exp(-BODY_EASE_PER_S * delta));
@@ -534,7 +541,7 @@ export class PilotFootPlacer {
         // step, so it is averaged: the stride it sets would otherwise wobble).
         if (step.mode !== StepMode.Swing) {
             const rise = Math.abs(step.y - step.fromY);
-            if (rise > RISER_MIN_M) this.riser += (rise / 2 - this.riser) * MEASURE_RATE;
+            if (rise > RISER_MIN_M && rise / 2 <= RISER_MAX_M) this.riser += (rise / 2 - this.riser) * MEASURE_RATE;
             if (Number.isFinite(this.foundTread)) this.tread += (this.foundTread - this.tread) * MEASURE_RATE;
         }
         // The arc: over the line from tread to tread, high enough that heel and toe clear what lies between.
