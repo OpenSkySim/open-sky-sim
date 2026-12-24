@@ -165,6 +165,13 @@ const PAD_RELEVANCE_M = 400_000;
  * needs this spread over several frames instead of firing all at once.
  */
 const TREE_INITIAL_ATTACHES_PER_FRAME = 1;
+/**
+ * The same under the loading screen, where a long frame shows nobody
+ * anything. One at a time, the last of a city's 200 tiles were still being
+ * planted when all else was in, and each asks for its buildings' sidecar
+ * again, which starts the wait for a quiet backlog over (Game.holdUntilStreamed).
+ */
+const TREE_HOLD_ATTACHES_PER_FRAME = 6;
 
 /** Main-thread time a frame may spend growing scatter patches (growTrees), ms; a patch stops part way at it. */
 const TREE_GROW_MS = 2;
@@ -2077,7 +2084,7 @@ export class TerrainEntity implements Entity {
             this.growTrees(camera.position, pixelAngle);
             this.reorderTrees(camera.position, pixelAngle);
             this.roads.buildPendingLevels(ROAD_LEVEL_BUILD_MS);
-            this.buildings.buildPending(this.loadingHold ? BUILDING_HOLD_BUILD_MS : BUILDING_BUILD_MS);
+            this.buildings.buildPending(this.loadingHold ? BUILDING_HOLD_BUILD_MS : BUILDING_BUILD_MS, this.loadingHold);
             this.buildings.endFrame(pixelAngle);
         }
     }
@@ -2945,7 +2952,7 @@ export class TerrainEntity implements Entity {
                 }
                 if (!node.under && !meshes.treesRequested) {
                     const src = meshes.treeSource;
-                    if (src && this.treeInitialAttachesThisFrame < TREE_INITIAL_ATTACHES_PER_FRAME) {
+                    if (src && this.treeInitialAttachesThisFrame < (this.loadingHold ? TREE_HOLD_ATTACHES_PER_FRAME : TREE_INITIAL_ATTACHES_PER_FRAME)) {
                         this.treeInitialAttachesThisFrame++;
                         meshes.treesRequested = true;
                         void this.attachTrees(src, meshes, this.treeMaterials);

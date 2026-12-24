@@ -50,6 +50,8 @@ const MAP_BUILDING_BUILD_MS = 12;
 
 /** Tiles the worker has at a time: few, for one released meanwhile is built for nothing. */
 const BUILDS_IN_FLIGHT = 2;
+/** The same under the loading screen: enough to last the worker from one of its rare frames to the next. */
+const HOLD_BUILDS_IN_FLIGHT = 16;
 
 let atOnce = false;
 
@@ -300,9 +302,11 @@ export class BuildingMeshes {
     /**
      * Have queued tiles extruded, nearest first by the order they were
      * attached in, and bind those that are done: by the worker, a tile bound
-     * a frame, or without one here, for up to `budgetMs`.
+     * a frame, or without one here, for up to `budgetMs`. Under the loading
+     * screen (`hold`) nobody sees a frame run long and flying waits for the
+     * last house, so as many are bound as `budgetMs` allows.
      */
-    buildPending(budgetMs: number): void {
+    buildPending(budgetMs: number, hold = false): void {
         if (!this.on) {
             return;
         }
@@ -318,11 +322,11 @@ export class BuildingMeshes {
                     continue;
                 }
                 this.bind(p, patches);
-                if (!atOnce || performance.now() - start >= budgetMs) {
+                if (!(atOnce || hold) || performance.now() - start >= budgetMs) {
                     break;
                 }
             }
-            while (this.pending.length > 0 && this.building < BUILDS_IN_FLIGHT) {
+            while (this.pending.length > 0 && this.building < (hold ? HOLD_BUILDS_IN_FLIGHT : BUILDS_IN_FLIGHT)) {
                 const p = this.pending.shift()!;
                 if (gone(p)) {
                     continue;
