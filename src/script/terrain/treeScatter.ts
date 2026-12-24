@@ -30,17 +30,19 @@ import { PaletteCategory } from '../config/palettes/palette';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../scene/materials/materials';
 import { TreeBillboardPointFragProgram } from '../scene/materials/shaders/treeBillboardFP';
 import { TreeBillboardPointVertProgram } from '../scene/materials/shaders/treeBillboardVP';
-import { ROCK_SHAPE_COUNT } from '../scene/vegetation/stoneSprites';
-import { Species, TREE_LEAF_GAIN } from '../scene/vegetation/treeSprites';
+import { TREE_LEAF_GAIN } from '../scene/vegetation/treeSprites';
 import { PtmTile } from './ptm';
+import { INSTANCE_FLOATS, ScatterBatch, ScatterTests, ScatterWorkerClient } from './scatterClient';
+import { skipMatrixWhileHidden } from './tileFrameBounds';
+import { EmitInstance, PatchSpec, generateInstances } from './treeGenerate';
 import {
     CLUTTER_SPACING_M2, GREEN_DENSITY_BOOST, OPEN_GROUND_CLASSES, STONE_HEIGHT_M, STONE_SCALE_JITTER, STONE_SCALE_MIN,
     TOTAL_CLUTTER_SAFETY_CAP, buildStoneQuadGeometry, greenSplit,
 } from './stones';
 import {
-    BUSH_SCALE, HEATH_CLASS, MANGROVE_CLASS, SHRUB_CLASS, SHRUB_SCALE, TOTAL_TREE_SAFETY_CAP, TREE_HEIGHT_M,
-    TREE_MIN_SIZE_PX, TREE_RANGE_UNIFORM, buildTreeQuadGeometry, forestSpecies, grownSizeM, hash01, instancedMeshOver,
-    loneTreeSpecies, spacingOf, tileTropicality, treeKeepAt, treeSpacingM, writeScaleTranslate,
+    TOTAL_TREE_SAFETY_CAP, TREE_HEIGHT_M,
+    TREE_MIN_SIZE_PX, TREE_RANGE_UNIFORM, buildTreeQuadGeometry, grownSizeM, hash01, instancedMeshOver,
+    spacingOf, tileTropicality, treeKeepAt, treeSpacingM, writeScaleTranslate,
 } from './treeBillboards';
 
 /**
@@ -73,12 +75,26 @@ export interface ScatterTextures {
     stone?: THREE.Texture;
 }
 
+/** Instances asked of the worker at a time. */
+const REMOTE_CHUNK = 4096;
+
+/** A tile whose instances a worker generates. */
+export interface RemoteScatter {
+    worker: ScatterWorkerClient;
+    /** What keepsOff was opened as. */
+    tileId: number;
+    /** The worker's own exclusions, for the main thread to do without it. */
+    local: () => ScatterTests;
+}
+
 /** What one tile scatters with: shared by its patches. */
 interface ScatterSource {
     tile: PtmTile;
     materials: SceneMaterialManager;
     textures: ScatterTextures;
     onExcluded?: (x: number, z: number, y: number) => boolean;
+    /** With it `onExcluded` holds only what the worker cannot test. */
+    remote?: RemoteScatter;
     /** Where only low growth stands (under a power line, powerClearance.ts): trees there become shrubs. */
     onLowOnly?: (x: number, z: number) => boolean;
     /** Metres between the vegetation, for the screen-space thinning (treeSpacingM). */
@@ -122,6 +138,13 @@ export class ScatterCell {
         readonly hasVeg: boolean,
     ) {}
 
+    /** {@link bounds} in the frame of the tile group `treesGroup` hangs in. */
+    tileBounds(treesGroup: THREE.Object3D): THREE.Sphere {
+        return this.inTile ??= this.bounds.clone().applyMatrix4(treesGroup.matrix);
+    }
+
+    private inTile: THREE.Sphere | undefined;
+
     /**
      * The share of this patch the shader can keep anywhere in it with its
      * near edge `nearM` from the camera: the coverage it needs.
@@ -160,98 +183,40 @@ export class ScatterCell {
      */
     materialize(coverage: number, deadlineMs = Infinity): { added: THREE.InstancedMesh[]; removed: THREE.InstancedMesh[] } {
         const n = Math.min(this.count, Math.ceil(coverage * this.count));
-        if (n <= this.built) {
+        if (n <= this.built && !this.fromWorker) {
             return { added: [], removed: [] };
         }
-        const { tile, onExcluded } = this.source;
-        const total = this.cdf.length > 0 ? this.cdf[this.cdf.length - 1] : 0;
         const veg = this.vegArrays ??= new InstanceArrays(this.count);
         const rocks = this.rockArrays ??= new InstanceArrays(this.count);
         const vegFrom = veg.length;
         const rocksFrom = rocks.length;
-        const pos = tile.landPositions;
-        const attrs = tile.landAttrs;
-        const q = tile.quantScale;
-        const wantVeg = this.source.textures.tree !== undefined;
-        const wantRocks = this.source.textures.stone !== undefined;
-        const tropicality = this.source.tropicality;
+        const { remote, onExcluded, onLowOnly } = this.source;
+        const emit: EmitInstance = (rock, ...instance) => (rock ? rocks : veg).push(...instance);
         let i = this.built;
-        for (; i < n; i++) {
-            if (((i - this.built) & 255) === 255 && performance.now() >= deadlineMs) {
-                break;
-            }
-            const u = fract(radicalInverse(i) + this.offset) * total;
-            const k = upperBound(this.cdf, u);
-            const lo = k > 0 ? this.cdf[k - 1] : 0;
-            const r1 = Math.min(Math.max((u - lo) / Math.max(this.cdf[k] - lo, 1e-12), 0), 1);
-            // Per-instance random numbers: one integer hash of the
-            // instance, salted per use - a sine hash each was most of the cost.
-            const s = Math.imul(i + 1, 0x9e3779b1) ^ this.seed;
-            const r2 = rand(s, 1);
-            const t = this.tris[k];
-            const v = t * 9;
-            const ax = pos[v] * q, ay = pos[v + 1] * q, az = pos[v + 2] * q;
-            const bx = pos[v + 3] * q, by = pos[v + 4] * q, bz = pos[v + 5] * q;
-            const cx = pos[v + 6] * q, cy = pos[v + 7] * q, cz = pos[v + 8] * q;
-            // Uniform in the triangle (Osada et al.).
-            const sr1 = Math.sqrt(r1);
-            const wa = 1 - sr1, wb = sr1 * (1 - r2), wc = sr1 * r2;
-            const x = wa * ax + wb * bx + wc * cx;
-            const y = wa * ay + wb * by + wc * cy;
-            const z = wa * az + wb * bz + wc * cz;
-            if (onExcluded && onExcluded(x, z, y)) {
-                continue;
-            }
-            const a = t * 12;
-            const cls = attrs[a + 3];
-            const tr = attrs[a] / 255, tg = attrs[a + 1] / 255, tb = attrs[a + 2] / 255;
-            const pick = rand(s, 2);
-            let species = -1;
-            let shape = -1;
-            if (spacingOf(cls) > 0) {
-                // Heath: mostly heather-sized shrubs, one clump in four a
-                // gorse or broom bush.
-                species = cls === SHRUB_CLASS ? Species.SHRUB
-                    : cls === HEATH_CLASS ? (pick < 0.25 ? Species.BUSH : Species.SHRUB)
-                        : cls === MANGROVE_CLASS ? Species.MANGROVE
-                            : forestSpecies(pick, rand(s, 8), tropicality);
-            } else {
-                const { pGreen, pTreeGivenGreen, pBushGivenNotTree } = greenSplit(tr, tg, tb);
-                if (rand(s, 3) < pGreen) {
-                    // A tree, else a bush or a plain shrub: a gradient from
-                    // bare ground through scrub to the odd lone tree.
-                    species = rand(s, 4) < pTreeGivenGreen
-                        ? loneTreeSpecies(pick, rand(s, 8), tropicality)
-                        : rand(s, 5) < pBushGivenNotTree ? Species.BUSH : Species.SHRUB;
-                } else {
-                    shape = Math.min(Math.floor(pick * ROCK_SHAPE_COUNT), ROCK_SHAPE_COUNT - 1);
+        if (remote?.worker.working) {
+            const batch = this.fromWorker;
+            this.fromWorker = undefined;
+            if (batch) {
+                const d = batch.data;
+                for (let o = 0; o < d.length; o += INSTANCE_FLOATS) {
+                    if (!onExcluded?.(d[o + 1], d[o + 3], d[o + 2])) {
+                        (d[o] ? rocks : veg).push(d[o + 1], d[o + 2], d[o + 3], d[o + 4], d[o + 5], d[o + 6], d[o + 7],
+                            d[o + 8], d[o + 9], d[o + 10], d[o + 11], d[o + 12], d[o + 13]);
+                    }
                 }
+                i = batch.to;
             }
-            // Under a power line nothing grows past POWER_CLEARANCE_MAX_M: a shrub is about 3 m.
-            if (species >= 0 && species !== Species.SHRUB && this.source.onLowOnly?.(x, z)) {
-                species = Species.SHRUB;
+            if (i < n && !this.asked && !remote.worker.busy) {
+                this.askWorker(remote, i, Math.min(n, i + REMOTE_CHUNK));
             }
-            // Facet normal, pointing up (tile axes: +X east, +Y up, +Z south).
-            let nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
-            let ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
-            let nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-            const nSign = (ny < 0 ? -1 : 1) / (Math.hypot(nx, ny, nz) || 1);
-            nx *= nSign; ny *= nSign; nz *= nSign;
-            const hash = (i + 0.5) / this.count;
-            const jitter = rand(s, 6);
-            const shade = rand(s, 7);
-            if (species >= 0 && wantVeg) {
-                // A little scale jitter reads as size variation without
-                // per-species geometry.
-                const scale = (0.85 + jitter * 0.3)
-                    * (species === Species.SHRUB ? SHRUB_SCALE : species === Species.BUSH ? BUSH_SCALE : 1);
-                // a = lighter/darker variation; the shader mixes the ground
-                // colour 50:50 with the palette green.
-                veg.push(x, y, z, scale, species, nx, ny, nz, tr, tg, tb, (0.3 + shade * 0.3) * 0.72, hash);
-            } else if (shape >= 0 && wantRocks) {
-                rocks.push(x, y, z, STONE_SCALE_MIN + jitter * STONE_SCALE_JITTER, shape, nx, ny, nz, tr, tg, tb,
-                    (0.35 + shade * 0.35) * 0.9, hash);
+            if (!batch) {
+                return { added: [], removed: [] };
             }
+        } else {
+            const local = remote?.local();
+            i = generateInstances(this.spec(), i, n, emit,
+                local?.excluded ? (x, z, y) => local.excluded!(x, z, y) || (onExcluded?.(x, z, y) ?? false) : onExcluded,
+                onLowOnly ?? local?.lowOnly, deadlineMs);
         }
         this.built = i;
         this.coverage = i / Math.max(this.count, 1);
@@ -279,6 +244,54 @@ export class ScatterCell {
             }
         }
         return { added, removed };
+    }
+
+    /** Instances from the worker not taken up yet; whether it still has some to send. */
+    private fromWorker: ScatterBatch | undefined;
+    private asked = false;
+    private remoteId = 0;
+
+    /** How many instances are generated so far, excluded ones included. */
+    get generated(): number {
+        return this.built;
+    }
+
+    private spec(): PatchSpec {
+        const { tile, tropicality, textures } = this.source;
+        return {
+            positions: tile.landPositions, attrs: tile.landAttrs, quantScale: tile.quantScale, tris: this.tris, cdf: this.cdf,
+            count: this.count, offset: this.offset, seed: this.seed, tropicality,
+            veg: textures.tree !== undefined, rocks: textures.stone !== undefined,
+        };
+    }
+
+    closeRemote(): void {
+        const { remote } = this.source;
+        remote?.worker.close(remote.tileId);
+    }
+
+    private askWorker(remote: RemoteScatter, from: number, to: number): void {
+        // The patch's own triangles alone: a tile's land is megabytes.
+        const { tris } = this;
+        const of = <A extends Int16Array | Uint8Array>(all: A, size: number): A => {
+            const out = new (all.constructor as new (n: number) => A)(tris.length * size);
+            for (let k = 0; k < tris.length; k++) {
+                for (let c = 0, from = tris[k] * size, to = k * size; c < size; c++) {
+                    out[to + c] = all[from + c];
+                }
+            }
+            return out;
+        };
+        const spec = this.spec();
+        if (this.remoteId === 0) {
+            this.remoteId = remote.worker.open(remote.tileId, { ...spec, positions: [], attrs: of(spec.attrs, 12), tris: undefined });
+        }
+        this.asked = true;
+        // The land as it is now, each time: stitching a seam moves the tile's
+        // edge in place, and a tree stands on the ground that is drawn.
+        remote.worker.generate(this.remoteId, from, to, of(spec.positions as Int16Array, 9)).then(
+            batch => { this.fromWorker = batch; }, () => { /* the main thread takes over */ },
+        ).finally(() => { this.asked = false; });
     }
 
     /** The meshes the patch has built, vegetation then rocks. */
@@ -309,17 +322,7 @@ export class ScatterCell {
     /** The vegetation's far material: the same, drawn as point sprites (see pointsOver). */
     private vegPointMaterialFor(): THREE.ShaderMaterial {
         if (!this.vegPointMaterial) {
-            this.vegPointMaterial = this.source.materials.build({
-                type: SceneMaterialPrimitiveType.TREE_BILLBOARD,
-                category: PaletteCategory.TERRAIN_FOREST,
-                depthWrite: true,
-                map: this.source.textures.tree!,
-                leafGain: TREE_LEAF_GAIN,
-            }) as THREE.ShaderMaterial;
-            this.vegPointMaterial.vertexShader = TreeBillboardPointVertProgram;
-            this.vegPointMaterial.fragmentShader = TreeBillboardPointFragProgram;
-            this.vegPointMaterial.uniforms.uTreeSpacingM = { value: this.source.vegSpacingM };
-            this.vegPointMaterial.uniforms.uTreeRangeM = TREE_RANGE_UNIFORM;
+            this.vegPointMaterial = treePointMaterial(this.source.materials, this.source.textures.tree!, this.source.vegSpacingM);
         }
         return this.vegPointMaterial;
     }
@@ -338,6 +341,22 @@ export class ScatterCell {
         }
         return this.rockMaterial;
     }
+}
+
+/** The far trees' point-sprite material (see pointsOver), over the tree atlas `map`. */
+export function treePointMaterial(materials: SceneMaterialManager, map: THREE.Texture, spacingM: number): THREE.ShaderMaterial {
+    const m = materials.build({
+        type: SceneMaterialPrimitiveType.TREE_BILLBOARD,
+        category: PaletteCategory.TERRAIN_FOREST,
+        depthWrite: true,
+        map,
+        leafGain: TREE_LEAF_GAIN,
+    }) as THREE.ShaderMaterial;
+    m.vertexShader = TreeBillboardPointVertProgram;
+    m.fragmentShader = TreeBillboardPointFragProgram;
+    m.uniforms.uTreeSpacingM = { value: spacingM };
+    m.uniforms.uTreeRangeM = TREE_RANGE_UNIFORM;
+    return m;
 }
 
 /**
@@ -362,6 +381,7 @@ function pointsOver(mesh: THREE.InstancedMesh, material: THREE.Material, bounds:
     points.frustumCulled = true;
     points.matrixAutoUpdate = false;
     points.visible = false;
+    skipMatrixWhileHidden(points);
     return points;
 }
 
@@ -404,6 +424,7 @@ export function mergedTreePoints(meshes: THREE.InstancedMesh[]): THREE.Points | 
     const points = new THREE.Points(geometry, treePointsOf(parts[0])!.material);
     points.frustumCulled = true;
     points.matrixAutoUpdate = false;
+    skipMatrixWhileHidden(points);
     return points;
 }
 
@@ -431,7 +452,7 @@ export function disposeScatterMesh(mesh: THREE.InstancedMesh, keepMaterials = fa
 }
 
 /** The tallest a rock is drawn, grown included: under TREE_MIN_SIZE_PX none of a patch's are. */
-const ROCK_SIZE_M = grownSizeM(STONE_HEIGHT_M, STONE_SCALE_MIN + STONE_SCALE_JITTER);
+export const ROCK_SIZE_M = grownSizeM(STONE_HEIGHT_M, STONE_SCALE_MIN + STONE_SCALE_JITTER);
 
 /** Instance attributes and the floats each holds per instance. */
 const INSTANCE_ATTRIBUTES: ReadonlyArray<[string, number]> = [
@@ -531,6 +552,7 @@ class InstanceArrays {
         out.boundingSphere = bounds.clone();
         out.frustumCulled = true;
         out.matrixAutoUpdate = false;
+        skipMatrixWhileHidden(out);
         out.count = n;
         out.userData.treeTotal = n;
         if (mesh?.userData.treeOrder !== undefined) {
@@ -539,6 +561,11 @@ class InstanceArrays {
         }
         return out;
     }
+}
+
+/** A tile's patches are gone: the worker may forget it. */
+export function closeScatter(cells: readonly ScatterCell[] | undefined): void {
+    cells?.[0]?.closeRemote();
 }
 
 /** A tile's scatter split into patches, none of them built yet. */
@@ -562,6 +589,7 @@ export function planScatter(
     onExcluded?: (x: number, z: number, y: number) => boolean,
     cellsPerSide = LEAF_CELLS,
     onLowOnly?: (x: number, z: number) => boolean,
+    remote?: RemoteScatter,
 ): ScatterPlan {
     const CELLS = cellsPerSide;
     const triCount = tile.landAttrs.length / 12;
@@ -623,6 +651,7 @@ export function planScatter(
         maxZ = Math.max(maxZ, centroidZ[t]);
     }
     if (minX > maxX) {
+        remote?.worker.close(remote.tileId);
         return { cells: [] };
     }
     const sx = CELLS / Math.max(maxX - minX, 1e-6), sz = CELLS / Math.max(maxZ - minZ, 1e-6);
@@ -641,7 +670,7 @@ export function planScatter(
         // The safety cap thins a dense forest out: the screen-space thinning
         // has to know the spacing it left, or it thins the far trees out
         // again for spacing they no longer have.
-        tile, materials, textures, onExcluded, onLowOnly, vegSpacingM: treeSpacingM(densityScale) / Math.sqrt(forestScale),
+        tile, materials, textures, onExcluded, onLowOnly, remote, vegSpacingM: treeSpacingM(densityScale) / Math.sqrt(forestScale),
         tropicality: tileTropicality(tile.id),
     };
     const vegHeightM = grownSizeM(TREE_HEIGHT_M, TREE_MAX_SCALE);
@@ -696,44 +725,4 @@ export function planScatter(
         ));
     }
     return { cells };
-}
-
-/** The base-2 radical inverse of `i`: its bits mirrored about the binary point, in [0, 1). */
-export function radicalInverse(i: number): number {
-    let b = i >>> 0;
-    b = ((b & 0x55555555) << 1) | ((b >>> 1) & 0x55555555);
-    b = ((b & 0x33333333) << 2) | ((b >>> 2) & 0x33333333);
-    b = ((b & 0x0f0f0f0f) << 4) | ((b >>> 4) & 0x0f0f0f0f);
-    b = ((b & 0x00ff00ff) << 8) | ((b >>> 8) & 0x00ff00ff);
-    b = (b << 16) | (b >>> 16);
-    return (b >>> 0) / 4294967296;
-}
-
-/** A uniform number in [0, 1) from instance hash `s` and a per-use `salt` (a murmur3 finaliser). */
-function rand(s: number, salt: number): number {
-    let h = (s ^ Math.imul(salt, 0x85ebca6b)) >>> 0;
-    h ^= h >>> 16;
-    h = Math.imul(h, 0x85ebca6b);
-    h ^= h >>> 13;
-    h = Math.imul(h, 0xc2b2ae35);
-    h ^= h >>> 16;
-    return (h >>> 0) / 4294967296;
-}
-
-function fract(x: number): number {
-    return x - Math.floor(x);
-}
-
-/** The first index of `cdf` (ascending) above `u`, clamped to the last. */
-function upperBound(cdf: Float64Array, u: number): number {
-    let lo = 0, hi = cdf.length - 1;
-    while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (cdf[mid] > u) {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    return lo;
 }

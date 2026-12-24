@@ -24,7 +24,7 @@ import { RAIL_DETAIL_FADE_M } from '../scene/materials/shaders/depthFP';
 import { RoadsMode } from '../state/gameDefs';
 import { TerrainManifest, roadTileUrl } from './manifest';
 import { PtrTile, ROAD_CLASS_MASK, ROAD_MAJOR_MAX_CLASS, decodePtr, isRailClass } from './ptr';
-import { ballastGeometry, liftRails } from './ballast';
+import { ballastGeometry, liftRails, tileRailNetwork } from './ballast';
 import { RoadLevels } from './roadLod';
 import { TileIndex } from './tileIndex';
 import { TileMeshes } from './tileMesh';
@@ -600,13 +600,14 @@ export class RoadStrokes {
         const up = this.localUp?.(meshes);
         // On its ballast: the track lifted onto the prism's crown.
         const ballasted = up !== undefined && this.ballastMaterial !== undefined;
-        const tile = ballasted ? liftRails(baked, up) : baked;
+        const network = ballasted ? tileRailNetwork(baked, up) : undefined;
+        const tile = ballasted ? liftRails(baked, up, network) : baked;
         const roads = buildRoadMeshes(
             tile, meshes.group.scale.x, this.materials, this.onBeforeRender,
         );
         const railIndex = roads.rail?.geometry.getIndex()?.array;
         if (ballasted && railIndex instanceof Uint16Array) {
-            const geometry = ballastGeometry(baked, railIndex, up);
+            const geometry = ballastGeometry(baked, railIndex, up, network);
             if (geometry) {
                 const mesh = new THREE.Mesh(geometry, this.ballastMaterial);
                 mesh.name = 'ballast';

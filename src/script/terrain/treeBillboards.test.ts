@@ -5,6 +5,7 @@ import { TREE_MIN_SPACING_PX } from '../scene/materials/shaders/treeBillboardVP'
 import {
     TREE_MIN_SIZE_PX, TREE_REORDER_SLACK, orderTreesFor, treeRangeKeep, treeInstancesToDraw,
     treeOrderSlack, treeReorderWanted,
+    countUnder,
 } from './treeBillboards';
 
 const SPACING_M = 3;
@@ -146,5 +147,21 @@ describe('size cutoff', () => {
         assert.equal(treeInstancesToDraw(mesh, group, beyond, PIXEL_ANGLE), 0);
         delete mesh.userData.treeSizeM;
         assert.ok(treeInstancesToDraw(mesh, group, beyond, PIXEL_ANGLE) > 0, 'a tree patch has no cutoff');
+    });
+});
+
+describe('countUnder', () => {
+    it('counts the same from any guess, ties and short counts included', () => {
+        for (const n of [0, 1, 2, 7, 1500]) {
+            const scores = Float32Array.from({ length: n }, (_, i) => Math.floor(i / 3));
+            for (const count of [n, Math.floor(n / 2)]) {
+                for (const bound of [-1, 0, 0.5, 1, 40, 250, 499, 1e9, Infinity]) {
+                    const right = scores.subarray(0, count).filter(s => s < bound).length;
+                    for (const guess of [0, 1, 5, right - 300, right - 2, right - 1, right, right + 1, right + 9, n, n * 9]) {
+                        assert.equal(countUnder(scores, bound, guess, count), right, `n ${n}/${count} bound ${bound} guess ${guess}`);
+                    }
+                }
+            }
+        }
     });
 });

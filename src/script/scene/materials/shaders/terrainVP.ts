@@ -1,7 +1,9 @@
 import { HAZE_PARS_VERTEX } from './haze';
 import { LOD_FADE_NEAR, LOD_FADE_SOFTNESS } from '../../../terrain/lod';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
+import { SHARED_CORNERS } from './sharedCorners';
 import { TERRAIN_COVER_PARS } from './terrainCover';
+import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
 
 export { TERRAIN_CLASS_COUNT, TERRAIN_SWATCH_COUNT, TERRAIN_TONE_COUNT } from './terrainCover';
 
@@ -42,6 +44,7 @@ export const TerrainVertProgram: string = `
   // 1 with the sun up, 0 at night: the rim light goes out with the sun.
   uniform float uRimFade;
 
+${TILE_DRAW_PARS_VERTEX}
 ${TERRAIN_COVER_PARS}
   /**
    * The far cover texture's frame, per tile (see coverFrame in
@@ -50,24 +53,48 @@ ${TERRAIN_COVER_PARS}
    * from its centre, and the lon span's shrink toward the pole per lat
    * fraction. Zero vectors on a tile without a texture.
    */
+#ifdef USE_BATCHING
+  #define uCoverEast tileDrawC.xyz
+#else
   uniform vec3 uCoverEast;
+#endif
+#ifdef USE_BATCHING
+  #define uCoverNorth tileDrawD.xyz
+#else
   uniform vec3 uCoverNorth;
+#endif
+#ifdef USE_BATCHING
+  #define uCoverK tileDrawC.w
+#else
   uniform float uCoverK;
+#endif
   /**
    * The leaf dissolve, see LOD_FADE_NEAR. uLodFadeM is the distance (m) this
    * tile's parent handed over at, the far end of the dissolve; 0 for a tile
    * not dissolving. uLodFadeCap is the time ramp, 0..1, for a leaf that
    * arrived inside the band.
    */
+#ifdef USE_BATCHING
+  #define uLodFadeM tileDrawA.z
+#else
   uniform float uLodFadeM;
+#endif
+#ifdef USE_BATCHING
+  #define uLodFadeCap tileDrawA.w
+#else
   uniform float uLodFadeCap;
+#endif
   /**
    * 1 for a parent drawn under its dissolving leaves, else 0. Its coarse
    * surface can lie metres over the leaves' real one, so a camera low over
    * the ground can be beneath it: the land is double-sided, and its
    * underside showed as a second layer of terrain overhead.
    */
+#ifdef USE_BATCHING
+  #define uLodUnder tileDrawA.y
+#else
   uniform float uLodUnder;
+#endif
   /**
    * Land-use regions by size, see LANDUSE_REVEAL_MIN_PX: a region shows once
    * the camera is within regionSize * uSizeRevealScale metres (0 turns it
@@ -76,12 +103,23 @@ ${TERRAIN_COVER_PARS}
    * painted onto it (0), which are painted as their own sampled colour.
    */
   uniform float uSizeRevealScale;
+#ifdef USE_BATCHING
+  #define uLodFills tileDrawB.x
+#else
   uniform float uLodFills;
+#endif
 
+#ifdef USE_BATCHING
+  // Packed four to an attribute: see landStreams in tilePages.ts.
+  attribute vec4 coverTexel;
+  attribute vec4 positionAndRegion;
+  #define regionSize (positionAndRegion.w < 0.0 ? positionAndRegion.w + 65536.0 : positionAndRegion.w)
+#else
   attribute vec3 coverColor;
   attribute float coverClass;
   /** Width (m) of this vertex's land-use region on the tile; 0 for ground. */
   attribute float regionSize;
+#endif
 
   const float AMBIENT_SKY_FLOOR = 0.3;
   /**
@@ -97,7 +135,8 @@ ${TERRAIN_COVER_PARS}
 
   // Two varyings, not the shaded program's four: terrain has no duotone
   // branch to feed a scalar shade to, and no waterline to clip against.
-  varying vec3 vLight;
+${SHARED_CORNERS}
+  PER_FACET vec3 vLight;
   varying vec3 vBase;
   /** How far in the leaf dissolve is here, 0..1; the fragment dithers on it. */
   varying float vReveal;
@@ -105,12 +144,20 @@ ${TERRAIN_COVER_PARS}
   varying vec2 vCoverUv;
   /** Camera distance at this vertex, so haze varies across a tile, not per draw. */
   varying float vDist;
+#ifndef TILE_PAGES
   /** Under-parent only: the camera's height over this facet's plane; see uLodUnder. */
   varying float vCameraAbove;
+#endif
   /** Height of this fragment over the camera (scene y, camera at the origin). */
   varying float vHeightOverCamera;
+#ifndef TILE_PAGES
   /** Up component of the facet normal: 1 level, 0 a wall. */
   varying float vFacetUp;
+#endif
+#ifdef USE_BATCHING
+  /** A batched tile's cover raster: its layer (-1 for none) and uCoverFromM. */
+  varying vec2 vCoverDraw;
+#endif
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
 
@@ -147,6 +194,14 @@ ${HAZE_PARS_VERTEX}
   }
 
   void main() {
+${TILE_DRAW_VERTEX}
+#ifdef USE_BATCHING
+    #define uDepthPush tileDrawA.x
+    // Here, not above: functions included there have a parameter of the name.
+    #define coverColor coverTexel.rgb
+    #define coverClass floor(coverTexel.a * 255.0 + 0.5)
+    vCoverDraw = tileDrawB.yz;
+#endif
     // Land normals are baked in the bake's ENU frame. A session drawn in
     // another frame (any flight away from the bake's origin, and every
     // re-base) turns the tile's vertices with the group's rotation
@@ -167,9 +222,13 @@ ${HAZE_PARS_VERTEX}
     vDist = d;
     // The camera sits at the origin, and a faceted vertex carries its facet's
     // normal, so this is linear across the facet and interpolates exactly.
+#ifdef TILE_PAGES
+    vFacet = vec4(worldNormal, uLodUnder);
+#else
     vCameraAbove = uLodUnder > 0.5 ? dot(worldNormal, -worldPos.xyz) : 1.0;
-    vHeightOverCamera = worldPos.y;
     vFacetUp = worldNormal.y;
+#endif
+    vHeightOverCamera = worldPos.y;
     float bySize = sizeReveal(d);
     bool fills = uLodFills > 0.5;
     vBase = facetColor(coverColor, coverClass, fills ? 1.0 : bySize);
@@ -184,8 +243,13 @@ ${HAZE_PARS_VERTEX}
 
     vec3 toCamera = normalize(-worldPos.xyz);
     float backlit = max(-dot(toCamera, uSunDir), 0.0);
+#ifdef TILE_PAGES
+    vRim = uSunTint * ((1.0 - ndl) * RIM_STRENGTH * uRimFade);
+    vBacklit = backlit;
+#else
     float fresnel = pow(1.0 - max(dot(worldNormal, toCamera), 0.0), RIM_POWER);
     vLight += uSunTint * (fresnel * backlit * (1.0 - ndl) * RIM_STRENGTH) * uRimFade;
+#endif
 
     vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     if (shadingType != 3) {

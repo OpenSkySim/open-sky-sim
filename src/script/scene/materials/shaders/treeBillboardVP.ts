@@ -1,6 +1,7 @@
 import { HAZE_PARS_VERTEX } from './haze';
 import { COLOUR_ADJUST_PARS } from './colourAdjust';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
+import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
 import { TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT } from '../../vegetation/treeSprites';
 
 /**
@@ -69,9 +70,14 @@ const TREE_PARS = `
   /** The player's tree saturation, brightness and hue; see colourAdjust.ts. */
   uniform vec3 uAdjTrees;
   /** Metres between this patch's trees, for the screen-space thinning; 0 keeps them all. */
+#ifdef USE_BATCHING
+  #define uTreeSpacingM tileDrawA.x
+#else
   uniform float uTreeSpacingM;
+#endif
   /** The player's trees view range, metres; 0 or less is unlimited. */
   uniform float uTreeRangeM;
+${TILE_DRAW_PARS_VERTEX}
 ${COLOUR_ADJUST_PARS}
   attribute vec4 instanceShade;
   attribute float instanceSpecies;
@@ -275,6 +281,7 @@ ${TREE_PARS}
   varying float vMirror;
 
   void main() {
+${TILE_DRAW_VERTEX}
 ${TREE_THIN}
 ${TREE_SHADE}
 ${TREE_ATLAS_CELL}

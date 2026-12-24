@@ -114,9 +114,8 @@ import { buildSurfaceExclusion } from '../terrain/surfaceExclusion';
 import { SceneryField, SceneryFieldSettings } from '../scene/entities/sceneryField';
 import { CLOUD_SCALE } from '../scene/models/lib/cloudModelBuilder';
 import { SimpleEntity } from '../scene/entities/simpleEntity';
-import { PARKED_CAR_MODEL_URL, ParkedCarEntity, parkedCarSpots } from '../scene/airfield/airfieldCars';
 import { nearestSegment } from '../scene/entities/roadSnap';
-import { PlayerCarEntity } from '../scene/entities/playerCar';
+import { PLAYER_CAR_MODEL_URL, PlayerCarEntity } from '../scene/entities/playerCar';
 import { StaticSceneryEntity } from '../scene/entities/staticScenery';
 import { ENTITY_TAGS, Entity } from '../scene/entity';
 import { SceneMaterialManager } from "../scene/materials/materials";
@@ -8175,6 +8174,8 @@ export class Game {
 
         this.perfHud = new PerfHudEntity();
         this.scene.add(this.perfHud);
+        // Dev aid: scripts/visual switches the readout off, its figures change with every run.
+        (globalThis as Record<string, unknown>).__perfHud = this.perfHud;
     }
 
     /**
@@ -8342,7 +8343,6 @@ export class Game {
                 built.solidPavement, built.origin, AIRFIELD_SURFACE_EPS_M));
         }
         this.addBuildingColliders(airfield);
-        this.addParkedCars(airfield);
     }
 
     /** At the wheel: the aircraft held where it is, the camera behind the car. */
@@ -8498,27 +8498,10 @@ export class Game {
         const x = road?.x ?? hit.x;
         const z = road?.z ?? hit.z;
         const heading = road ? Math.atan2(road.dx, road.dz) : Math.atan2(look.x, look.z);
-        const car = new PlayerCarEntity(this.models.getModel(PARKED_CAR_MODEL_URL), x, z, heading,
+        const car = new PlayerCarEntity(this.models.getModel(PLAYER_CAR_MODEL_URL), x, z, heading,
             (gx, gz) => terrain.drawnHeightAtWorld(gx, gz) ?? terrain.heightAtWorld(gx, gz), segments);
         this.scene.add(car);
         this.beginDriving(car, hit);
-    }
-
-    /** A few cars parked beside the field's terminals and hangars (airfieldCars.ts). */
-    private addParkedCars(airfield: Airfield): void {
-        for (const spot of parkedCarSpots(airfield.buildings)) {
-            const p = sceneFromEnu(ecefToEnu(this.planetTerrain.basis, geodeticToEcef(spot.lat, spot.lon, 0)));
-            const groundY = this.planetTerrain.heightAtWorld(p.x, p.z);
-            if (!Number.isFinite(groundY)) {
-                continue;
-            }
-            // Its own copy each: one mesh can hang in only one car's render group.
-            const car = new ParkedCarEntity(this.models.getModel(PARKED_CAR_MODEL_URL), SceneLayers.EntityFlats, SceneLayers.EntityVolumes);
-            car.position.set(p.x, groundY, p.z);
-            // Bearings turn clockwise seen from above, a +y rotation the other way.
-            car.quaternion.setFromAxisAngle(UP, -spot.headingDeg * Math.PI / 180);
-            this.scene.add(car);
-        }
     }
 
     /**

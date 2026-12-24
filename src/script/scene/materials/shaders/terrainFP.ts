@@ -1,6 +1,7 @@
 import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
 import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
+import { SHARED_CORNERS, SHARED_CORNERS_FACET, SHARED_CORNERS_LIGHT } from './sharedCorners';
 import { TERRAIN_COVER_PARS } from './terrainCover';
 
 /**
@@ -44,27 +45,50 @@ export const TerrainFragProgram: string = `
   uniform int fogType;
   varying vec3 vHazeRay;
 
+#ifdef TILE_PAGES
+  // Many tiles in one draw (tilePages.ts): the raster is a layer of an array.
+  uniform highp sampler2DArray uCoverPages;
+  varying vec2 vCoverDraw;
+  #define COVER_LAYER floor(vCoverDraw.x + 0.5)
+  #define COVER_SIZE textureSize(uCoverPages, 0).xy
+  #define coverFetch(at) texelFetch(uCoverPages, ivec3(at, int(COVER_LAYER)), 0)
+  #define coverSample(uv) texture(uCoverPages, vec3(uv, COVER_LAYER))
+  #define uHasCoverTex (vCoverDraw.x > -0.5 ? 1.0 : 0.0)
+  #define uCoverFromM vCoverDraw.y
+#else
   uniform sampler2D uCoverTex;
   uniform float uHasCoverTex;
+  #define COVER_SIZE textureSize(uCoverTex, 0)
+  #define coverFetch(at) texelFetch(uCoverTex, at, 0)
+  #define coverSample(uv) texture2D(uCoverTex, uv)
+#endif
   /** The player's far-texture switch, one uniform for every draw. */
   uniform float uCoverEnabled;
   /** The texture is read past this distance only; a leaf keeps its facets close up. */
+#ifndef TILE_PAGES
   uniform float uCoverFromM;
+#endif
   /** The water mesh's colour (TERRAIN_WATER, tweaked), for water texels. */
   uniform vec3 uCoverWater;
 
-  varying vec3 vLight;
+${SHARED_CORNERS}
+  PER_FACET vec3 vLight;
   varying vec3 vBase;
   varying float vReveal;
   varying vec2 vCoverUv;
   varying float vDist;
+#ifndef TILE_PAGES
   varying float vCameraAbove;
+#endif
   varying float vHeightOverCamera;
+#ifndef TILE_PAGES
   varying float vFacetUp;
+#endif
 ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 ${DITHER_PARS_FRAGMENT}
 ${TERRAIN_COVER_PARS}
+${SHARED_CORNERS_FACET}
   /**
    * One cover texel's verdict: what it shows (kind 0 land, 1 water, 2 no data)
    * and, for land, its colour.
@@ -85,7 +109,7 @@ ${TERRAIN_COVER_PARS}
    * land texels' colours. Class and sentinel bytes are never interpolated.
    */
   vec3 coverMagnified(vec2 uv, out float kind) {
-    ivec2 size = textureSize(uCoverTex, 0);
+    ivec2 size = COVER_SIZE;
     vec2 st = uv * vec2(size) - 0.5;
     vec2 f = fract(st);
     ivec2 i0 = ivec2(floor(st));
@@ -96,7 +120,7 @@ ${TERRAIN_COVER_PARS}
       float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
       ivec2 at = clamp(i0 + o, ivec2(0), size - 1);
       float kk;
-      vec3 c = coverTexelColour(texelFetch(uCoverTex, at, 0), kk);
+      vec3 c = coverTexelColour(coverFetch(at), kk);
       if (kk == 0.0) {
         landSum += c * w;
         votes.x += w;
@@ -114,7 +138,7 @@ ${TERRAIN_COVER_PARS}
     // Texels per pixel of the cover texture, taken here in uniform control
     // flow: past one the mips and nearest sampling do the job, under it the
     // texture is magnified and filtered by hand.
-    float coverTexelsPerPx = max(fwidth(vCoverUv.x), fwidth(vCoverUv.y)) * float(textureSize(uCoverTex, 0).x);
+    float coverTexelsPerPx = max(fwidth(vCoverUv.x), fwidth(vCoverUv.y)) * float(COVER_SIZE.x);
     // <= so that 0 drops every fragment: the threshold bottoms out at 0 for
     // one cell in sixteen, which a plain < would keep.
     if (vReveal < 1.0 && vReveal <= bayerThreshold(gl_FragCoord.xy) + 0.5) {
@@ -124,17 +148,22 @@ ${TERRAIN_COVER_PARS}
     // Only what hangs over the camera counts: a facet turned away from a
     // camera well above it is no ceiling, and dropping it leaves a hole
     // wherever the leaves have not arrived.
+#ifdef TILE_PAGES
+    float vCameraAbove = vFacet.w > 0.5 ? dot(vFacet.xyz, -vHazeRay) : 1.0;
+#endif
     if (vCameraAbove < 0.0 && vHeightOverCamera > 0.0) {
       discard;
     }
 
     vec3 base = vBase;
-    vec3 light = vLight;
+    vec3 facetLight = vLight;
+${SHARED_CORNERS_LIGHT}
+    vec3 light = facetLight;
     if (uHasCoverTex > 0.5 && uCoverEnabled > 0.5 && vDist > uCoverFromM) {
       float kind;
       vec3 land = coverTexelsPerPx < 1.0
           ? coverMagnified(vCoverUv, kind)
-          : coverTexelColour(texture2D(uCoverTex, vCoverUv), kind);
+          : coverTexelColour(coverSample(vCoverUv), kind);
       // Water lies level. The texture puts a river where it is, but a far
       // tile's coarse mesh smooths the valley wall over that footprint, so
       // on a steep facet the water texel is the slope, not the river: keep

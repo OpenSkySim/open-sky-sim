@@ -18,6 +18,16 @@ interface Held {
 
 type Drawable = THREE.Mesh | THREE.Points | THREE.Line | THREE.Sprite;
 
+/**
+ * The material (and its version) a drawable was last checked with, on the
+ * object itself: read for everything in view every frame, where a WeakMap
+ * lookup each was about a millisecond over a city.
+ */
+interface Checked {
+    warmedWith?: THREE.Material;
+    warmedVersion?: number;
+}
+
 function isDrawable(o: THREE.Object3D): o is Drawable {
     const d = o as Partial<Record<'isMesh' | 'isPoints' | 'isLine' | 'isSprite', boolean>>;
     return d.isMesh === true || d.isPoints === true || d.isLine === true || d.isSprite === true;
@@ -41,9 +51,6 @@ function isDrawable(o: THREE.Object3D): o is Drawable {
  * builds the same program the draw will ask for.
  */
 export class ShaderWarmup {
-    /** The material (and its version) each drawable was last checked with. */
-    private readonly checked = new WeakMap<THREE.Object3D, THREE.Material>();
-    private readonly checkedVersion = new WeakMap<THREE.Object3D, number>();
     private readonly held = new Map<THREE.Object3D, Held>();
     private readonly hidden: THREE.Object3D[] = [];
     private readonly lightless = new THREE.Scene();
@@ -86,9 +93,10 @@ export class ShaderWarmup {
         if (!o.visible) {
             return;
         }
-        if (isDrawable(o) && o.layers.mask !== 0 && !this.held.has(o)) {
+        if (o.layers.mask !== 0 && isDrawable(o)) {
             const m = Array.isArray(o.material) ? o.material[0] : o.material;
-            if (m && (this.checked.get(o) !== m || this.checkedVersion.get(o) !== m.version)) {
+            const last = o as Checked;
+            if (m && (last.warmedWith !== m || last.warmedVersion !== m.version) && !this.held.has(o)) {
                 this.check(o, m);
             }
         }
@@ -137,7 +145,8 @@ export class ShaderWarmup {
     }
 
     private markChecked(o: THREE.Object3D, m: THREE.Material): void {
-        this.checked.set(o, m);
-        this.checkedVersion.set(o, m.version);
+        const last = o as Checked;
+        last.warmedWith = m;
+        last.warmedVersion = m.version;
     }
 }

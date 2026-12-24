@@ -172,6 +172,7 @@ export function buildOceanPatch(
 
     const group = new THREE.Group();
     group.name = `ocean:${id.z}/${id.x}/${id.y}`;
+    group.userData.sea = true;
     group.position.set(origin.e, origin.u, sceneZFromNorth(origin.n));
     group.add(mesh);
     // Position is set exactly once, right above, for the patch's whole
@@ -272,6 +273,7 @@ export function mergeOceanPatches(patches: OceanPatch[]): THREE.Group {
     mesh.onBeforeRender = first.onBeforeRender;
     const group = new THREE.Group();
     group.name = `oceans:${patches[0].group.name}`;
+    group.userData.sea = true;
     group.position.copy(base.position);
     group.quaternion.copy(base.quaternion);
     group.scale.copy(base.scale);

@@ -120,6 +120,13 @@ export interface QuadtreeUpdate {
     draw: QuadNode[];
     /** Tiles worth fetching, scored by the streamer. */
     wants: TileWant[];
+    /**
+     * Nodes refined through, which takes all four children resident. The
+     * children count as in use even when none is drawn (all off screen or
+     * past the horizon, or folded away by the triangle budget): without them
+     * the next pass draws this node instead and asks for them again.
+     */
+    refined: QuadNode[];
 }
 
 const _sphereCenter = new THREE.Vector3();
@@ -321,6 +328,7 @@ export class Quadtree {
         this.generation++;
         const draw: QuadNode[] = [];
         const wants: TileWant[] = [];
+        const refined: QuadNode[] = [];
         if (mapLod) {
             leafScale *= MAP_LEAF_REACH;
             // A still map must hold still: the frame governor nudging every
@@ -481,6 +489,7 @@ export class Quadtree {
                 return;
             }
 
+            refined.push(node);
             if (node.id.z === this.leafZoomAt(node.id) - 1) {
                 this.dissolveLeaves(
                     node, centreDist, farScale, screenHeightPx, fovYDeg, leafScale, nowMs, draw,
@@ -495,7 +504,7 @@ export class Quadtree {
         for (const root of this.roots) {
             visit(root);
         }
-        return { draw, wants };
+        return { draw, wants, refined };
     }
 
     /**

@@ -24,7 +24,7 @@ import {
     TREE_MAX_GROW, TREE_MIN_GRAZE, TREE_MIN_SPACING_PX, TREE_RANGE_FADE,
 } from '../scene/materials/shaders/treeBillboardVP';
 import { Species, TEMPERATE_FOREST, TROPICAL_FOREST } from '../scene/vegetation/treeSprites';
-import { nearDistanceInTile, sphereInTile } from './tileFrameBounds';
+import { TileView } from './tileFrameBounds';
 import { TileKey, tileBounds } from './tiling';
 
 // TerrainClass.Tree spelled out: it is a `const enum`, and the tsx test
@@ -235,14 +235,10 @@ interface TreeOrder {
  */
 export const TREE_REORDER_SLACK = 1.4;
 
-const eyeInTile = new THREE.Vector3();
 const toTile = new THREE.Matrix4();
-const invTile = new THREE.Matrix4();
 const point = new THREE.Vector3();
-
-function eyeInTileFrame(tileGroup: THREE.Object3D, eye: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
-    return out.copy(eye).applyMatrix4(invTile.copy(tileGroup.matrix).invert());
-}
+/** For a caller with no TileView of its own at hand. */
+const ownView = new TileView();
 
 /**
  * The distance inside which the thinning keeps every tree of a mesh with
@@ -261,10 +257,12 @@ function keepAllWithinM(spacingM: number, pixelAngle: number): number {
  * than that scores under the threshold anyway; one farther off is at least
  * near - moved away now, so if it is kept now, it scored under the
  * threshold times this when the order was made. Infinite without an order, for a mesh grown since,
- * or once the eye has gone as far as `near`.
+ * or once the eye has gone as far as `near`. `view`, here and below, is
+ * `eye` seen from `tileGroup`, for a caller with many meshes of one tile.
  */
 export function treeOrderSlack(
     mesh: THREE.InstancedMesh, tileGroup: THREE.Object3D, eye: THREE.Vector3, pixelAngle: number,
+    view: TileView = ownView.set(tileGroup, eye),
 ): number {
     const order = mesh.userData.treeOrder as TreeOrder | undefined;
     const spacingM: number = mesh.userData.treeSpacingM ?? 0;
@@ -275,7 +273,7 @@ export function treeOrderSlack(
         // Grown since it was ordered: the new instances are not in the order.
         return Infinity;
     }
-    const moved = eyeInTileFrame(tileGroup, eye, eyeInTile).distanceTo(order.eye) * order.metresPerUnit;
+    const moved = view.eye.distanceTo(order.eye) * order.metresPerUnit;
     const near = Math.max(order.nearM, keepAllWithinM(spacingM, pixelAngle) - moved);
     if (moved >= near) {
         return Infinity;
@@ -304,7 +302,7 @@ export function orderTreesFor(mesh: THREE.InstancedMesh, tileGroup: THREE.Object
         toTile.premultiply(o.matrix);
     }
     toTile.premultiply(tileGroup.matrix);
-    const local = eyeInTileFrame(tileGroup, eye, new THREE.Vector3());
+    const local = ownView.set(tileGroup, eye).eye.clone();
     const matrices = mesh.instanceMatrix.array as Float32Array;
     const hashes = hashAttr.array as Float32Array;
     const scores = new Float32Array(total);
@@ -380,23 +378,39 @@ function permuteInstances(attr: THREE.BufferAttribute, by: Uint32Array, size: nu
  */
 export function treeReorderWanted(
     mesh: THREE.InstancedMesh, tileGroup: THREE.Object3D, eye: THREE.Vector3, pixelAngle: number,
+    view: TileView = ownView.set(tileGroup, eye),
 ): boolean {
     const spacingM: number = mesh.userData.treeSpacingM ?? 0;
     if (spacingM <= 0 || pixelAngle <= 0) {
         return false;
     }
-    const bounds = sphereInTile(mesh, tileGroup, farSphere);
-    const pixelM = (bounds.center.distanceTo(eye) + bounds.radius) * pixelAngle;
+    const pixelM = view.farM(view.sphereOf(mesh)) * pixelAngle;
     const spacingPx = spacingM / Math.max(pixelM, 1e-9);
     const keepFar = (spacingPx * spacingPx) / (TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX);
-    return keepFar < 0.5 && treeOrderSlack(mesh, tileGroup, eye, pixelAngle) > TREE_REORDER_SLACK;
+    return keepFar < 0.5 && treeOrderSlack(mesh, tileGroup, eye, pixelAngle, view) > TREE_REORDER_SLACK;
 }
 
-const farSphere = new THREE.Sphere();
-
-/** How many of `scores` (ascending) are under `bound`. */
-function countUnder(scores: Float32Array, bound: number): number {
-    let lo = 0, hi = scores.length;
+/**
+ * How many of the first `count` of `scores` (ascending) are under `bound`.
+ * `guess` is the likely answer, last frame's: right or nearly so, it saves
+ * the search, whose every step reads another part of another patch's array -
+ * over a forest the most expensive thing the terrain did in a frame.
+ */
+export function countUnder(scores: Float32Array, bound: number, guess: number, count = scores.length): number {
+    // Everything before lo is under, nothing from hi on is.
+    let lo = 0, hi = Math.min(count, scores.length);
+    let at = Math.min(Math.max(guess, 0), hi);
+    for (let step = 1; lo < hi && step <= 256; step *= 4) {
+        if (at < hi && scores[at] < bound) {
+            lo = at + 1;
+            at = Math.min(hi, lo + step);
+        } else if (at === lo || scores[at - 1] < bound) {
+            return at;
+        } else {
+            hi = at - 1;
+            at = Math.max(lo, hi - step);
+        }
+    }
     while (lo < hi) {
         const mid = (lo + hi) >>> 1;
         if (scores[mid] < bound) {
@@ -441,37 +455,43 @@ export function withinTreeRange(nearM: number): boolean {
 
 export function treeInstancesToDraw(
     mesh: THREE.InstancedMesh, tileGroup: THREE.Object3D, eye: THREE.Vector3 | undefined, pixelAngle: number,
+    tileView?: TileView,
 ): number {
     const total: number = mesh.userData.treeTotal ?? mesh.count;
     const spacingM: number = mesh.userData.treeSpacingM ?? 0;
-    if (eye !== undefined && treeRangeM < Infinity && nearDistanceInTile(mesh, tileGroup, eye) > treeRangeM) {
+    if (eye === undefined) {
+        return total;
+    }
+    const view = tileView ?? ownView.set(tileGroup, eye);
+    const sphere = view.sphereOf(mesh);
+    const nearM = view.nearM(sphere);
+    if (nearM > treeRangeM) {
         return 0;
     }
-    if (spacingM <= 0 || eye === undefined) {
+    if (spacingM <= 0) {
         return total;
     }
     const sizeM: number | undefined = mesh.userData.treeSizeM;
-    if (sizeM !== undefined && nearDistanceInTile(mesh, tileGroup, eye) * pixelAngle * TREE_MIN_SIZE_PX > sizeM) {
+    if (sizeM !== undefined && nearM * pixelAngle * TREE_MIN_SIZE_PX > sizeM) {
         return 0;
     }
     const order = mesh.userData.treeOrder as TreeOrder | undefined;
     if (order !== undefined) {
-        const slack = treeOrderSlack(mesh, tileGroup, eye, pixelAngle);
+        const slack = treeOrderSlack(mesh, tileGroup, eye, pixelAngle, view);
         if (!Number.isFinite(slack)) {
             return total;
         }
         const threshold = keepAllWithinM(spacingM, pixelAngle);
         // A hair over, for the float rounding between here and the shader.
-        return countUnder(order.scores, threshold * threshold * slack * 1.001);
+        return countUnder(order.scores, threshold * threshold * slack * 1.001, mesh.count);
     }
-    const keep = treeKeepAt(nearDistanceInTile(mesh, tileGroup, eye), spacingM, pixelAngle,
-        maxGrazeInTile(mesh, tileGroup, eye));
+    const keep = treeKeepAt(nearM, spacingM, pixelAngle, grazeAt(nearM, view.heightM(sphere)));
     // Unordered, the instances sit in hash order (see treeScatter.ts), so
     // the ones the shader keeps anywhere in the patch are those under its
     // keep at the near edge.
     const hashes = mesh.geometry.getAttribute('instanceHash')?.array as Float32Array | undefined;
     return hashes !== undefined
-        ? Math.min(total, countUnder(hashes.length > total ? hashes.subarray(0, total) : hashes, keep))
+        ? Math.min(total, countUnder(hashes, keep, mesh.count, total))
         : Math.min(total, Math.floor(keep * total));
 }
 
@@ -493,25 +513,14 @@ export function treeKeepAt(distanceM: number, spacingM: number, pixelAngle: numb
     return Math.min(1, distKeep, (spacingPx * spacingPx) * g / (TREE_MIN_SPACING_PX * TREE_MIN_SPACING_PX));
 }
 
-const grazeSphere = new THREE.Sphere();
-
 /**
- * The largest sine of the elevation (TREE_MIN_GRAZE) at which `eye` can see
- * anything in `sphere` (scene frame) whose near edge is `nearM` off: the
- * height between the eye and the sphere's farther vertical extreme over
- * the near distance. 1 from inside it.
+ * The largest sine of the elevation (TREE_MIN_GRAZE) at which an eye can see
+ * anything in a sphere whose near edge is `nearM` off: `heightM`, the height
+ * between the eye and the sphere's farther vertical extreme
+ * (TileView.heightM), over the near distance. 1 from inside it.
  */
-export function maxGrazeOf(sphere: THREE.Sphere, nearM: number, eye: THREE.Vector3): number {
-    if (nearM <= 0) {
-        return 1;
-    }
-    const dy = Math.max(Math.abs(eye.y - (sphere.center.y - sphere.radius)), Math.abs(eye.y - (sphere.center.y + sphere.radius)));
-    return Math.min(1, dy / nearM);
-}
-
-function maxGrazeInTile(mesh: THREE.InstancedMesh, tileGroup: THREE.Object3D, eye: THREE.Vector3): number {
-    const sphere = sphereInTile(mesh, tileGroup, grazeSphere);
-    return maxGrazeOf(sphere, Math.max(0, sphere.distanceToPoint(eye)), eye);
+export function grazeAt(nearM: number, heightM: number): number {
+    return nearM <= 0 ? 1 : Math.min(1, heightM / nearM);
 }
 
 /**

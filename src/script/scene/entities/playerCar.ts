@@ -6,12 +6,19 @@
  * front wheels point, as fast as the throttle and the drag allow. It stands
  * on the drawn ground, or on a road where one is drawn under it (roads lie a
  * little above the ground they cross), tilted to the slope under its wheels.
+ *
+ * The model is "Low Poly Car (Pontiac Le Mans 1971)" by Calipo
+ * (https://sketchfab.com/3d-models/low-poly-car-pontiac-le-mans-1971-86ec22eeceee4cd78ef10352c8d0e6d9),
+ * CC BY 4.0, scaled to the real car's 5.3 m and recoloured by material name
+ * for assets/pontiac_lemans.glb.
  */
 import * as THREE from 'three';
 import { FrameShift } from '../../terrain/geodesy';
 import { Model } from '../models/models';
 import { SceneLayers } from '../scene';
 import { SimpleEntity } from './simpleEntity';
+
+export const PLAYER_CAR_MODEL_URL = 'assets/pontiac_lemans.glb';
 
 export interface DriveInput {
     /** -1 brake / reverse … 1 full throttle. */

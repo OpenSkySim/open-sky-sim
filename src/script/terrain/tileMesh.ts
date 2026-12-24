@@ -36,14 +36,15 @@ import type { BuildingMeshSet } from './buildingMeshes';
 import type { PowerMeshSet } from './powerMeshes';
 import type { RoadMeshes } from './roadStrokes';
 import type { FarLandMeshes } from './farLandTiles';
-import { ScatterCell, disposeScatterMesh } from './treeScatter';
+import type { ScatterKeepOff } from './scatterClient';
+import { ScatterCell, closeScatter, disposeScatterMesh } from './treeScatter';
 import { TileKey, tileBounds } from './tiling';
 import { LAND_TONE_BASE, TerrainTone } from './tones';
 
 /** What the bake's beds give a drawn tile (see TerrainEntity.railBedJob). */
 export interface TileRailBed {
-    /** Whether a point of the tile (its own frame, metres) is on a bed or its batters. */
-    onBed?: (x: number, y: number, z: number) => boolean;
+    /** The beds and their batters, for what must keep off them. */
+    beds: NonNullable<ScatterKeepOff['bed']>;
 }
 
 export interface TileMeshes {
@@ -146,6 +147,8 @@ export interface TileMeshes {
      * the camera needs it; `trees` holds the meshes built so far.
      */
     treeCells?: ScatterCell[];
+    /** Bounds of everything {@link treeCells} can grow, in the tile group's frame. */
+    treeBounds?: THREE.Sphere;
     /**
      * The tile's far trees in one draw (treeScatter.ts's mergedTreePoints),
      * shown instead of its patches' own once every patch is drawn as points;
@@ -643,6 +646,7 @@ export function disposeTileMeshes(m: TileMeshes): void {
     // asynchronously (an in-flight species atlas fetch) after this runs.
     m.disposed = true;
     m.treeSource = undefined;
+    closeScatter(m.treeCells);
     m.treeCells = undefined;
     m.group.clear();
 }

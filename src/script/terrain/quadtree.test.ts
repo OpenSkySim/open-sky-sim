@@ -559,6 +559,65 @@ describe('far-field detail falloff', () => {
     });
 });
 
+describe('refined nodes', () => {
+    /** Every tile down to `maxZoom`. */
+    function everything(maxZoom: number): Set<string> {
+        const all = new Set<string>();
+        for (let z = 0; z <= maxZoom; z++) {
+            for (let x = 0; x < (1 << (z + 1)); x++) {
+                for (let y = 0; y < (1 << z); y++) {
+                    all.add(`${z}/${x}/${y}`);
+                }
+            }
+        }
+        return all;
+    }
+
+    /** What markDrawnTiles keeps for the drawn tiles alone. */
+    function keptForDrawn(draw: { id: TileKey }[]): Set<string> {
+        const kept = new Set<string>();
+        for (const node of draw) {
+            kept.add(tileKeyString(node.id));
+            childrenOf(node.id).forEach(c => kept.add(tileKeyString(c)));
+            for (let up = parentOf(node.id); up !== undefined; up = parentOf(up)) {
+                kept.add(tileKeyString(up));
+                childrenOf(up).forEach(c => kept.add(tileKeyString(c)));
+            }
+        }
+        return kept;
+    }
+
+    it('names the tiles a still view must keep, so that it stops asking for more', () => {
+        let missedByDrawnAlone = 0;
+        for (let x = -60_000; x <= 60_000; x += 7_500) {
+            const resident = everything(4);
+            const { tree } = makeTree({ resident });
+            const cam = camera(x, 8_000, 0);
+            cam.lookAt(x + 20_000, 0, 9_000);
+            cam.updateMatrixWorld(true);
+            const first = tree.update(cam, 1080, 50, 1);
+            assert.deepEqual(first.wants, []);
+
+            const drawnAlone = keptForDrawn(first.draw);
+            const kept = new Set(drawnAlone);
+            for (const node of first.refined) {
+                childrenOf(node.id).forEach(c => kept.add(tileKeyString(c)));
+            }
+            missedByDrawnAlone += kept.size - drawnAlone.size;
+            // Everything not in use is dropped, as evictIdle does over budget.
+            for (const key of [...resident]) {
+                if (!kept.has(key)) {
+                    resident.delete(key);
+                }
+            }
+            const second = tree.update(cam, 1080, 50, 1);
+            assert.deepEqual(second.wants.map(w => tileKeyString(w.id)), [], `camera at ${x}`);
+            assert.deepEqual(keysOf(second.draw), keysOf(first.draw), `camera at ${x}`);
+        }
+        assert.ok(missedByDrawnAlone > 0, 'the views tried include a refined node with no child drawn');
+    });
+});
+
 describe('leaf refine bias', () => {
     /** Everything resident down to maxZoom; z1 says `z1ErrM`, z2 says exact. */
     function tree(maxZoom: number, z1ErrM: number) {

@@ -113,7 +113,19 @@ function railNetwork(tile: PtrTile, indices: Uint16Array | Uint32Array, U: THREE
     const p = tile.positions;
     const seen = new Set<string>();
     const a = new THREE.Vector3(), b = new THREE.Vector3(), along = new THREE.Vector3();
-    const keyOf = (v: number) => `${p[v * 3]},${p[v * 3 + 1]},${p[v * 3 + 2]}`;
+    // Kept, both ways: a station's points are asked for by the hundred thousand.
+    const keys: string[] = [];
+    const places = new Map<string, readonly [number, number, number]>();
+    const keyOf = (v: number) => {
+        let key = keys[v];
+        if (key === undefined) {
+            const x = p[v * 3], y = p[v * 3 + 1], z = p[v * 3 + 2];
+            keys[v] = key = `${x},${y},${z}`;
+            places.set(key, [x * s, y * s, z * s]);
+        }
+        return key;
+    };
+    const posOf = (key: string, out: THREE.Vector3) => out.fromArray(places.get(key)!);
     // The along-track pieces, once each, and how many meet at each point:
     // a point only one reaches is a free end, which slopes down rather than
     // standing open and is not carried past.
@@ -156,19 +168,27 @@ function railNetwork(tile: PtrTile, indices: Uint16Array | Uint32Array, U: THREE
     // (under it, negative).
     const joinRise = new Map<string, number>();
     const q = new THREE.Vector3(), d = new THREE.Vector3(), e = new THREE.Vector3();
+    const ends = pieces.map(([u, v]) => [places.get(keyOf(u))!, places.get(keyOf(v))!] as const);
+    // Past this on any axis a piece is out of reach of a join, sideways or in height.
+    const reach = JOIN_SIDE_M + JOIN_HEIGHT_M;
+    const apart = (x: number, u: number, v: number) => x < Math.min(u, v) - reach || x > Math.max(u, v) + reach;
     for (const [key, n] of degree) {
         if (n !== 1) {
             continue;
         }
-        const [x, y, z] = key.split(',').map(Number);
-        q.set(x * s, y * s, z * s);
+        posOf(key, q);
         let best = Infinity, rise = 0;
-        for (const [u, v] of pieces) {
+        for (let i = 0; i < pieces.length; i++) {
+            const [from, to] = ends[i];
+            if (apart(q.x, from[0], to[0]) || apart(q.z, from[2], to[2]) || apart(q.y, from[1], to[1])) {
+                continue;
+            }
+            const [u, v] = pieces[i];
             if (keyOf(u) === key || keyOf(v) === key) {
                 continue;
             }
-            a.set(p[u * 3] * s, p[u * 3 + 1] * s, p[u * 3 + 2] * s);
-            b.set(p[v * 3] * s, p[v * 3 + 1] * s, p[v * 3 + 2] * s);
+            a.fromArray(from);
+            b.fromArray(to);
             e.subVectors(b, a);
             const f = Math.max(0, Math.min(1, d.subVectors(q, a).dot(e) / Math.max(e.lengthSq(), 1e-9)));
             d.subVectors(q, a.addScaledVector(e, f));
@@ -189,10 +209,6 @@ function railNetwork(tile: PtrTile, indices: Uint16Array | Uint32Array, U: THREE
     for (const [key, rise] of joinRise) {
         shift.set(key, -rise);
     }
-    const posOf = (key: string, out: THREE.Vector3) => {
-        const [x, y, z] = key.split(',').map(Number);
-        return out.set(x * s, y * s, z * s);
-    };
     // Points, ends meeting at a joint merged into one.
     const node = new Map<string, string>();
     const free = [...degree].filter(([, n]) => n === 1).map(([k]) => k);
@@ -245,6 +261,16 @@ function railNetwork(tile: PtrTile, indices: Uint16Array | Uint32Array, U: THREE
     }
     carryOnTimbers(tile, pieces, U, keyOf, nodeOf, members, neighbours, shift);
     return { pieces, degree, joinRise, shift, keyOf };
+}
+
+type RailNetwork = ReturnType<typeof railNetwork>;
+
+/**
+ * The network of all of `tile`'s rails, for liftRails and ballastGeometry to
+ * share: in a big station it is most of the time either takes.
+ */
+export function tileRailNetwork(tile: PtrTile, up: readonly [number, number, number]): RailNetwork {
+    return railNetwork(tile, tile.indices, new THREE.Vector3(up[0], up[1], up[2]).normalize());
 }
 
 /** Adds to `shift` what brings each track without sleepers onto the timbers it lies on (see CARRIED_SIDE_M). */
@@ -327,9 +353,11 @@ function carryOnTimbers(
  * ballast. A track end on another track (railNetwork) is brought to that
  * one's height, closing the step a joint between two strokes can have. The tile itself is shared through the cache and left as it is.
  */
-export function liftRails(tile: PtrTile, up: readonly [number, number, number]): PtrTile {
+export function liftRails(
+    tile: PtrTile, up: readonly [number, number, number], network: RailNetwork = tileRailNetwork(tile, up),
+): PtrTile {
     const positions = new Int16Array(tile.positions);
-    const { shift, keyOf } = railNetwork(tile, tile.indices, new THREE.Vector3(up[0], up[1], up[2]).normalize());
+    const { shift, keyOf } = network;
     let any = false;
     for (let v = 0; v < positions.length / 3; v++) {
         if (liftedVertex(tile, v)) {
@@ -348,11 +376,12 @@ export function liftRails(tile: PtrTile, up: readonly [number, number, number]):
 /**
  * The ballast under the rail strokes of `tile` (not lifted: the track's
  * own height), in the stroke's units (quanta), or undefined with none.
- * `indices` are the rail triangles. Each along-track piece of the
+ * `indices` are the rail triangles; `network` is tileRailNetwork, where
+ * they are all of the tile's. Each along-track piece of the
  * centreline gets a crown and two flanks.
  */
 export function ballastGeometry(
-    tile: PtrTile, indices: Uint16Array, up: readonly [number, number, number],
+    tile: PtrTile, indices: Uint16Array, up: readonly [number, number, number], network?: RailNetwork,
 ): THREE.BufferGeometry | undefined {
     const s = tile.quantScale;
     const p = tile.positions;
@@ -378,7 +407,7 @@ export function ballastGeometry(
     const crown = BALLAST_HEIGHT_M - CROWN_UNDER_M;
     const foot = -FOOT_DEPTH_M;
     const flank = (crown - foot) * FLANK_RUN;
-    const { pieces, degree, joinRise, shift, keyOf } = railNetwork(tile, indices, U);
+    const { pieces, degree, joinRise, shift, keyOf } = network ?? railNetwork(tile, indices, U);
     const tip = new THREE.Vector3();
 
     // A free end at `end`, the piece running away from it along -`out`: the

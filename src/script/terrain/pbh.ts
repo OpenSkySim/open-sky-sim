@@ -120,6 +120,8 @@ export interface PbhBuilding {
 }
 
 export interface PbhTile {
+    /** What it was decoded from, where kept: cheaper to send to a worker than the records. */
+    bytes?: ArrayBuffer;
     id: TileKey;
     frame: PbhFrame;
     buildings: PbhBuilding[];

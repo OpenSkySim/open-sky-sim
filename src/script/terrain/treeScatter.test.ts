@@ -6,7 +6,8 @@ import { Species, TEMPERATE_FOREST, TROPICAL_FOREST } from '../scene/vegetation/
 import { PtmTile } from './ptm';
 import { loneTreeSpecies, setTreeRangeM, sortedByScore, treeSpacingM, tropicalityAt } from './treeBillboards';
 import { TileKey, tileAtLonLat } from './tiling';
-import { ScatterCell, planScatter, radicalInverse, scatterCellsPerSide } from './treeScatter';
+import { ScatterCell, planScatter, scatterCellsPerSide } from './treeScatter';
+import { radicalInverse } from './treeGenerate';
 
 const materials = { build: () => new THREE.ShaderMaterial({ uniforms: {} }) } as unknown as SceneMaterialManager;
 const textures = { tree: new THREE.Texture(), stone: new THREE.Texture() };

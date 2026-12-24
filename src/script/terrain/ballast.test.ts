@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { BALLAST_HEIGHT_M, CROWN_HALF_M, ballastGeometry, liftRails } from './ballast';
 import { PtrTile, RoadClass, TRACK_FLAG_CROSSING, TRACK_FLAG_LONG_POS, TRACK_FLAG_NO_SLEEPERS } from './ptr';
 
@@ -21,7 +22,60 @@ function straight(cls: number, flags: number[] = [0, 0, 0, 0]): PtrTile {
     };
 }
 
+/** A station throat: parallel tracks in strokes that meet in joints, with spikes, loose branches and through timbers. */
+function yard(): PtrTile {
+    let seed = 7;
+    const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+    const pos: number[] = [], dir: number[] = [], flags: number[] = [], half: number[] = [], idx: number[] = [];
+    const point = (x: number, y: number, z: number, cls: number, flag: number) => {
+        for (const side of [127, -127]) {
+            pos.push(Math.round(x / Q), Math.round(y / Q), Math.round(z / Q));
+            dir.push(side, 0, 0, cls);
+            flags.push(flag);
+            half.push(25);
+        }
+    };
+    const stroke = (x: number, z0: number, z1: number, lean: number, cls: number, flag: number) => {
+        const n = 6;
+        for (let i = 0; i <= n; i++) {
+            const t = i / n;
+            // Some points stand proud, and the last lie close together, where a spike is one.
+            point(x + lean * t, 0.02 * x + (random() < 0.3 ? 0.3 : 0) * random(), z0 + (z1 - z0) * Math.sqrt(t), cls,
+                random() < 0.05 ? TRACK_FLAG_CROSSING : flag);
+            if (i > 0) {
+                const v = pos.length / 3 - 4;
+                idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+            }
+        }
+    };
+    for (let k = 0; k < 40; k++) {
+        const x = (k % 10) * 4.5 - 20, z = Math.floor(k / 10) * 60 - 120;
+        stroke(x, z, z + 60 + (random() - 0.5) * 0.6, 0, RoadClass.Rail, k % 3 === 0 ? TRACK_FLAG_LONG_POS : 0);
+        // A branch, most ending on or near the next track.
+        stroke(x, z + 20, z + 45, 4.5 * (0.7 + 0.4 * random()), RoadClass.Rail, TRACK_FLAG_NO_SLEEPERS);
+    }
+    stroke(100, -100, 100, 3, RoadClass.Residential, 0);
+    const n = flags.length;
+    return {
+        id: { z: 12, x: 0, y: 0 }, quantScale: Q, positions: Int16Array.from(pos), directions: Int8Array.from(dir),
+        halfWidths: Uint16Array.from(half), along: new Uint16Array(n), flags: Uint8Array.from(flags), indices: Uint16Array.from(idx),
+    };
+}
+
+const digest = (a: ArrayLike<number>) => createHash('sha1').update(Array.from(a, x => Math.round(x * 100)).join()).digest('hex').slice(0, 16);
+
 describe('ballast', () => {
+    // Taken from the code as it was before the network was worked out once and
+    // its points' keys kept (2026-12-24): faster, it has to say the same.
+    it('lifts and beds a station throat as it always has', () => {
+        const t = yard();
+        const up = [0.1, 0.99, -0.05] as const;
+        const lifted = liftRails(t, up);
+        assert.equal(digest(lifted.positions), 'cdc22f01fa5f6849');
+        const bed = ballastGeometry(t, t.indices, up)!.getAttribute('position').array;
+        assert.equal(`${bed.length} ${digest(bed)}`, '26370 524148af9acfd84b');
+    });
+
     it('lifts rail points onto the crown, not crossings and not roads', () => {
         const rail = liftRails(straight(RoadClass.Rail), UP);
         assert.equal(rail.positions[1] * Q, BALLAST_HEIGHT_M);

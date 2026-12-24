@@ -26,11 +26,12 @@ import { attachToRenderList } from '../render/renderList';
 import { getTreeAtlas } from '../scene/textures/treeAtlas';
 import { getStoneAtlas } from '../scene/textures/stoneAtlas';
 import {
-    TREE_DENSITY_MULTIPLIER_DEFAULT, TREE_SCATTER_CLASSES, orderTreesFor, setTreeRangeM, treeInstancesToDraw, treeReorderWanted, clampTreeDensityMultiplier, maxGrazeOf, withinTreeRange,
+    TREE_DENSITY_MULTIPLIER_DEFAULT, TREE_MIN_SIZE_PX, TREE_SCATTER_CLASSES, orderTreesFor, setTreeRangeM, treeInstancesToDraw, treeReorderWanted, clampTreeDensityMultiplier, grazeAt, withinTreeRange,
 } from './treeBillboards';
 import { CLUTTER_ELIGIBLE_CLASSES } from './stones';
 import {
-    ScatterCell, disposeScatterMesh, mergedTreePoints, planScatter, scatterCellsPerSide, treePointsOf,
+    ROCK_SIZE_M, ScatterCell, closeScatter, disposeScatterMesh, mergedTreePoints, planScatter, scatterCellsPerSide,
+    treePointMaterial, treePointsOf,
 } from './treeScatter';
 import { behindHorizon, sphereInFrustum } from './culling';
 import { DemTile, decodePdm } from './demTile';
@@ -61,14 +62,12 @@ import { BridgeMeshes } from './bridgeMeshes';
 import { POWER_WIRE_FADE_M, PowerMeshes } from './powerMeshes';
 import type { PowerLineUpdate } from '../physics/sim/powerLineColliders';
 import { BUILDING_BUILD_MS, BuildingMeshes } from './buildingMeshes';
-import { buildBuildingExclusion } from './buildingExclusion';
-import { buildPowerClearance } from './powerClearance';
 import { BUILDING_TONES } from './buildingTones';
 import { roadLevelFor } from './roadLod';
 import { FarLandTiles } from './farLandTiles';
 import { ROAD_RENDER_ORDER, RoadStrokes, trackDetailReachM } from './roadStrokes';
 import { TileBatcher } from './tileBatch';
-import { buildRoadExclusion } from './roadExclusion';
+import { PagedBatch, landStreams, weldLandGeometry } from './tilePages';
 import { buildAirfieldExclusion, AirfieldExclusion } from './airfieldExclusion';
 import { coverInPtmTile } from './finestCover';
 import { Airfield } from './airfields';
@@ -83,7 +82,8 @@ import {
     TileMeshes, TileRailBed, buildTileMeshes, disposeTileMeshes, smoothGeometryFromWeld,
     riverStrokeRange, tileOriginWorld,
 } from './tileMesh';
-import { RailWalls, buildRailBedExclusion } from './railBed';
+import { RailWalls } from './railBed';
+import { ScatterKeepOff, ScatterTests, ScatterWorkerClient, scatterTests } from './scatterClient';
 import { TilePlacement, bedsToGeodetic } from './railBedField';
 import { BedStore } from './bedStore';
 import { LonLatBounds, childrenOf, tileBounds } from './tiling';
@@ -101,7 +101,7 @@ import { publishTerrainStats, trackTerrainMaterial } from './debug';
 import { refreshWeldPositions } from './smoothWeld';
 import { SmoothWelder } from './smoothWelder';
 import { PtmDecoder } from './ptmDecoder';
-import { nearDistanceInTile, sphereInTile } from './tileFrameBounds';
+import { TileView, nearDistanceInTile, offScreen, skipHiddenMatricesUnder, sphereInTile } from './tileFrameBounds';
 import { TREE_QUAD_HEIGHT_M } from '../scene/materials/shaders/treeBillboardVP';
 import { LeafZoomOf, leafZoomOf } from './leafZoom';
 
@@ -220,9 +220,13 @@ function showTreeLod(trees: THREE.InstancedMesh, count: number, nearPixelM: numb
     }
 }
 
+/** The renderer that draws the tiles, from the first of their draws. */
+let glRenderer: THREE.WebGLRenderer | undefined;
+
 const tileBeforeRender: THREE.Mesh['onBeforeRender'] = function (
     this: THREE.Mesh, renderer, scene, camera, geometry, material, group,
 ) {
+    glRenderer = renderer;
     updateUniforms.call(this, renderer, scene, camera, geometry, material, group);
     const u = (material as THREE.ShaderMaterial).uniforms;
     if (!u || !u.uLodFadeM) {
@@ -232,9 +236,7 @@ const tileBeforeRender: THREE.Mesh['onBeforeRender'] = function (
     u.uDepthPush.value = lod?.pushM ?? 0;
     u.uLodUnder.value = lod && lod.pushM > 0 ? 1 : 0;
     u.uLodFadeM.value = lod?.fadeM ?? 0;
-    u.uLodFadeCap.value = lod && lod.fadeM > 0
-        ? Math.min(1, (performance.now() - lod.fadeFromMs) / LOD_FADE_MS)
-        : 1;
+    u.uLodFadeCap.value = lodFadeCap(lod);
     u.uLodFills.value = this.userData.landuseFills ? 1 : 0;
     // The far cover texture, where this tile has one; see CoverTextures.
     const cover = this.userData.cover as CoverBinding | undefined;
@@ -250,6 +252,40 @@ const tileBeforeRender: THREE.Mesh['onBeforeRender'] = function (
         u.uCoverTex.value = noCoverTexture;
     }
 };
+
+/** How far in the dissolve a tile is by time alone: uLodFadeCap. */
+function lodFadeCap(lod: TileLodState | undefined): number {
+    return lod && lod.fadeM > 0 ? Math.min(1, (performance.now() - lod.fadeFromMs) / LOD_FADE_MS) : 1;
+}
+
+/** What tileBeforeRender sets as uniforms, as a batched land draw's row; see terrainVP's tileDraw defines. */
+function describeLand(mesh: THREE.Object3D, layer: number, out: Float32Array, at: number): void {
+    const lod = mesh.parent?.userData.lod as TileLodState | undefined;
+    const pushM = lod?.pushM ?? 0;
+    out[at] = pushM;
+    out[at + 1] = pushM > 0 ? 1 : 0;
+    out[at + 2] = lod?.fadeM ?? 0;
+    out[at + 3] = lodFadeCap(lod);
+    out[at + 4] = mesh.userData.landuseFills ? 1 : 0;
+    out[at + 5] = layer;
+    const cover = mesh.userData.cover as CoverBinding | undefined;
+    out[at + 6] = cover?.fromM ?? 0;
+    out[at + 7] = 0;
+    if (cover) {
+        cover.east.toArray(out, at + 8);
+        out[at + 11] = cover.k;
+        cover.north.toArray(out, at + 12);
+    } else {
+        out.fill(0, at + 8, at + 16);
+    }
+}
+
+/** Vertices of a land page, corners shared: about seventy tiles, 8 MB and 6 of indices. */
+const LAND_PAGE_VERTICES = 1 << 19;
+/** Vertices of a page of ballast, retaining walls or bridges. */
+const LIT_PAGE_VERTICES = 1 << 17;
+/** Trees of a far-tree page, a hundred bytes each. */
+const TREE_PAGE_POINTS = 1 << 18;
 
 /**
  * What uCoverTex is rebound to for a draw without a texture: the material's
@@ -572,6 +608,9 @@ export class TerrainEntity implements Entity {
      */
     private treeInitialAttachesThisFrame = 0;
 
+    /** Generates the scatter patches' instances. */
+    private readonly scatterWorker = new ScatterWorkerClient();
+
     /**
      * Plans this tile's scatter (treeScatter.ts) and attaches its patches,
      * replacing whatever was there before - for a freshly streamed-in tile
@@ -583,20 +622,21 @@ export class TerrainEntity implements Entity {
     private async attachTrees(tile: PtmTile, meshes: TileMeshes, materials: SceneMaterialManager): Promise<void> {
         const densityScale = this.treeDensity;
         const ptr = await this.roads.load(tile.id, 0);
-        const onRoad = ptr ? buildRoadExclusion(ptr) : undefined;
         // Nor through a roof.
         const pbh = await this.buildings.load(tile.id, 0);
-        const onBuilding = pbh ? buildBuildingExclusion(pbh) : undefined;
         // Under the power lines only shrubs (powerClearance.ts).
         const ppl = await this.power.load(tile.id, 0);
-        const onLowOnly = ppl ? buildPowerClearance(ppl) : undefined;
         // Trees keep off the tile's road and railway beds, and their batters.
-        const onBed = !meshes.disposed ? (await this.railBedJob(tile.id, meshes))?.onBed : undefined;
+        const bed = !meshes.disposed ? (await this.railBedJob(tile.id, meshes))?.beds : undefined;
         const onManMade = this.sceneExclusionFor(tile);
-        const isExcluded = onRoad || onManMade || onBed || onBuilding
-            ? (x: number, z: number, y: number) => (onRoad?.(x, z) ?? false) || (onBed?.(x, y, z) ?? false)
-                || (onManMade?.(x, z, y) ?? false) || (onBuilding?.(x, y, z) ?? false)
-            : undefined;
+        // Copies: a worker is sent whole buffers, whatever part a view shows.
+        const keepOff: ScatterKeepOff = {
+            road: ptr ? {
+                quantScale: ptr.quantScale, positions: ptr.positions.slice(), indices: ptr.indices.slice(),
+                halfWidths: ptr.halfWidths.slice(),
+            } : undefined,
+            bed, buildings: pbh?.bytes, power: ppl ?? undefined,
+        };
         // No atlas (e.g. a canvas-less test environment): the tile still
         // draws, it just grows no trees or rocks.
         const [tree, stone] = await Promise.all([
@@ -606,10 +646,14 @@ export class TerrainEntity implements Entity {
         if (meshes.disposed) {
             return;
         }
+        let tests: ScatterTests | undefined;
+        const worker = this.scatterWorker;
         const plan = densityScale > 0
-            ? planScatter(tile, densityScale, materials, { tree, stone }, isExcluded,
-                scatterCellsPerSide(this.maxZoom - tile.id.z), onLowOnly)
+            ? planScatter(tile, densityScale, materials, { tree, stone }, onManMade,
+                scatterCellsPerSide(this.maxZoom - tile.id.z), undefined,
+                { worker, tileId: worker.openTile(keepOff), local: () => tests ??= scatterTests(keepOff) })
             : { cells: [] };
+        closeScatter(meshes.treeCells);
         if (meshes.treesGroup) {
             meshes.group.remove(meshes.treesGroup);
             for (const old of meshes.trees ?? []) {
@@ -621,6 +665,7 @@ export class TerrainEntity implements Entity {
         meshes.trees = undefined;
         meshes.treesGroup = undefined;
         meshes.treeCells = undefined;
+        meshes.treeBounds = undefined;
         if (plan.cells.length === 0) {
             return;
         }
@@ -637,6 +682,11 @@ export class TerrainEntity implements Entity {
         meshes.trees = [];
         meshes.treesGroup = treesGroup;
         meshes.treeCells = plan.cells;
+        const bounds = plan.cells[0].tileBounds(treesGroup).clone();
+        for (const cell of plan.cells) {
+            bounds.union(cell.tileBounds(treesGroup));
+        }
+        meshes.treeBounds = bounds;
     }
 
     /**
@@ -917,6 +967,12 @@ export class TerrainEntity implements Entity {
         // a tile's own children drew them: water, watercourses, then the
         // road strokes as RoadStrokes lays them out. The rail sleeper and
         // rail passes stay per tile: they are transparent, a dozen draws.
+        this.landBatch = new PagedBatch(this.landMaterial, {
+            name: 'landBatch', pageVertices: LAND_PAGE_VERTICES, streams: landStreams, weld: weldLandGeometry, describe: describeLand,
+            coverOf: mesh => (mesh.userData.cover as CoverBinding | undefined)?.texture,
+        });
+        this.batcher.root.add(this.landBatch.root);
+        skipHiddenMatricesUnder(this.group);
         this.batcher.register(this.materials[TerrainTone.Water] as THREE.ShaderMaterial, 0);
         this.batcher.register(this.riverMaterial, 2);
         for (const m of [majorRoadMaterial, minorRoadMaterial, bothRoadMaterial, railMaterial]) {
@@ -1075,6 +1131,15 @@ export class TerrainEntity implements Entity {
 
         // Road strokes ride beside the meshes like the textures do, bound
         // into the tile's own group when their sidecar lands.
+        // The tracks' ballast beds (ballast.ts): lit, in the rail stroke's brown.
+        const ballastMaterial = opts.materials.build({
+            type: SceneMaterialPrimitiveType.MESH,
+            category: PaletteCategory.SCENERY_RAIL,
+            depthWrite: true,
+            shaded: true as const,
+        }) as THREE.ShaderMaterial;
+        ballastMaterial.side = THREE.DoubleSide;
+        trackTerrainMaterial(ballastMaterial);
         this.roads = new RoadStrokes({
             manifest: opts.manifest,
             baseUrl: base,
@@ -1085,20 +1150,9 @@ export class TerrainEntity implements Entity {
             railDetailMaterial,
             railTopMaterial,
             onBeforeRender: tileBeforeRender,
+            ballastMaterial,
             // Up at the tile, turned into its own axes: what a far road level
             // keeps its strokes above. Rebases move both alike.
-            ballastMaterial: (() => {
-                // The tracks' ballast beds (ballast.ts): lit, in the rail stroke's brown.
-                const m = opts.materials.build({
-                    type: SceneMaterialPrimitiveType.MESH,
-                    category: PaletteCategory.SCENERY_RAIL,
-                    depthWrite: true,
-                    shaded: true as const,
-                }) as THREE.ShaderMaterial;
-                m.side = THREE.DoubleSide;
-                trackTerrainMaterial(m);
-                return m;
-            })(),
             localUp: meshes => {
                 const up = new THREE.Vector3().subVectors(meshes.group.position, this.earthCenter).normalize()
                     .applyQuaternion(meshes.group.quaternion.clone().invert());
@@ -1124,15 +1178,26 @@ export class TerrainEntity implements Entity {
         // Retaining walls beside railway beds: the bridges' concrete.
         this.railWallMaterial = bridgeMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY);
         this.beds = new BedStore({ manifest: opts.manifest, baseUrl: base });
+        // A tile's bridges in one draw: each role's tone per vertex, in BridgeRole order.
+        const bridgeSolidMaterial = bridgeMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY, [
+            PaletteCategory.SCENERY_ROAD_MAIN, PaletteCategory.SCENERY_ROAD_SECONDARY,
+            PaletteCategory.SCENERY_RAIL, PaletteCategory.SCENERY_BUILDING_METAL_RED,
+            PaletteCategory.SCENERY_BUILDING_METAL_WHITE, PaletteCategory.SCENERY_BUILDING_METAL,
+        ]);
+        const litBatch = (name: string, material: THREE.Material, indexed: boolean) => {
+            const batch = new PagedBatch(material as THREE.ShaderMaterial, {
+                name, indexed, pageVertices: LIT_PAGE_VERTICES, describe: () => { /* nothing of its own */ },
+            });
+            this.batcher.root.add(batch.root);
+            return batch;
+        };
+        this.ballastBatch = litBatch('ballastBatch', ballastMaterial, false);
+        this.railWallBatch = litBatch('railWallBatch', this.railWallMaterial, true);
+        this.bridgeBatch = litBatch('bridgeBatch', bridgeSolidMaterial, true);
         this.bridges = new BridgeMeshes({
             manifest: opts.manifest,
             baseUrl: base,
-            // A tile's bridges in one draw: each role's tone per vertex, in BridgeRole order.
-            solidMaterial: bridgeMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY, [
-                PaletteCategory.SCENERY_ROAD_MAIN, PaletteCategory.SCENERY_ROAD_SECONDARY,
-                PaletteCategory.SCENERY_RAIL, PaletteCategory.SCENERY_BUILDING_METAL_RED,
-                PaletteCategory.SCENERY_BUILDING_METAL_WHITE, PaletteCategory.SCENERY_BUILDING_METAL,
-            ]),
+            solidMaterial: bridgeSolidMaterial,
             deckMaterial: bridgeMaterial(PaletteCategory.SCENERY_ROAD_MAIN),
             concreteMaterial: bridgeMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY),
             railDeckMaterial: bridgeMaterial(PaletteCategory.SCENERY_RAIL),
@@ -1454,7 +1519,7 @@ export class TerrainEntity implements Entity {
         const e1 = ecefToEnu(this.railBedBasis, geodeticToEcef(lat, lon, 1000));
         const up: [number, number, number] = [(e1.e - e0.e) / 1000, (e1.u - e0.u) / 1000, -(e1.n - e0.n) / 1000];
         const scale = 2 ** Math.max(0, this.leafZoomAt(id) - id.z);
-        return { onBed: buildRailBedExclusion(pbd.beds, up, 32 * scale) };
+        return { beds: { beds: pbd.beds.slice(), up, cellM: 32 * scale } };
     }
 
     /** A tile's retaining walls as a mesh in its group, whose units are quanta. */
@@ -1873,7 +1938,7 @@ export class TerrainEntity implements Entity {
             // entity too, and their culling (and the track-detail flips in it)
             // was paid every frame for nothing.
             this.cullSharedGroupFor(camera, isLodPass);
-            this.collectBatches();
+            this.collectBatches(camera);
             // Must go through attachToRenderList, not list.add: the renderer
             // stamps a generation on each build pass and pruneRenderList drops
             // every child that is not stamped for the current one. A plain add
@@ -1944,23 +2009,33 @@ export class TerrainEntity implements Entity {
             this.power.showLevel(meshes, camera.position, pixelAngle);
             this.showRivers(meshes, nearM, pixelAngle);
             const fillVisible = seamFillVisibleAt(meshes, nearM * pixelAngle);
-            for (const trees of meshes.trees ?? []) {
-                showTreeLod(trees, treeInstancesToDraw(trees, meshes.group, camera.position, pixelAngle),
-                    nearDistanceInTile(trees, meshes.group, camera.position) * pixelAngle);
+            const view = this.treeView;
+            if (meshes.trees?.length || meshes.treeCells?.length) {
+                view.set(meshes.group, camera.position);
+            }
+            const stillFar = this.farTreesStand(meshes, view, camera.position, pixelAngle);
+            for (const trees of stillFar ? [] : meshes.trees ?? []) {
+                showTreeLod(trees, treeInstancesToDraw(trees, meshes.group, camera.position, pixelAngle, view),
+                    view.nearM(view.sphereOf(trees)) * pixelAngle);
                 // Only what is in view: an order is uploaded, and three culls
                 // a patch outside the frustum without drawing it.
-                if (trees.visible && treeReorderWanted(trees, meshes.group, camera.position, pixelAngle)
+                if (trees.visible && treeReorderWanted(trees, meshes.group, camera.position, pixelAngle, view)
                     && this.buildingFrustum.intersectsSphere(sphereInTile(trees, meshes.group, this.treeSphere))) {
                     this.treeReorders.push({ mesh: trees, group: meshes.group });
                 }
             }
-            this.mergeFarTrees(meshes);
+            if (!stillFar) {
+                this.mergeFarTrees(meshes);
+            }
             if (!node.under && meshes.treesGroup) {
                 for (const cell of meshes.treeCells ?? []) {
-                    const sphere = this.treeSphere.copy(cell.bounds)
-                        .applyMatrix4(meshes.treesGroup.matrix).applyMatrix4(meshes.group.matrix);
-                    const cellNearM = Math.max(0, sphere.distanceToPoint(camera.position));
-                    const graze = maxGrazeOf(sphere, cellNearM, camera.position);
+                    // Built whole: nothing it could need more of.
+                    if (cell.coverage >= 1) {
+                        continue;
+                    }
+                    const sphere = cell.tileBounds(meshes.treesGroup);
+                    const cellNearM = view.nearM(sphere);
+                    const graze = grazeAt(cellNearM, view.heightM(sphere));
                     if (withinTreeRange(cellNearM) && cell.needAt(cellNearM, pixelAngle, graze) > cell.coverage) {
                         this.treeGrowths.push({ cell, meshes, nearM: cellNearM, graze });
                     }
@@ -1983,6 +2058,7 @@ export class TerrainEntity implements Entity {
     }
 
     private readonly treeSphere = new THREE.Sphere();
+    private readonly treeView = new TileView();
 
     /** The player's view ranges, when the game passed them; see TerrainEntityOptions.viewRanges. */
     private viewRanges: ViewRanges | undefined;
@@ -2004,20 +2080,81 @@ export class TerrainEntity implements Entity {
 
     /** Draws water, watercourses and road strokes across tiles; see collectBatches. */
     private readonly batcher = new TileBatcher();
+    /** Draw the railways' ballast and retaining walls and the bridges across tiles. */
+    private readonly ballastBatch: PagedBatch;
+    private readonly railWallBatch: PagedBatch;
+    private readonly bridgeBatch: PagedBatch;
+    /** Draws the land across tiles. */
+    private readonly landBatch: PagedBatch;
+    /** Draws the far tiles' merged trees across tiles; made with the first of them (its atlas). */
+    private farTreeBatch: PagedBatch | undefined;
+
+    private makeFarTreeBatch(map: THREE.Texture): PagedBatch {
+        const batch = new PagedBatch(treePointMaterial(this.treeMaterials!, map, 0), {
+            name: 'farTreeBatch', pageVertices: TREE_PAGE_POINTS, points: true, skip: ['position'],
+            describe: (mesh, _layer, out, at) => {
+                out[at] = ((mesh as THREE.Points).material as THREE.ShaderMaterial).uniforms.uTreeSpacingM.value;
+            },
+        });
+        this.batcher.root.add(batch.root);
+        return batch;
+    }
 
     /**
      * Offer this pass's drawn tiles' water, watercourses and road strokes to
      * their batches, after culling has settled what each shows: a tile the
      * budget left out of the group, or a pass's culling hid, offers nothing.
      */
-    private collectBatches(): void {
+    private collectBatches(camera: THREE.Camera): void {
+        // The tiles in the draw list are those whose spheres reach into the
+        // view widened for the turn until the next reconcile; a third to a
+        // half of the land in it was wholly off screen (2026-12-24). A pass
+        // that is no perspective view (the map) draws all of it.
+        const view = camera instanceof THREE.PerspectiveCamera
+            && (globalThis as Record<string, unknown>).__debugLandCull !== false
+            ? this.landViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse) : undefined;
         const debug = (globalThis as Record<string, unknown>).__debugTileBatch;
         this.batcher.enabled = debug !== false;
         this.batcher.begin();
+        this.landBatch.enabled = this.batcher.enabled;
+        this.landBatch.begin();
+        const lit = [this.ballastBatch, this.railWallBatch, this.bridgeBatch];
+        for (const b of lit) {
+            b.enabled = this.batcher.enabled;
+            b.begin();
+            if (glRenderer) {
+                b.use(glRenderer);
+            }
+        }
+        if (this.farTreeBatch) {
+            this.farTreeBatch.enabled = this.batcher.enabled;
+            this.farTreeBatch.begin();
+        }
+        if (glRenderer) {
+            this.landBatch.use(glRenderer);
+            this.farTreeBatch?.use(glRenderer);
+        }
         for (const node of this.drawList) {
             const meshes = this.streamer.get(node.id);
             if (!meshes || meshes.group.parent !== this.group || !meshes.group.visible) {
                 continue;
+            }
+            this.landBatch.offer(meshes.land, !view || !meshes.land || !offScreen(meshes.land, meshes.group, view));
+            if (meshes.treeFarPoints?.visible) {
+                this.farTreeBatch ??= this.makeFarTreeBatch(
+                    (meshes.treeFarPoints.material as THREE.ShaderMaterial).uniforms.uMap.value as THREE.Texture);
+                this.farTreeBatch.offer(meshes.treeFarPoints);
+            }
+            const offerLit = (batch: PagedBatch, mesh: THREE.Mesh | undefined) => {
+                if (mesh?.visible) {
+                    batch.offer(mesh, !view || !offScreen(mesh, meshes.group, view));
+                }
+            };
+            offerLit(this.railWallBatch, meshes.railWalls);
+            const bridges = meshes.bridges;
+            if (bridges !== undefined && bridges !== 'pending' && bridges !== 'none' && bridges.group.visible) {
+                offerLit(this.bridgeBatch, bridges.solid);
+                this.batcher.offer(bridges.track);
             }
             this.batcher.offer(meshes.water);
             this.batcher.offer(meshes.rivers);
@@ -2027,8 +2164,20 @@ export class TerrainEntity implements Entity {
                 this.batcher.offer(roads.minor);
                 this.batcher.offer(roads.both);
                 this.batcher.offer(roads.rail);
+                offerLit(this.ballastBatch, roads.ballast);
             }
         }
+        for (const child of this.group.children) {
+            if (child.userData.sea) {
+                const sea = child.children[0] as THREE.Mesh;
+                sea.visible = !view || !offScreen(sea, child, view);
+            }
+        }
+        for (const b of lit) {
+            b.end();
+        }
+        this.landBatch.end();
+        this.farTreeBatch?.end();
     }
 
     /**
@@ -2112,6 +2261,22 @@ export class TerrainEntity implements Entity {
     }
 
     /**
+     * Whether a tile drawn as mergeFarTrees left it last frame stays so,
+     * going by the tile alone: from its nearest edge every tree is still a
+     * point and every rock too small, and some patch still has a tree to
+     * show. Its patches then need no look of their own.
+     */
+    private farTreesStand(meshes: TileMeshes, view: TileView, eye: THREE.Vector3, pixelAngle: number): boolean {
+        if (!meshes.treeFarPoints?.visible || meshes.treeFarDirty || !meshes.treeBounds) {
+            return false;
+        }
+        const pixelM = view.nearM(meshes.treeBounds) * pixelAngle;
+        return pixelM * TREE_POINTS_UNDER_PX > TREE_QUAD_HEIGHT_M
+            && pixelM * TREE_MIN_SIZE_PX > ROCK_SIZE_M
+            && (meshes.trees ?? []).some(t => treeInstancesToDraw(t, meshes.group, eye, pixelAngle, view) > 0);
+    }
+
+    /**
      * Once every patch of a tile draws its trees as points (showTreeLod), draw
      * them all in one go instead (mergedTreePoints): a far tile's sixteen
      * patches were sixteen draw calls for a few thousand specks. Rebuilt
@@ -2174,7 +2339,11 @@ export class TerrainEntity implements Entity {
             if (meshes.disposed || !group || !meshes.trees || !meshes.treeCells?.includes(cell)) {
                 continue;
             }
+            const had = cell.generated;
             const { added, removed } = cell.materialize(cell.targetAt(nearM, pixelAngle, graze), deadline);
+            if (cell.generated === had) {
+                continue; // asked of the worker; there is nothing new yet
+            }
             meshes.treeFarDirty = true;
             for (const old of removed) {
                 group.remove(old);
@@ -2241,6 +2410,7 @@ export class TerrainEntity implements Entity {
     private readonly cullFrustum = new THREE.Frustum();
     private readonly buildingFrustum = new THREE.Frustum();
     private readonly buildingViewProjection = new THREE.Matrix4();
+    private readonly landViewProjection = new THREE.Matrix4();
     private readonly cullProjScreenMatrix = new THREE.Matrix4();
     /** The LOD camera's view for addEdgeFill, set each reconcile. */
     private readonly edgeFillView = { frustum: new THREE.Frustum(), matrix: new THREE.Matrix4(), mPerPxPerM: 0 };
@@ -2382,7 +2552,7 @@ export class TerrainEntity implements Entity {
         );
         this.edgeFillView.mPerPxPerM = 2 * Math.tan(camera.fov * Math.PI / 360) / this.viewportHeightPx;
         this.syncGroup(camera.position);
-        this.markDrawnTiles();
+        this.markDrawnTiles(r.refined);
         this.streamer.evictIdle();
         publishTerrainStats({ ...this.stats, altitudeM: camera.position.y });
     }
@@ -2452,8 +2622,18 @@ export class TerrainEntity implements Entity {
      * reconcile collapsed everything under its parent to one coarse tile
      * until it was back: the view flicked to coarse untextured tiles and
      * back every few seconds.
+     *
+     * `refined` adds the children the quadtree refined through with none of
+     * them drawn below (see QuadtreeUpdate.refined). Unmarked, they were
+     * dropped, asked for and built again for as long as the camera stood
+     * still: ten tiles a second over the Caucasus (2026-12-23).
      */
-    private markDrawnTiles(): void {
+    private markDrawnTiles(refined: readonly QuadNode[]): void {
+        for (const node of refined) {
+            for (const child of node.children ?? []) {
+                this.streamer.markUsed(child.id);
+            }
+        }
         const marked = this.markedAncestors;
         marked.clear();
         for (const node of this.drawList) {

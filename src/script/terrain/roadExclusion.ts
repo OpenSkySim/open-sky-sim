@@ -11,9 +11,12 @@ import { PtrTile } from './ptr';
 const ROAD_TREE_MARGIN_M = 5;
 const CELL_M = 64;
 
+/** What of a road sidecar the exclusion reads. */
+export type RoadStrokeSource = Pick<PtrTile, 'quantScale' | 'positions' | 'indices' | 'halfWidths'>;
+
 export type RoadExclusion = (x: number, z: number) => boolean;
 
-export function buildRoadExclusion(ptr: PtrTile): RoadExclusion | undefined {
+export function buildRoadExclusion(ptr: RoadStrokeSource): RoadExclusion | undefined {
     const s = ptr.quantScale;
     const pos = ptr.positions;
     const idx = ptr.indices;
@@ -26,9 +29,11 @@ export function buildRoadExclusion(ptr: PtrTile): RoadExclusion | undefined {
         for (let e = 0; e < 3; e++) {
             const a = idx[i + e];
             const b = idx[i + (e + 1) % 3];
-            if (same(a, b) || !seen.add(key(a, b))) {
+            const k = key(a, b);
+            if (same(a, b) || seen.has(k)) {
                 continue;
             }
+            seen.add(k);
             const reach = Math.max(ptr.halfWidths[a], ptr.halfWidths[b]) / 10 + ROAD_TREE_MARGIN_M;
             segs.push(pos[a * 3] * s, pos[a * 3 + 2] * s, pos[b * 3] * s, pos[b * 3 + 2] * s, reach);
         }

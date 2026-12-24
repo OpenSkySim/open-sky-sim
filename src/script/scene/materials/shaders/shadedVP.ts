@@ -1,6 +1,7 @@
 import { HAZE_PARS_VERTEX } from './haze';
 import { LAMP_PARS_VERTEX } from './lamps';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
+import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
 
 /** Size of the VERTEX_TONES colour table (see `vertexTones` in materials.ts). */
 export const VERTEX_TONE_COUNT = 16;
@@ -93,7 +94,9 @@ export const ShadedVertProgram: string = `
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
 ${LAMP_PARS_VERTEX}
+${TILE_DRAW_PARS_VERTEX}
   void main() {
+${TILE_DRAW_VERTEX}
 #ifdef PROMINENCE_CUT
     // Camera-relative lists: the camera is at the origin.
     float siteM = length((modelMatrix * vec4(site.xyz, 1.0)).xyz);
@@ -118,7 +121,12 @@ ${LAMP_PARS_VERTEX}
     vec3 worldNormal;
 
     if (shadingType == 2 || shadingType == 3) {
+#ifdef USE_BATCHING
+      // A tile's matrix scales alike on every axis: no inverse transpose.
+      worldNormal = normalize(mat3(modelMatrix) * normal);
+#else
       worldNormal = normalize(normalModelMatrix * normal);
+#endif
     } else {
       // STATIC / DUOTONE: attribute is already in world/ENU for unrotated meshes.
       worldNormal = normalize(normal);
