@@ -71,7 +71,7 @@ export function perCarrier<T>(values: Readonly<Record<CarrierId, T>>): T {
 
 /**
  * Does the active carrier have the Kuznetsov's hangar run (the Su-33 taxied
- * off its slot, turned and lifted to the deck) and her deck crew? On the
- * Ulyanovsk the ready room start walks you up to your aircraft on deck.
+ * off its slot, turned and lifted to the deck)? On the Ulyanovsk the ready room start walks
+ * you up to your aircraft on deck.
  */
 export const CARRIER_HAS_HANGAR_RUN = !IS_ULYANOVSK;

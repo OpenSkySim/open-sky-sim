@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { perCarrier } from '../../state/activeCarrier';
+import { READY_ROOM_SHIFT } from './carrierDeckLayout';
 
 /** Where a pilot stands aboard (carrier-local, m; heading 0 faces +Z), or sits: in a seat of pilotSeats.ts. */
 export interface CrewSpot {
@@ -10,22 +12,38 @@ export interface CrewSpot {
     seated?: boolean;
 }
 
+/** A spot in the ready room, given in the Kuznetsov's place for it. */
+function inReadyRoom(x: number, z: number, heading: number, seated?: boolean): CrewSpot {
+    return { x: x + READY_ROOM_SHIFT.x, y: 8, z: z + READY_ROOM_SHIFT.z, heading, seated };
+}
+
 /**
- * The other pilots aboard the Kuznetsov, about below decks: one at the front
- * of the ready room facing the chairs, one in its outboard aisle, one behind
- * the chairs, one sitting in the second row (a seat of pilotSeats.ts); two
- * in the hangar, out at its walls beside the parked jets. A click on one
- * takes it over (Game.takeOverCrew): the pilot left behind stays where it
- * was, standing or sitting.
+ * The other pilots aboard, about below decks: one at the front of the ready
+ * room facing the chairs, one in its outboard aisle, one behind the chairs
+ * (on the Ulyanovsk in the front corner), one sitting in the second row (a
+ * seat of pilotSeats.ts); on the Kuznetsov two more in the hangar, out at its
+ * walls beside the parked jets. A click on one takes it over
+ * (Game.takeOverCrew): the pilot left behind stays where it was, standing or
+ * sitting.
  */
 export const KUZ_CREW_SPOTS: readonly CrewSpot[] = [
-    { x: 28.5, y: 8, z: 9.3, heading: 0 },
-    { x: 30.5, y: 8, z: 12.5, heading: Math.PI },
-    { x: 28.5, y: 8, z: 17.2, heading: Math.PI },
-    { x: 15.5, y: 4.2, z: 10, heading: -Math.PI / 2 },
-    { x: -5.5, y: 4.2, z: 18, heading: Math.PI / 2 },
-    { x: 27.1, y: 8, z: 11.7, heading: Math.PI, seated: true },
+    inReadyRoom(28.5, 9.3, 0),
+    inReadyRoom(30.5, 12.5, Math.PI),
+    // Behind the chairs is the way from the start to the stair up on the Ulyanovsk: there, in the front corner.
+    perCarrier({ kuznetsov: inReadyRoom(28.5, 17.2, Math.PI), ulyanovsk: inReadyRoom(25.65, 9, Math.PI / 2) }),
+    ...perCarrier<readonly CrewSpot[]>({
+        kuznetsov: [
+            { x: 15.5, y: 4.2, z: 10, heading: -Math.PI / 2 },
+            { x: -5.5, y: 4.2, z: 18, heading: Math.PI / 2 },
+        ],
+        ulyanovsk: [],
+    }),
+    inReadyRoom(27.1, 11.7, Math.PI, true),
 ];
+
+/** A standing pilot as an obstacle to walk round (m). */
+export const CREW_HALF_WIDTH_M = 0.3;
+export const CREW_HALF_DEPTH_M = 0.2;
 
 /** A standing pilot, for the pointer: a column this wide (radius) and tall from the feet (m). */
 export const CREW_PICK_RADIUS_M = 0.35;

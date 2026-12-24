@@ -16,7 +16,8 @@ import { KUZ_DECK_AT_LIFT_Y, isCarrierMovingNode } from './carrierMachinery';
 import { CarrierWalkSurface } from './carrierWalkSurface';
 import { READY_ROOM_SHIFT } from './carrierDeckLayout';
 import { READY_ROOM_CLOCK } from './carrierReadyRoomClock';
-import { KUZ_SEATS, seatStandSpot } from './pilotSeats';
+import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, KUZ_CREW_SPOTS } from './pilotCrew';
+import { KUZ_SEATS, sameSeat, seatStandSpot } from './pilotSeats';
 import { PilotWalkController } from './pilotWalkController';
 
 const GLB = 'assets/ulyanovsk.glb';
@@ -133,6 +134,36 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         }), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 13.5) < 0.08, `on the flight deck: y ${c.y}`);
         assert.ok(!indoors && Math.abs(c.z - 45) < 0.3, `out under the sky, aft of the island: ${outAt}`);
+    });
+
+    it('has the other pilots in the ready room, on open floor or in a seat, and none in the way up to the deck', () => {
+        assert.equal(KUZ_CREW_SPOTS.length, 4);
+        assert.equal(KUZ_CREW_SPOTS.filter(s => s.seated).length, 1);
+        for (const spot of KUZ_CREW_SPOTS) {
+            const at = `${spot.x.toFixed(2)}, ${spot.z.toFixed(2)}`;
+            assert.ok(spot.x > 22.9 && spot.x < 30.95 && spot.z > 21.3 && spot.z < 31.5, `${at}: in the room`);
+            if (spot.seated) {
+                assert.ok(KUZ_SEATS.some(seat => sameSeat(spot, seat)), `${at}: a seat`);
+                continue;
+            }
+            assert.ok(Math.abs(surface.floorAt(spot.x, spot.z, spot.y + 0.3) - spot.y) < 0.05, `${at}: on the floor`);
+            for (let k = 0; k < 8; k++) {
+                const a = k * Math.PI / 4;
+                assert.ok(!surface.blocked(spot.x, spot.z, spot.x + 0.4 * Math.sin(a), spot.z + 0.4 * Math.cos(a), spot.y), `${at}: room to stand`);
+            }
+        }
+        const obstacles = KUZ_CREW_SPOTS.map(s => ({ x: s.x, z: s.z, heading: s.heading, halfWidth: CREW_HALF_WIDTH_M, halfLength: CREW_HALF_DEPTH_M }));
+        const s = KUZ_READY_ROOM_START;
+        // Straight for the aft door, and a little to either side of that line, as a player steers.
+        for (const off of [-0.3, 0, 0.3]) {
+            const c = new PilotWalkController({
+                groundAt: (x, z, fromY) => surface.floorAt(x, z, fromY ?? Infinity),
+                blocked: (x0, z0, x1, z1, y) => surface.blocked(x0, z0, x1, z1, y),
+                obstacles,
+            });
+            c.place(s.x, s.z, s.heading, s.y);
+            assert.ok(follow(c, [[27.45, 30.0 + off], ...UP_TO_DECK], 120), `${off} m off: stuck at ${c.x.toFixed(2)}, ${c.z.toFixed(2)}`);
+        }
     });
 
     it('walks back in from the deck and down to the ready room', () => {

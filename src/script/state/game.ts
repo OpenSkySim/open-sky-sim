@@ -89,7 +89,7 @@ import { ExteriorDataEntity } from '../scene/entities/overlay/exteriorData';
 import { HUDEntity } from '../scene/entities/overlay/hud';
 import { PerfHudEntity } from '../scene/entities/overlay/perfHud';
 import { PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
-import { CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
+import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
 import { pilotLook } from '../scene/entities/pilotLook';
 import { KUZ_SEATS, SEAT_PICK_HEIGHT_M, nearestSeat, sameSeat, seatStandSpot } from '../scene/entities/pilotSeats';
 import { PilotWalkerDemo, PilotWalkerEntity } from '../scene/entities/pilotWalker';
@@ -709,9 +709,6 @@ const MACHINE_PICK_CLEAR_M = 0.15;
 const SEATED_PILOT_PICK_RADIUS_M = 0.6;
 /** The pilots aboard are drawn (and posed) only this near the camera (m). */
 const CREW_SHOWN_WITHIN_M = 250;
-/** A standing pilot, as a box to walk round (m): half its width and depth. */
-const CREW_HALF_WIDTH_M = 0.3;
-const CREW_HALF_DEPTH_M = 0.2;
 /** The fuselage's half-width as a share of the airframe's length, and its bounds (m): the box the pilot walks round. */
 const ON_FOOT_FUSELAGE_HALF_WIDTH_SHARE = 0.075;
 const ON_FOOT_FUSELAGE_HALF_WIDTH_MIN_M = 0.8;
@@ -8905,7 +8902,7 @@ export class Game {
     private syncCrew(): void {
         if (!this.carrierWalk) return;
         if (this.crew.length === 0) {
-            this.crew = (CARRIER_HAS_HANGAR_RUN ? KUZ_CREW_SPOTS : []).map((spot, i) => {
+            this.crew = KUZ_CREW_SPOTS.map((spot, i) => {
                 // Some with their helmets off.
                 // Each of their own size, build and suit, the same every time.
                 const walker = new PilotWalkerEntity(this.models, i % 2 === 0, pilotLook(i + 1));
