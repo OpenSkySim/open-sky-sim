@@ -14,6 +14,8 @@ import { Palette, PaletteCategory } from '../../config/palettes/palette';
 import { ClipPose, LODHelper } from '../../render/helpers';
 import { Model, ModelManager } from '../models/models';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
+import { CROPPED_HAIR_COLOUR, CrewDress, croppedHair } from './crewDress';
+import { updateUniforms } from '../utils';
 import { DEFAULT_PILOT_LOOK, PILOT_LOOKS, PilotLook, suitTint } from './pilotLook';
 import { PILOT_CLIP_REST, PILOT_CLIP_SIT } from './pilotWalk';
 
@@ -47,6 +49,8 @@ export class PilotFigure {
     /** The suit, bent to the parts' pose, and the parts that are its bones (PILOT_BONES' order). */
     body: PilotBodySkin | undefined;
     bones: THREE.Object3D[] = [];
+    /** The ship's company's dress over the suit, bent with it (look.dress). */
+    private dress: CrewDress | undefined;
     private readonly boneMatrices = PILOT_BONES.map(() => new THREE.Matrix4());
     private helmetParts: THREE.Object3D[] = [];
     private bareParts: THREE.Object3D[] = [];
@@ -69,6 +73,21 @@ export class PilotFigure {
             this.bones = skin?.bones ?? [];
             if (look.suit !== DEFAULT_PILOT_LOOK.suit) models.tintModel(model, PaletteCategory.VEHICLE_PILOT_SUIT, suitTint(look.suit));
             this.body?.setBuild(look.girth);
+            if (skin && look.dress) {
+                this.dress = new CrewDress(look.dress, skin.mesh.geometry, skin.bind, c => models.clothMaterial(c), !look.capOff);
+                for (const m of this.dress.meshes) {
+                    m.onBeforeRender = updateUniforms;
+                    skin.mesh.add(m);
+                }
+            }
+            if (look.dress === 'sailor') {
+                for (const o of volumes) {
+                    if (partBone(o) !== 'Hair') continue;
+                    const hair = o as THREE.Mesh;
+                    hair.geometry = croppedHair(hair.geometry);
+                    hair.material = models.clothMaterial(CROPPED_HAIR_COLOUR);
+                }
+            }
             this.helmetParts = volumes.filter(o => PILOT_HELMET_NODES.includes(partBone(o)));
             this.bareParts = volumes.filter(o => PILOT_BARE_HEAD_NODES.includes(partBone(o)));
             this.showHead();
@@ -112,6 +131,7 @@ export class PilotFigure {
             this.boneMatrices[i].copy(this.bones[i].matrix);
         }
         this.body.update(this.boneMatrices);
+        this.dress?.update(this.boneMatrices);
     }
 
     /** Posed still in one clip (the Sit clip in a cockpit), the suit bent to it. */
@@ -166,7 +186,7 @@ export function cockpitLook(n: number): PilotLook {
 }
 
 /** A loaded figure's suit, skinnable, and the parts that are its bones; null if the model has none. */
-function skinFigure(meshes: THREE.Object3D[], clips: THREE.AnimationClip[]): { body: PilotBodySkin; bones: THREE.Object3D[] } | null {
+function skinFigure(meshes: THREE.Object3D[], clips: THREE.AnimationClip[]): { body: PilotBodySkin; bones: THREE.Object3D[]; mesh: THREE.Mesh; bind: THREE.Matrix4[] } | null {
     const body = meshes.find(o => partBone(o) === PILOT_BODY_NODE) as THREE.Mesh | undefined;
     const rest = clips.find(c => c.name === PILOT_CLIP_REST);
     const bones = PILOT_BONES.map(name => meshes.find(o => partBone(o) === name));
@@ -177,5 +197,5 @@ function skinFigure(meshes: THREE.Object3D[], clips: THREE.AnimationClip[]): { b
     }
     // The clone shares the cached model's geometry: this figure bends a copy of its own.
     body.geometry = skinnableBodyGeometry(body.geometry);
-    return { body: new PilotBodySkin(body.geometry, bind as THREE.Matrix4[]), bones: bones as THREE.Object3D[] };
+    return { body: new PilotBodySkin(body.geometry, bind as THREE.Matrix4[]), bones: bones as THREE.Object3D[], mesh: body, bind: bind as THREE.Matrix4[] };
 }

@@ -549,6 +549,24 @@ export class ModelManager {
 
     private xray: THREE.Material | undefined;
 
+    /** Cloth of `colour` ('#rrggbb') under the ship's lamps: the dress of a crew that is only ever below decks. One per colour, shared. */
+    clothMaterial(colour: string): THREE.Material {
+        let m = this.cloth.get(colour);
+        if (!m) {
+            m = this.materials.lampLit(this.materials.build({
+                type: SceneMaterialPrimitiveType.MESH,
+                category: PaletteCategory.VEHICLE_PILOT_SUIT,
+                rawColor: colour,
+                shaded: true,
+                depthWrite: true,
+            }));
+            this.cloth.set(colour, m);
+        }
+        return m;
+    }
+
+    private readonly cloth = new Map<string, THREE.Material>();
+
     /**
      * Gives `model` its own copies of its materials of `category`, tinted by
      * `tint` (linear RGB the palette colour is multiplied by): one figure's

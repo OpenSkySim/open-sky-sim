@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CrewDressKind } from './crewDress';
 
 /**
  * How one pilot on foot looks, beyond helmet on or off: their size, their
@@ -11,6 +12,10 @@ export interface PilotLook {
     girth: number;
     /** The suit's colour at noon ('#rrggbb'); the palette's own suit colour is SUIT_COLOURS[0]. */
     suit: string;
+    /** The ship's company's: what they wear over it (crewDress.ts), with its cap; a pilot has none. */
+    dress?: CrewDressKind;
+    /** Without the dress's cap. */
+    capOff?: boolean;
 }
 
 /** The figure as built: the pilot you start as. */
