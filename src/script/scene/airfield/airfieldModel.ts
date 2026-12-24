@@ -27,6 +27,7 @@ import { toneCategoryOfClass } from '../../terrain/terrainEntity';
 import { TileCover } from '../../terrain/tileHeightIndex';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../materials/materials';
 import { Model } from '../models/models';
+import type { ObjectSnow } from '../materials/shaders/snow';
 import { updateUniforms } from '../utils';
 import { buildAirfieldLights, navaidUnits } from './airfieldLights';
 import { rasteriseMarkings } from './runwayMarkingTexture';
@@ -201,11 +202,25 @@ function paintKey(paint: Paint): string {
             + (paint.opacity !== undefined ? '%' + paint.opacity : '');
 }
 
+/** Pavement is ploughed, its paint with it: a film of snow is left, and a runway still reads as one. */
+const PAVEMENT_SNOW: ObjectSnow = { hiddenAtM: 0.04, most: 0.45 };
+/** Grass and dirt strips, and banks, lie under it like the fields; so do roofs. */
+const OPEN_SNOW: ObjectSnow = { hiddenAtM: 0.03, most: 1 };
+/** Grass, which also browns with the fields' (WINTER_TAKE in shaders/snow.ts). */
+const GRASS_SNOW: ObjectSnow = { ...OPEN_SNOW, winter: [0.85, 0] };
+
+function snowOn(paint: Paint): ObjectSnow {
+    const category = typeof paint === 'string' ? paint : paint.category;
+    return category === PaletteCategory.TERRAIN_GRASS ? GRASS_SNOW
+        : /^(TERRAIN_|SCENERY_BUILDING_)/.test(category) ? OPEN_SNOW : PAVEMENT_SNOW;
+}
+
 /** The material for a flat, unlit part in one paint. */
 function flatMaterial(materials: SceneMaterialManager, paint: Paint): THREE.Material {
     return materials.build({
         type: SceneMaterialPrimitiveType.MESH,
         category: typeof paint === 'string' ? paint : paint.category,
+        snow: snowOn(paint),
         depthWrite: false,
         shaded: false,
         overbright: typeof paint === 'string' ? 1 : paint.lighten,
@@ -220,6 +235,7 @@ function volumeMaterial(materials: SceneMaterialManager, paint: Paint): THREE.Ma
     return materials.build({
         type: SceneMaterialPrimitiveType.MESH,
         category: typeof paint === 'string' ? paint : paint.category,
+        snow: snowOn(paint),
         depthWrite: true,
         shaded: true,
         rawColor: typeof paint === 'string' ? undefined : paint.rawColor,
@@ -263,6 +279,7 @@ function markedPavementMaterial(
     return materials.build({
         type: SceneMaterialPrimitiveType.MESH,
         category: typeof paint === 'string' ? paint : paint.category,
+        snow: snowOn(paint),
         depthWrite: false,
         shaded: false,
         overbright: typeof paint === 'string' ? 1 : paint.lighten,
@@ -301,6 +318,7 @@ function platedPaintMaterial(
     return materials.build({
         type: SceneMaterialPrimitiveType.MESH,
         category: typeof paint === 'string' ? paint : paint.category,
+        snow: snowOn(paint),
         depthWrite: false,
         shaded: false,
         overbright: typeof paint === 'string' ? 1 : paint.lighten,
@@ -761,6 +779,7 @@ export function buildAirfieldModel(
         material: materials.build({
             type: SceneMaterialPrimitiveType.MESH,
             category: groundSurfaceOf(airfield),
+            snow: PAVEMENT_SNOW,
             depthWrite: false,
             shaded: false,
             plates: {

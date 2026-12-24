@@ -1,5 +1,7 @@
 import { HAZE_PARS_VERTEX } from './haze';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
+import { LAKE_TONE_FLAG } from '../../../terrain/lakeLevel';
+import { SNOW_OBJECT_PARS_VERTEX, SNOW_SUN_PARS } from './snow';
 import { TILE_BATCH_PARS_VERTEX, TILE_BATCH_VERTEX } from './tileBatch';
 
 const shader = (highp: boolean): string => `
@@ -27,9 +29,15 @@ const shader = (highp: boolean): string => `
   attribute float secondTone;
   varying float vSecondTone;
 #endif
+#ifdef LAKE_ICE
+  /** Thickness of the ice, metres; 0 on rivers and the sea. */
+  varying float vIce;
+#endif
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
 ${TILE_BATCH_PARS_VERTEX}
+${SNOW_SUN_PARS}
+${SNOW_OBJECT_PARS_VERTEX}
   void main() {
 ${TILE_BATCH_VERTEX}
   #ifdef USE_INSTANCING
@@ -41,6 +49,10 @@ ${TILE_BATCH_VERTEX}
   #endif
     vPosition = vec3(worldPos.x, 0.0, worldPos.z);
     vHazeRay = worldPos.xyz;
+#ifdef GROUND_SNOW
+    // Laid on the ground, and taken as level.
+    setSnow(worldPos.xyz, vec3(0.0, 1.0, 0.0));
+#endif
     vNormalView = normalize(normalMatrix * normal);
     vViewDir = -viewPos.xyz;
     vUv = uv;
@@ -53,6 +65,12 @@ ${TILE_BATCH_VERTEX}
 #endif
 #ifdef SECOND_TONE
     vSecondTone = secondTone;
+#endif
+#ifdef LAKE_ICE
+    // The tone attribute also carries whether this is a lake (lakeLevel.ts).
+    float lake = step(${LAKE_TONE_FLAG.toFixed(1)} - 0.5, secondTone);
+    vSecondTone -= lake * ${LAKE_TONE_FLAG.toFixed(1)};
+    vIce = lake > 0.5 && uSnowOn > 0.5 ? winterAt(snowPlace(worldPos.xyz)).z : 0.0;
 #endif
     vec4 pos = projectionMatrix * viewPos;`+ (highp ? '' : `
     if (shadingType != 3) {

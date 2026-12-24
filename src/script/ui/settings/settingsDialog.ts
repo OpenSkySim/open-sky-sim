@@ -60,6 +60,7 @@ import {
 import { loadTerrainManifest, terrainManifestUrl, terrainTreeName } from '../../terrain/manifest';
 import { homeArea, terrainAreas } from '../../terrain/playArea';
 import { MultiRangeSlider } from './multiRangeSlider';
+import { SNOW_PACES, Season, formatDay } from '../../config/season';
 import { VIEW_BAND_MAX_KM, VIEW_LAYER_MAX_KM, ViewLayer, ViewRanges } from '../../config/viewRanges';
 
 export type SettingsTab = 'Flight' | 'Graphics' | 'Colours' | 'World' | 'Simulation' | 'Clouds' | 'General' | 'Help' | 'About';
@@ -316,6 +317,16 @@ const DATA_SOURCES: DataSourceGroup[] = [
             {
                 name: 'Blue Marble Next Generation', scope: 'The whole planet seen from orbit, 1.85 km',
                 credit: 'NASA Earth Observatory', licence: 'Public domain',
+            },
+            {
+                name: 'CRU CL 2.0', scope: 'Monthly temperature and precipitation of 1961–1990, for the snow and winter by date',
+                credit: 'Climatic Research Unit, University of East Anglia; New et al. (2002)',
+                creditUrl: 'https://doi.org/10.3354/cr021001', licence: 'ODbL 1.0',
+            },
+            {
+                name: 'Terrain Tiles', scope: 'Heights of the whole planet, for the snow seen from orbit',
+                credit: 'Mapzen, from open data including SRTM and GMTED2010 (U.S. Geological Survey) and ETOPO1 (NOAA)',
+                creditUrl: 'https://github.com/tilezen/joerd/blob/master/docs/attribution.md', licence: 'Open data, by source',
             },
         ],
     },
@@ -1041,7 +1052,8 @@ function sliderValue(event: Event): number {
                             <h3 class="m-0 mb-1 text-base font-medium">Time of day</h3>
                             <p class="m-0 mb-2 text-sm opacity-70">
                                 Local solar time. Moves the sun, so sky, terrain and aircraft silhouettes follow
-                                it. Sunrise 06:00, sunset 18:00. N flips between afternoon and midnight.
+                                it. With no date set, sunrise is 06:00 and sunset 18:00. N flips between afternoon
+                                and midnight.
                             </p>
                             <div class="flex items-center gap-4">
                                 <mat-slider class="flex-1" [min]="0" [max]="23.75" [step]="0.25">
@@ -1049,6 +1061,37 @@ function sliderValue(event: Event): number {
                                 </mat-slider>
                                 <output class="w-16 text-right tabular-nums">{{ daytimeLabel() }}</output>
                             </div>
+                        </section>
+
+                        <section>
+                            <h3 class="m-0 mb-1 text-base font-medium">Date and snow</h3>
+                            <p class="m-0 mb-2 text-sm opacity-70">
+                                The sun stands as it would here on this day, and snow lies where that winter would
+                                have left it: deeper higher up, and longer in the shade.
+                            </p>
+                            <mat-slide-toggle class="mb-2" [checked]="season().on" (change)="setSeason({ on: $event.checked })">
+                                Fly on a date
+                            </mat-slide-toggle>
+                            <div class="flex items-center gap-4">
+                                <mat-slider class="flex-1" [min]="1" [max]="365" [step]="1" [disabled]="!season().on">
+                                    <input matSliderThumb aria-label="Day of the year" [value]="season().day" (input)="setSeasonDay($event)">
+                                </mat-slider>
+                                <output class="w-28 text-right tabular-nums">{{ seasonLabel() }}</output>
+                            </div>
+                            <mat-slide-toggle class="mt-2" [checked]="season().fall" [disabled]="!season().on"
+                                (change)="setSeason({ fall: $event.checked })">
+                                Falling snow
+                            </mat-slide-toggle>
+                            <p class="m-0 my-2 text-sm opacity-70">
+                                Where it is cold enough, it snows from the cloud cover{{ overcast() === 0 ? ' (now off, under Clouds)' : '' }}
+                                and builds up while you fly, about 3 cm an hour in real time.
+                            </p>
+                            <mat-radio-group aria-label="How fast snow builds up" [value]="season().pace"
+                                [disabled]="!season().on || !season().fall" (change)="setSeason({ pace: $event.value })">
+                                @for (pace of snowPaces; track pace) {
+                                    <mat-radio-button [value]="pace">{{ pace === 1 ? 'Real time' : pace + ' times faster' }}</mat-radio-button>
+                                }
+                            </mat-radio-group>
                         </section>
 
                         <section>
@@ -1501,6 +1544,9 @@ export class SettingsDialog {
 
     readonly daytime = signal(this.config.daytime.getActive());
     readonly daytimeLabel = computed(() => formatSunTime(this.daytime()));
+    readonly season = signal(this.config.season.getActive());
+    readonly snowPaces = SNOW_PACES;
+    readonly seasonLabel = computed(() => this.season().on ? formatDay(this.season().day) : 'No date');
 
     /** Metres, or `DETAIL_DISTANCE_OFF`. */
     readonly terrainDetail = signal(this.config.terrainDetail.getActive());
@@ -1947,6 +1993,17 @@ export class SettingsDialog {
     setDaytime(event: Event) {
         this.config.daytime.setActive(sliderValue(event));
         this.daytime.set(this.config.daytime.getActive());
+    }
+
+    setSeasonDay(event: Event) {
+        this.setSeason({ day: sliderValue(event) });
+    }
+
+    setSeason(change: Partial<Season>) {
+        this.config.season.setActive({ ...this.config.season.getActive(), ...change });
+        const season = this.config.season.getActive();
+        updateSettings({ season });
+        this.season.set(season);
     }
 
     setFlightModel(id: string) {

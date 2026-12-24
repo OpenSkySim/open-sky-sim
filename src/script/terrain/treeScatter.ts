@@ -311,6 +311,8 @@ export class ScatterCell {
                 depthWrite: true,
                 map: this.source.textures.tree!,
                 leafGain: TREE_LEAF_GAIN,
+                snow: { hiddenAtM: 0.04, most: 0.8 },
+                leafFall: true,
             }) as THREE.ShaderMaterial;
             this.vegMaterial.uniforms.uTreeSpacingM = { value: this.source.vegSpacingM };
             this.vegMaterial.uniforms.uTreeRangeM = TREE_RANGE_UNIFORM;
@@ -334,6 +336,7 @@ export class ScatterCell {
                 category: PaletteCategory.TERRAIN_BARE,
                 depthWrite: true,
                 map: this.source.textures.stone!,
+                snow: { hiddenAtM: 0.04, most: 1 },
             }) as THREE.ShaderMaterial;
             this.rockMaterial.uniforms.uTreeSpacingM = { value: this.rockSpacingM };
             this.rockMaterial.uniforms.uTreeRangeM = TREE_RANGE_UNIFORM;
@@ -350,6 +353,8 @@ export function treePointMaterial(materials: SceneMaterialManager, map: THREE.Te
         depthWrite: true,
         map,
         leafGain: TREE_LEAF_GAIN,
+        snow: { hiddenAtM: 0.04, most: 0.8 },
+        leafFall: true,
     }) as THREE.ShaderMaterial;
     m.vertexShader = TreeBillboardPointVertProgram;
     m.fragmentShader = TreeBillboardPointFragProgram;

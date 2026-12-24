@@ -27,6 +27,7 @@ import * as THREE from 'three';
 import { TerrainShading } from '../state/gameDefs';
 import { EnuBasis, WGS84_A, ecefToEnu, geodeticToEcef, sceneFromEnu } from './geodesy';
 import { PTM_STROKE_KIND_OUTLINE, PTM_STROKE_KIND_WATER, PtmBorder, PtmTile } from './ptm';
+import { flagLakes } from './lakeLevel';
 import type { SeamState } from './seamStitch';
 import type { SeamFillData } from './seamFillTail';
 import { SmoothWeld, weldSmoothLand } from './smoothWeld';
@@ -365,7 +366,28 @@ export function buildSmoothLandGeometryFromFaceted(faceted: THREE.BufferGeometry
     );
 }
 
-function waterGeometry(tile: PtmTile): THREE.BufferGeometry | undefined {
+/** The water's tones with its lakes marked; `turn` takes the tile's axes to the scene's, as its group does. */
+function waterTones(tile: PtmTile, basis: EnuBasis, turn?: THREE.Quaternion): Uint8Array {
+    const n = tile.waterPositions.length / 3, metres = new Float64Array(n * 3);
+    const up = tileOriginWorld(tile.id, tile.centerHeightM + 1, basis).sub(tileOriginWorld(tile.id, tile.centerHeightM, basis));
+    const v = new THREE.Vector3();
+    let far2 = 0;
+    for (let i = 0; i < n; i++) {
+        v.fromArray(tile.waterPositions, i * 3).multiplyScalar(tile.quantScale);
+        if (turn) {
+            v.applyQuaternion(turn);
+        }
+        const h = v.dot(up), out2 = v.lengthSq() - h * h;
+        far2 = Math.max(far2, out2);
+        // Height over the curved earth, from the tangent plane at the tile's centre.
+        metres.set([v.x, tile.centerHeightM + h + out2 / (2 * WGS84_A), v.z], i * 3);
+    }
+    // Rounding, and the ellipsoid's curve against the sphere's further out.
+    const tolerance = 0.4 + 2 * tile.quantScale + far2 / (2 * WGS84_A) * 0.007;
+    return flagLakes(metres, tile.waterIndices, tile.waterTones, tolerance);
+}
+
+function waterGeometry(tile: PtmTile, basis: EnuBasis, turn?: THREE.Quaternion): THREE.BufferGeometry | undefined {
     if (tile.waterIndices.length === 0) {
         return undefined;
     }
@@ -374,7 +396,7 @@ function waterGeometry(tile: PtmTile): THREE.BufferGeometry | undefined {
     g.setIndex(new THREE.BufferAttribute(tile.waterIndices, 1));
     // Deep and shallow in one draw: the water material takes the shallow
     // tone per vertex (its secondTone), and a vertex belongs to one tone only.
-    g.setAttribute('secondTone', new THREE.BufferAttribute(tile.waterTones, 1));
+    g.setAttribute('secondTone', new THREE.BufferAttribute(waterTones(tile, basis, turn), 1));
     g.addGroup(0, tile.waterIndices.length, TerrainTone.Water);
     return g;
 }
@@ -565,7 +587,7 @@ export function buildTileMeshes(
         }
     }
 
-    const wg = waterGeometry(tile);
+    const wg = waterGeometry(tile, basis, frameFix);
     if (wg) {
         const mesh = new THREE.Mesh(wg, materials as THREE.Material[]);
         mesh.frustumCulled = false;

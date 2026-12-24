@@ -30,6 +30,7 @@ import { TailhookModelLibBuilder } from './scene/models/lib/tailhookModelBuilder
 import { SkyDomeModelLibBuilder } from './scene/models/lib/skyDomeModelBuilder';
 import { AtmosphereShellModelLibBuilder } from './scene/models/lib/atmosphereShellModelBuilder';
 import { CloudBlurModelLibBuilder, OvercastModelLibBuilder } from './scene/models/lib/overcastModelBuilder';
+import { SNOWFALL_MESHES } from "./scene/models/lib/snowfallModelBuilder";
 import { OvercastImpostorModelLibBuilder } from './scene/models/lib/overcastImpostorModelBuilder';
 import { SunModelLibBuilder } from './scene/models/lib/sunModelBuilder';
 import { TracerModelLibBuilder } from './scene/models/lib/tracerModelBuilder';
@@ -86,6 +87,7 @@ async function setup(): Promise<[Kernel, ConfigService, KeyboardControlDevice, J
         settings.overcast,
         settings.overcastQuality,
         settings.clouds,
+        settings.season,
     );
     config.flightModels.getActive().activate();
     // Place the sun before the first material is built, so the shaded ramp and
@@ -103,7 +105,7 @@ async function setup(): Promise<[Kernel, ConfigService, KeyboardControlDevice, J
     const models = new ModelManager(materials, [
         new SkyDomeModelLibBuilder('skyDome'),
         new AtmosphereShellModelLibBuilder('atmosphereShell'),
-        new OvercastModelLibBuilder('overcast'),
+        new OvercastModelLibBuilder('overcast', SNOWFALL_MESHES),
         new CloudBlurModelLibBuilder('cloudBlur'),
         new OvercastImpostorModelLibBuilder('overcastImpostors'),
         new SunModelLibBuilder('sun'),

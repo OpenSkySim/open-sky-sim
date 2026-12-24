@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EARTH_ATMOSPHERE } from '../../atmosphere/atmosphere';
 import { EARTH_MAP_PARS_FRAGMENT, EARTH_MAP_UNIFORMS } from '../../earthMap';
+import { GLOBE_SNOW_PARS_FRAGMENT, GLOBE_SNOW_UNIFORMS } from '../../globeSnowMap';
 import { HAZE_PARS_FRAGMENT, HAZE_UNIFORMS } from '../../materials/shaders/haze';
 import { SCENE_DEPTH_PARS_FRAGMENT, SCENE_DEPTH_SKY_CUT, SCENE_DEPTH_UNIFORMS } from '../../materials/shaders/sceneDepth';
 import { WGS84_A, WGS84_B } from '../../../terrain/geodesy';
@@ -190,6 +191,7 @@ ${SCENE_DEPTH_PARS_FRAGMENT}
   const float AREA_FEATHER_PER_HEIGHT = ${AREA_FEATHER_PER_HEIGHT.toFixed(3)};
   const float AREA_FEATHER_MIN_M = ${AREA_FEATHER_MIN_M.toFixed(1)};
 ${EARTH_MAP_PARS_FRAGMENT}
+${GLOBE_SNOW_PARS_FRAGMENT}
 ${GLOBE_CLOUD_PARS}
 
   // The ellipsoid becomes a sphere of radius A when the polar axis is stretched
@@ -695,6 +697,11 @@ ${GLOBE_CLOUD_PARS}
       // for land.
       float water = uEarthMask > 0.5 ? mapSample.a : max(smoothstep(1.6, 3.0, albedo.b / max(albedo.g, 1e-4)),
         smoothstep(0.006, 0.002, max(albedo.r, albedo.g)));
+      if (uGlobeSnow > 0.5) {
+        float white = globeWinter(hitLatLon, tEnd * pixel / sqrt(incidence), albedo, water);
+        // Snow keeps little of the low sun's tint, as the scene's snow and clouds do: it would look like sand.
+        sunT = mix(sunT, vec3(dot(sunT, vec3(0.3, 0.55, 0.15))), 0.8 * white);
+      }
       vec3 surface = mix(albedo, uSurface, water);
       mapWater = water;
 
@@ -955,7 +962,7 @@ export class AtmosphereShellModelLibBuilder implements ModelLibBuilder {
         const material = new THREE.ShaderMaterial({
             vertexShader: VERTEX_PROGRAM,
             fragmentShader: FRAGMENT_PROGRAM,
-            uniforms: { ...ATMOSPHERE_SHELL_UNIFORMS, ...GLOBE_CLOUD_UNIFORMS, ...EARTH_MAP_UNIFORMS, ...SCENE_DEPTH_UNIFORMS, ...HAZE_UNIFORMS },
+            uniforms: { ...ATMOSPHERE_SHELL_UNIFORMS, ...GLOBE_CLOUD_UNIFORMS, ...EARTH_MAP_UNIFORMS, ...GLOBE_SNOW_UNIFORMS, ...SCENE_DEPTH_UNIFORMS, ...HAZE_UNIFORMS },
             // Against the scene's own depth, which is still in the target: see
             // shellQuadDepth.
             depthTest: true,

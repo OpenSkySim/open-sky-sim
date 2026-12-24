@@ -1,6 +1,7 @@
 import { HAZE_PARS_VERTEX } from './haze';
 import { ALONG_STEP_M } from '../../../terrain/ptr';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
+import { SNOW_OBJECT_PARS_VERTEX, SNOW_SUN_PARS } from './snow';
 import { TILE_BATCH_PARS_VERTEX, TILE_BATCH_VERTEX } from './tileBatch';
 
 const RAIL_ALONG_STEP_GLSL = ALONG_STEP_M.toFixed(4);
@@ -107,6 +108,8 @@ const riverVert = (rail: boolean): string => `
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
 ${TILE_BATCH_PARS_VERTEX}
+${SNOW_SUN_PARS}
+${SNOW_OBJECT_PARS_VERTEX}
   void main() {
 ${TILE_BATCH_VERTEX}
 #ifdef SECOND_TONE
@@ -115,6 +118,10 @@ ${TILE_BATCH_VERTEX}
     vec4 worldPos = modelMatrix * vec4(position, 1.0);
     vPosition = vec3(worldPos.x, 0.0, worldPos.z);
     vHazeRay = worldPos.xyz;
+#ifdef GROUND_SNOW
+    // Laid on the ground, and taken as level.
+    setSnow(worldPos.xyz, vec3(0.0, 1.0, 0.0));
+#endif
     vNormalView = vec3(0.0, 0.0, 1.0);
     vViewDir = vec3(0.0, 0.0, 1.0);
 

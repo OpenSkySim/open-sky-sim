@@ -2,8 +2,10 @@ import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
 import { WANTS_TIGHT_DEPTH } from '../../../render/tightDepth';
 import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
-import { SHARED_CORNERS, SHARED_CORNERS_FACET, SHARED_CORNERS_LIGHT } from './sharedCorners';
+import { LAKE_SNOW, SNOW_BRIGHTNESS, SNOW_PARS_FRAGMENT, SNOW_TAKE_PARS } from './snow';
+import { SHARED_CORNERS, SHARED_CORNERS_LIGHT, SHARED_CORNERS_SNOW } from './sharedCorners';
 import { TERRAIN_COVER_PARS } from './terrainCover';
+import { LAND_TONE_BASE, TerrainTone } from '../../../terrain/tones';
 
 /**
  * Terrain land fragments.
@@ -90,7 +92,15 @@ ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 ${DITHER_PARS_FRAGMENT}
 ${TERRAIN_COVER_PARS}
-${SHARED_CORNERS_FACET}
+${SNOW_TAKE_PARS}
+${SNOW_PARS_FRAGMENT}
+  #define SNOW_TONE (toneColor(${(TerrainTone.Snow - LAND_TONE_BASE).toFixed(1)}) * ${SNOW_BRIGHTNESS.toFixed(2)})
+${SHARED_CORNERS_SNOW}
+  /** How the texel last resolved takes snow (snowTakeOf). */
+  vec2 texelTake = vec2(1.0, 0.0);
+  /** What the cold has done here (winterAt); none without a date. */
+  vec3 winter = vec3(0.0);
+
   /**
    * One cover texel's verdict: what it shows (kind 0 land, 1 water, 2 no data)
    * and, for land, its colour.
@@ -99,7 +109,9 @@ ${SHARED_CORNERS_FACET}
     // Alpha is the class byte; 255 is no data (PTX_NO_DATA), 254 water (PTX_WATER).
     float coverClass = floor(texel.a * 255.0 + 0.5);
     kind = coverClass > 254.5 ? 2.0 : coverClass > 253.5 ? 1.0 : 0.0;
-    return kind == 0.0 ? facetColor(texel.rgb, coverClass, 1.0) : vec3(0.0);
+    texelTake = snowTakeOf(coverClass);
+    return kind == 0.0
+        ? winterColour(facetColor(texel.rgb, coverClass, 1.0), winterTakeOf(coverClass) * winter.xy) : vec3(0.0);
   }
 
   /**
@@ -117,6 +129,7 @@ ${SHARED_CORNERS_FACET}
     ivec2 i0 = ivec2(floor(st));
     vec3 landSum = vec3(0.0);
     vec3 votes = vec3(0.0);
+    vec2 takeSum = vec2(0.0);
     for (int k = 0; k < 4; k++) {
       ivec2 o = ivec2(k & 1, k >> 1);
       float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
@@ -125,6 +138,7 @@ ${SHARED_CORNERS_FACET}
       vec3 c = coverTexelColour(coverFetch(at), kk);
       if (kk == 0.0) {
         landSum += c * w;
+        takeSum += texelTake * w;
         votes.x += w;
       } else if (kk == 1.0) {
         votes.y += w;
@@ -133,7 +147,28 @@ ${SHARED_CORNERS_FACET}
       }
     }
     kind = votes.x >= votes.y && votes.x >= votes.z ? 0.0 : votes.y >= votes.z ? 1.0 : 2.0;
+    texelTake = takeSum / max(votes.x, 1.0e-3);
     return kind == 0.0 ? landSum / votes.x : vec3(0.0);
+  }
+
+  /**
+   * Whether a water texel is part of a lake rather than of a river, whose
+   * ribbon is a texel or two wide: most of the texels round it are water.
+   * The ground must stand above the sea, which does not freeze.
+   */
+  bool lakeTexel(vec2 uv) {
+    if (vSnowAt.y < 1.5) {
+      return false;
+    }
+    ivec2 size = COVER_SIZE;
+    ivec2 at = ivec2(uv * vec2(size));
+    int water = 0;
+    for (int k = 0; k < 9; k++) {
+      ivec2 o = (ivec2(k % 3, k / 3) - 1) * 3;
+      float cls = coverFetch(clamp(at + o, ivec2(0), size - 1)).a * 255.0;
+      water += cls > 253.5 && cls < 254.5 ? 1 : 0;
+    }
+    return water >= 5;
   }
 
   void main() {
@@ -157,10 +192,14 @@ ${SHARED_CORNERS_FACET}
       discard;
     }
 
-    vec3 base = vBase;
+    if (uSnowOn > 0.5) {
+      winter = winterAt(vSnowAt);
+    }
+    vec3 base = winterColour(vBase, vWinterTake * winter.xy);
     vec3 facetLight = vLight;
 ${SHARED_CORNERS_LIGHT}
     vec3 light = facetLight;
+    vec2 take = vSnowTake;
     if (uHasCoverTex > 0.5 && uCoverEnabled > 0.5 && vDist > uCoverFromM) {
       float kind;
       vec3 land = coverTexelsPerPx < 1.0
@@ -176,13 +215,24 @@ ${SHARED_CORNERS_LIGHT}
       if (kind == 1.0) {
         base = uCoverWater;
         light = vec3(1.0);
+        take.y = 0.0;
+        float ice = iceShare(winter.z);
+        if (ice > 0.0 && lakeTexel(vCoverUv)) {
+          base = mix(base, SNOW_TONE * LAKE_ICE_TINT, ice);
+          light = mix(light, facetLight, ice);
+          take = vec2(${LAKE_SNOW.hiddenAtM.toFixed(4)}, ${LAKE_SNOW.most.toFixed(4)} * ice);
+        }
       } else if (kind == 0.0) {
         base = land;
+        take = texelTake;
       } else if (kind == 2.0 && uCoverFromM < 0.0) {
         // The map mode (a negative reach, see setCoverUnderlay): no data is
         // water, drawn by the texture underlay beneath, not this facet.
         discard;
       }
+    }
+    if (uSnowOn > 0.5 && take.y > 0.0) {
+      base = mix(base, SNOW_TONE, snowCover(take, vFacetUp));
     }
     vec3 diffuse = base * light;
     gl_FragColor = vec4(hazed(diffuse, vHazeRay), 1.0);

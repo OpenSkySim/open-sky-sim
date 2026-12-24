@@ -1356,9 +1356,15 @@ function marchOvercast(this: THREE.Object3D, renderer: THREE.WebGLRenderer, scen
 // Survives ModelManager's per-entity clone (see cloneObj).
 (marchOvercast as { keepOnClone?: boolean }).keepOnClone = true;
 
+/** Meshes drawn along with the overcast, right before and right after it. */
+export interface OvercastCompany {
+    behind(): THREE.Mesh[];
+    front(): THREE.Mesh[];
+}
+
 export class OvercastModelLibBuilder implements ModelLibBuilder {
 
-    constructor(public type: string) { }
+    constructor(public type: string, private readonly company?: OvercastCompany) { }
 
     build(_materials: unknown): Model {
         const geometry = new THREE.BufferGeometry();
@@ -1422,7 +1428,7 @@ export class OvercastModelLibBuilder implements ModelLibBuilder {
         // Over the shell: the deck hides what lies behind it.
         mesh.renderOrder = 10;
         return {
-            lod: [{ flats: [], volumes: [mesh] }],
+            lod: [{ flats: [], volumes: [...this.company?.behind() ?? [], mesh, ...this.company?.front() ?? []] }],
             animations: [],
             maxSize: 2,
             center: new THREE.Vector3(),

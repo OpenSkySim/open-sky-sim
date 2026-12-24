@@ -140,7 +140,7 @@ class HttpError extends Error {
 }
 
 /** An image's RGBA bytes, as stored: no colour conversion, no premultiplying. */
-async function decodeImage(url: string, width: number, height: number): Promise<Uint8ClampedArray> {
+export async function decodeImage(url: string, width: number, height: number): Promise<Uint8ClampedArray> {
     const response = await fetch(url);
     if (!response.ok) {
         throw new HttpError(url, response.status);

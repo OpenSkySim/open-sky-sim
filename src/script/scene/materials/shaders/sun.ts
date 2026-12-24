@@ -2,11 +2,30 @@ import * as THREE from 'three';
 import { skyFor } from '../../atmosphere/skyModel';
 
 /**
- * Latitude the sun is modelled at (~29°N, the Canaries). Combined with an
- * equinox declination of 0 this puts sunrise at 06:00 and sunset at 18:00
- * local solar time, and reproduces the old fixed 14:00 sun almost exactly.
+ * Latitude the sun is modelled at with no date set (~29°N, the Canaries).
+ * Combined with an equinox declination of 0 this puts sunrise at 06:00 and
+ * sunset at 18:00 local solar time, and reproduces the old fixed 14:00 sun
+ * almost exactly.
  */
-const SUN_LATITUDE_RAD: number = 29 * THREE.MathUtils.DEG2RAD;
+const DEFAULT_SUN_LATITUDE_DEG = 29;
+
+/** Where on Earth and when in the year the sun is seen from, radians; see {@link setSunPlace}. */
+const sunPlace = { latitude: DEFAULT_SUN_LATITUDE_DEG * THREE.MathUtils.DEG2RAD, declination: 0 };
+
+/** The sun's declination, degrees, on a day of the year (1..365). */
+export function sunDeclinationDeg(dayOfYear: number): number {
+    return -23.44 * Math.cos(2 * Math.PI * (dayOfYear + 10) / 365);
+}
+
+/**
+ * Sees the sun from a latitude on a day of the year, or - with no arguments -
+ * from the fixed default place at the equinox. Takes effect with the next
+ * {@link setSunTime}.
+ */
+export function setSunPlace(latitudeDeg?: number, dayOfYear?: number): void {
+    sunPlace.latitude = (latitudeDeg ?? DEFAULT_SUN_LATITUDE_DEG) * THREE.MathUtils.DEG2RAD;
+    sunPlace.declination = dayOfYear === undefined ? 0 : sunDeclinationDeg(dayOfYear) * THREE.MathUtils.DEG2RAD;
+}
 
 /** Local solar hour the sim starts at; the sun the shaders were tuned against. */
 export const DEFAULT_SUN_HOURS: number = 14;
@@ -167,39 +186,31 @@ export function sunVisibilityFor(sunElevationDeg: number, skylineDeg: number, di
 }
 
 /**
- * Writes the direction towards the sun at `hours` local solar time into `out`.
- * Equinox declination, so the day is symmetric around 12:00 and the sun rises
- * due east and sets due west.
+ * Writes the direction towards the sun at `hours` local solar time into `out`,
+ * seen from `latitude` with the sun at `declination` (radians). World z runs
+ * south, so the northward component is negated; see `sceneFromEnu` in
+ * terrain/geodesy.ts.
  */
-export function sunDirectionAt(hours: number, out: THREE.Vector3): THREE.Vector3 {
+export function solarDirection(hours: number, latitude: number, declination: number, out: THREE.Vector3): THREE.Vector3 {
     const hourAngle = (hours - 12) * 15 * THREE.MathUtils.DEG2RAD;
-    const sinElevation = THREE.MathUtils.clamp(Math.cos(SUN_LATITUDE_RAD) * Math.cos(hourAngle), -1, 1);
-    const cosElevation = Math.sqrt(Math.max(0, 1 - sinElevation * sinElevation));
-
-    // Azimuth measured clockwise from north; the afternoon half mirrors onto
-    // the western side, which acos() cannot tell apart on its own. World z
-    // runs south, so the northward component is negated on the way out —
-    // without that the afternoon sun sits in the north-west instead of the
-    // south-west. See `sceneFromEnu` in terrain/geodesy.ts.
-    const cosAzimuth = cosElevation > 1e-6
-        ? THREE.MathUtils.clamp(-sinElevation * Math.sin(SUN_LATITUDE_RAD) / (cosElevation * Math.cos(SUN_LATITUDE_RAD)), -1, 1)
-        : -1;
-    let azimuth = Math.acos(cosAzimuth);
-    if (hours > 12) {
-        azimuth = 2 * Math.PI - azimuth;
-    }
-
+    const sinLat = Math.sin(latitude), cosLat = Math.cos(latitude);
+    const sinDec = Math.sin(declination), cosDec = Math.cos(declination);
     return out.set(
-        cosElevation * Math.sin(azimuth),
-        sinElevation,
-        -cosElevation * Math.cos(azimuth));
+        -cosDec * Math.sin(hourAngle),
+        sinLat * sinDec + cosLat * cosDec * Math.cos(hourAngle),
+        sinLat * cosDec * Math.cos(hourAngle) - cosLat * sinDec);
 }
+
+/** {@link solarDirection} from the place and date set by {@link setSunPlace}. */
+export function sunDirectionAt(hours: number, out: THREE.Vector3): THREE.Vector3 {
+    return solarDirection(hours, sunPlace.latitude, sunPlace.declination, out);
+}
+
+const _elevation = new THREE.Vector3();
 
 /** Sun elevation in degrees at `hours` local solar time. */
 export function sunElevationAt(hours: number): number {
-    const hourAngle = (hours - 12) * 15 * THREE.MathUtils.DEG2RAD;
-    const sinElevation = THREE.MathUtils.clamp(Math.cos(SUN_LATITUDE_RAD) * Math.cos(hourAngle), -1, 1);
-    return Math.asin(sinElevation) * THREE.MathUtils.RAD2DEG;
+    return Math.asin(THREE.MathUtils.clamp(sunDirectionAt(hours, _elevation).y, -1, 1)) * THREE.MathUtils.RAD2DEG;
 }
 
 /** Ramps 0 (night) to 1 (sun well up) across civil twilight. */

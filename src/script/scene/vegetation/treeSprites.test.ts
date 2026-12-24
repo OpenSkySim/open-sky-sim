@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import sharp from 'sharp';
 import {
-    ATLAS_COLS, SPECIES_COUNT, SPECIES_SPECS, Species, TREE_VIEWS, TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT, TreeView,
+    ATLAS_COLS, BARE_KINDS, SPECIES_COUNT, TREE_KIND_COUNT, generateTreeKindSprite, SPECIES_SPECS, Species, TREE_VIEWS, TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT, TreeView,
     atlasCell, atlasGrid, generateTreeSprite,
 } from './treeSprites';
 
@@ -70,9 +70,26 @@ describe('tree sprites', () => {
     });
 });
 
+describe('bare trees', () => {
+    it('are bark alone, for every species that drops its leaves', () => {
+        assert.equal(TREE_KIND_COUNT, SPECIES_COUNT + BARE_KINDS.length);
+        for (let kind = SPECIES_COUNT; kind < TREE_KIND_COUNT; kind++) {
+            for (const view of TREE_VIEWS) {
+                const colours = fills(generateTreeKindSprite(kind, view));
+                assert.ok(colours.length > 200, `${kind} ${view}: ${colours.length} shapes`);
+                assert.ok(!colours.some(isFoliage), `${kind} ${view}`);
+            }
+        }
+    });
+
+    it('leave the leafed kinds as they were', () => {
+        assert.equal(generateTreeKindSprite(Species.MAPLE, TreeView.DEG_0), generateTreeSprite(Species.MAPLE, TreeView.DEG_0));
+    });
+});
+
 describe('sprite atlas layout', () => {
     it('gives every kind and view its own cell, inside a power-of-two grid', () => {
-        for (const kinds of [6, SPECIES_COUNT]) {
+        for (const kinds of [6, SPECIES_COUNT, TREE_KIND_COUNT]) {
             const [cols, rows] = atlasGrid(kinds);
             assert.equal(cols, ATLAS_COLS);
             assert.equal(rows & (rows - 1), 0, `${rows} rows`);

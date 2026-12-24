@@ -16,6 +16,7 @@
 
 import * as THREE from 'three';
 import { PaletteCategory } from '../config/palettes/palette';
+import { LAKE_SNOW, ObjectSnow } from '../scene/materials/shaders/snow';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../scene/materials/materials';
 import { Entity, ENTITY_TAGS } from '../scene/entity';
 import { Scene, SceneLayers } from '../scene/scene';
@@ -105,6 +106,17 @@ import { listShownUnder } from '../render/shownOnly';
 import { TileView, nearDistanceInTile, offScreen, sphereInTile } from './tileFrameBounds';
 import { TREE_QUAD_HEIGHT_M } from '../scene/materials/shaders/treeBillboardVP';
 import { LeafZoomOf, leafZoomOf } from './leafZoom';
+
+/**
+ * How snow lies on what the terrain carries. Roads are ploughed and driven
+ * on, the main ones most, so they stay darker than the fields beside them.
+ */
+const MAJOR_ROAD_SNOW: ObjectSnow = { hiddenAtM: 0.04, most: 0.3 };
+const MINOR_ROAD_SNOW: ObjectSnow = { hiddenAtM: 0.03, most: 0.7 };
+const RAIL_SNOW: ObjectSnow = { hiddenAtM: 0.05, most: 0.9 };
+const BRIDGE_SNOW: ObjectSnow = { hiddenAtM: 0.04, most: 0.5 };
+/** Nothing grows through it, so a roof is white under less than a field needs. */
+const ROOF_SNOW: ObjectSnow = { hiddenAtM: 0.025, most: 0.95 };
 
 /**
  * The palette tone a landcover class is painted in.
@@ -939,7 +951,7 @@ export class TerrainEntity implements Entity {
         // Roads are the same kind of stroke as a river, in the two road
         // greys, and railways in their ballast brown: a motorway is not a canal, but the pixel floor that keeps a
         // canal readable from altitude is exactly what a road needs too.
-        const roadMaterial = (category: PaletteCategory, rail = false, railDetail?: 'sleepers' | 'rails', secondTone?: PaletteCategory) => {
+        const roadMaterial = (category: PaletteCategory, rail = false, railDetail?: 'sleepers' | 'rails', secondTone?: PaletteCategory, snow: ObjectSnow = RAIL_SNOW) => {
             const m = opts.materials.build({
                 type: SceneMaterialPrimitiveType.MESH,
                 category,
@@ -949,13 +961,15 @@ export class TerrainEntity implements Entity {
                 rail,
                 railDetail,
                 secondTone,
+                snow,
             }) as THREE.ShaderMaterial;
             trackTerrainMaterial(m);
             return m;
         };
-        const majorRoadMaterial = roadMaterial(PaletteCategory.SCENERY_ROAD_MAIN);
-        const minorRoadMaterial = roadMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY);
-        const bothRoadMaterial = roadMaterial(PaletteCategory.SCENERY_ROAD_MAIN, false, undefined, PaletteCategory.SCENERY_ROAD_SECONDARY);
+        const majorRoadMaterial = roadMaterial(PaletteCategory.SCENERY_ROAD_MAIN, false, undefined, undefined, MAJOR_ROAD_SNOW);
+        const minorRoadMaterial = roadMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY, false, undefined, undefined, MINOR_ROAD_SNOW);
+        const bothRoadMaterial = roadMaterial(PaletteCategory.SCENERY_ROAD_MAIN, false, undefined, PaletteCategory.SCENERY_ROAD_SECONDARY,
+            { ...MAJOR_ROAD_SNOW, mostSecond: MINOR_ROAD_SNOW.most });
         // Three passes for track: every bed, then every sleeper, then every rail.
         const railMaterial = roadMaterial(PaletteCategory.SCENERY_RAIL, true);
         const railDetailMaterial = roadMaterial(PaletteCategory.SCENERY_RAIL, true, 'sleepers');
@@ -981,6 +995,8 @@ export class TerrainEntity implements Entity {
                 // A tile's water is one draw: deep in this tone, shallow per
                 // vertex (tileMesh waterGeometry).
                 secondTone: tone === TerrainTone.Water ? TONE_CATEGORIES[TerrainTone.ShallowWater] : undefined,
+                snow: tone === TerrainTone.Water ? LAKE_SNOW : undefined,
+                lakeIce: tone === TerrainTone.Water,
             }) as THREE.ShaderMaterial;
             mat.side = THREE.DoubleSide;
             mat.polygonOffset = true;
@@ -1166,6 +1182,7 @@ export class TerrainEntity implements Entity {
             category: PaletteCategory.SCENERY_RAIL,
             depthWrite: true,
             shaded: true as const,
+            snow: RAIL_SNOW,
         }) as THREE.ShaderMaterial;
         ballastMaterial.side = THREE.DoubleSide;
         trackTerrainMaterial(ballastMaterial);
@@ -1199,6 +1216,7 @@ export class TerrainEntity implements Entity {
                 depthWrite: true,
                 shaded: true as const,
                 vertexTones,
+                snow: BRIDGE_SNOW,
             }) as THREE.ShaderMaterial;
             m.side = THREE.DoubleSide;
             trackTerrainMaterial(m);
@@ -1247,6 +1265,7 @@ export class TerrainEntity implements Entity {
             shaded: true as const,
             vertexTones: BUILDING_TONES,
             prominenceCut: true,
+            snow: ROOF_SNOW,
         }) as THREE.ShaderMaterial;
         trackTerrainMaterial(buildingMaterial);
         this.buildingMaterial = buildingMaterial;

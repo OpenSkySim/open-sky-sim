@@ -2,6 +2,7 @@ import { CUTAWAY_PARS_FRAGMENT } from './cutaway';
 import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
 import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
+import { SNOW_OBJECT_PARS_FRAGMENT } from './snow';
 import { RAIL_SLEEPER_PITCH_M, TRACK_LONG_TIMBER_EXTRA_M, TRACK_LONG_TIMBER_STEP_M } from '../../../terrain/ptr';
 
 const glsl = (v: number) => v.toFixed(4);
@@ -214,6 +215,10 @@ ${BOX_COVERAGE}
 ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
 ${DITHER_PARS_FRAGMENT}
+${SNOW_OBJECT_PARS_FRAGMENT}
+#ifdef LAKE_ICE
+  varying float vIce;
+#endif
 ` + (flat ? CUTAWAY_PARS_FRAGMENT : '') + `
   void main() {
     vec2 screen = gl_FragCoord.xy;
@@ -336,6 +341,27 @@ ${DITHER_PARS_FRAGMENT}
     // near enough for the sun, so it is scaled up and left to clip the way a
     // light does rather than sitting wherever the palette left it.
     diffuse *= overbright;
+#ifdef GROUND_SNOW
+    diffuse = winterColour(diffuse, vWinter);
+  #ifdef SECOND_TONE
+    float snow = objectSnow(vSecondTone);
+  #else
+    float snow = objectSnow(0.0);
+  #endif
+` + (rail ? `    // The sleepers go under with the bed; the rail heads are run clean.
+    if (uRailPass > 1.5) {
+      diffuse *= 1.0 - 0.6 * snow;
+      snow = 0.0;
+    } else if (uRailPass > 0.5) {
+      railAlpha *= 1.0 - snow;
+    }
+` : '') + `  #ifdef LAKE_ICE
+    float ice = iceShare(vIce);
+    diffuse = mix(diffuse, vSnowLit * LAKE_ICE_TINT, ice);
+    snow *= ice;
+  #endif
+    diffuse = mix(diffuse, vSnowLit, snow);
+#endif
     gl_FragColor = vec4(` + (flat ? `cutRim > 0.5 ? CUT_RIM_COLOR : ` : '') + `hazed(diffuse, vHazeRay), 1.0);
 #ifdef POINT_FADE
     if (vPointFade <= 0.0) {

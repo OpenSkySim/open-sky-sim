@@ -224,6 +224,30 @@ export function broadleaf(P: BroadleafParams): TreeModel {
     return m;
 }
 
+/**
+ * A broadleaf in winter: every leaf cluster gives way to a spray of twigs,
+ * running out from the crown's inside to where the leaves were.
+ */
+export function leafless(model: TreeModel, seed: number): TreeModel {
+    const r = rng(seed);
+    const segs = [...model.segs];
+    for (const l of model.leaves) {
+        const out = normalize(sub(l.p, model.crownCentre));
+        const from = add(l.p, scale(out, -l.r * 0.9));
+        for (let k = 0; k < 2; k++) {
+            // Each twig forks half way and runs out to two fine tips.
+            const d = normalize(add(out, [(r() - 0.5) * 1.5, (r() - 0.25) * 1.4, (r() - 0.5) * 1.5]));
+            const fork = add(from, scale(d, l.r * (0.7 + r() * 0.3)));
+            segs.push({ a: from, b: fork, ra: 0.04, rb: 0.022 });
+            for (let t = 0; t < 2; t++) {
+                const e = normalize(add(d, [(r() - 0.5) * 1.1, (r() - 0.35) * 0.9, (r() - 0.5) * 1.1]));
+                segs.push({ a: fork, b: add(fork, scale(e, l.r * (0.6 + r() * 0.6))), ra: 0.022, rb: 0.006 });
+            }
+        }
+    }
+    return { ...model, segs, leaves: [], fronds: [] };
+}
+
 /** Scots pine: a tall bare reddish trunk with dead stubs, long crooked limbs, flat needle pads at their ends. */
 export function scotsPine(seed: number): TreeModel {
     const r = rng(seed);

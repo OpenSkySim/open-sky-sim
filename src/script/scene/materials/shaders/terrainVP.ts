@@ -2,6 +2,7 @@ import { HAZE_PARS_VERTEX } from './haze';
 import { WANTS_TIGHT_DEPTH } from '../../../render/tightDepth';
 import { LOD_FADE_NEAR, LOD_FADE_SOFTNESS } from '../../../terrain/lod';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX, TIGHT_DEPTH_VERTEX } from './logDepth';
+import { SNOW_PARS_VERTEX, SNOW_TAKE_PARS } from './snow';
 import { SHARED_CORNERS } from './sharedCorners';
 import { TERRAIN_COVER_PARS } from './terrainCover';
 import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
@@ -167,6 +168,8 @@ ${WANTS_TIGHT_DEPTH}
 #endif
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
+${SNOW_TAKE_PARS}
+${SNOW_PARS_VERTEX}
 
   /**
    * How far in the leaf dissolve is at this vertex: 0 still the parent, 1
@@ -240,6 +243,19 @@ ${TILE_DRAW_VERTEX}
     bool fills = uLodFills > 0.5;
     vBase = facetColor(coverColor, coverClass, fills ? 1.0 : bySize);
     vReveal = min(lodReveal(d), fills ? bySize : 1.0);
+
+    // What lies on it: see snowCover in the fragment program.
+    vSnowAt = vec3(0.0);
+    vSnowSun = 1.0;
+    vSnowTake = vec2(1.0, 0.0);
+    vWinterTake = vec2(0.0);
+    if (uSnowOn > 0.5) {
+      vec3 at = worldPos.xyz + uRenderOrigin;
+      vSnowAt = vec3(at.x, at.y + uSnowOriginAlt + earthDrop(at.xz), at.z);
+      vSnowSun = groundSun(at.xz);
+      vSnowTake = snowTakeOf(coverClass);
+      vWinterTake = winterTakeOf(coverClass);
+    }
 
     // The cover texture's grid is the tile's lon/lat box: east and north
     // fractions from the centre, the east one over a lon span that narrows

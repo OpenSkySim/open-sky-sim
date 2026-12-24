@@ -7,6 +7,7 @@ import { HDNoonPalette } from '../../config/palettes/hd-noon';
 import { PaletteCategory, PaletteColor } from '../../config/palettes/palette';
 import { DisplayShading, FogQuality } from '../../config/profiles/profile';
 import { LAMP_UNIFORMS } from './shaders/lamps';
+import { SNOW_UNIFORMS } from './shaders/snow';
 import { DEFAULT_SUN_HOURS, SUN_UNIFORMS, setSunTime } from './shaders/sun';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from './materials';
 
@@ -261,5 +262,45 @@ describe('SceneMaterialManager and interiors under artificial light', () => {
         assert.deepStrictEqual(lampOf(hull), [0, 0]);
         setSunTime(7);
         assert.deepStrictEqual(lampOf(wall), [1, 2], 'whatever the time of day');
+    });
+});
+
+describe('SceneMaterialManager and snow', () => {
+    const build = (snow?: { hiddenAtM: number; most: number; mostSecond?: number }) => {
+        const materials = new SceneMaterialManager(HDNoonPalette, FogQuality.HIGH, DisplayShading.FULL);
+        const m = materials.build({
+            type: SceneMaterialPrimitiveType.MESH, category: PaletteCategory.SCENERY_ROAD_MAIN,
+            shaded: false, depthWrite: false, river: true, snow,
+        }) as THREE.ShaderMaterial;
+        return { materials, m };
+    };
+
+    it('lies only on materials that ask for it', () => {
+        assert.ok(!('GROUND_SNOW' in (build().m.defines ?? {})));
+        assert.strictEqual(build().m.uniforms.uSnowTake, undefined);
+        const { m } = build({ hiddenAtM: 0.1, most: 0.3, mostSecond: 0.7 });
+        assert.ok('GROUND_SNOW' in m.defines);
+        assert.deepStrictEqual((m.uniforms.uSnowTake.value as THREE.Vector3).toArray(), [0.1, 0.3, 0.7]);
+        assert.strictEqual(m.uniforms.uSnowOn, SNOW_UNIFORMS.uSnowOn, 'shared by reference');
+    });
+
+    it('freezes water and bares trees only where asked to', () => {
+        const materials = new SceneMaterialManager(HDNoonPalette, FogQuality.HIGH, DisplayShading.FULL);
+        const water = (lakeIce: boolean) => (materials.build({
+            type: SceneMaterialPrimitiveType.MESH, category: PaletteCategory.TERRAIN_WATER, shaded: false, depthWrite: true,
+            secondTone: PaletteCategory.TERRAIN_SHALLOW_WATER, snow: { hiddenAtM: 0.06, most: 0.9, winter: [0.5, 0] }, lakeIce,
+        }) as THREE.ShaderMaterial);
+        assert.ok('LAKE_ICE' in water(true).defines);
+        assert.ok(!('LAKE_ICE' in water(false).defines));
+        assert.deepStrictEqual((water(true).uniforms.uWinterTake.value as THREE.Vector2).toArray(), [0.5, 0]);
+        assert.strictEqual(water(true).uniforms.uWinterTable, SNOW_UNIFORMS.uWinterTable, 'shared by reference');
+    });
+
+    it('takes the colour of the palette, so it darkens at night', () => {
+        const { materials } = build();
+        materials.setPalette(HDNoonPalette);
+        const noon = luma(SNOW_UNIFORMS.uSnowColor.value);
+        materials.setPalette(HDMidnightPalette);
+        assert.ok(luma(SNOW_UNIFORMS.uSnowColor.value) < noon * 0.1);
     });
 });

@@ -20,7 +20,7 @@ export const SHARED_CORNERS = `
 `;
 
 /** In place of vFacetUp. */
-export const SHARED_CORNERS_FACET = `
+export const SHARED_CORNERS_SNOW = `
 #ifdef TILE_PAGES
   #define vFacetUp vFacet.y
 #endif

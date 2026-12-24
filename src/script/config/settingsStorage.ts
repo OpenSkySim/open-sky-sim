@@ -13,6 +13,7 @@ import {
 } from "../terrain/lod";
 import { TREE_DENSITY_MULTIPLIER_MAX, TREE_DENSITY_MULTIPLIER_MIN } from "../terrain/treeBillboards";
 import { Foveation, RENDER_SCALES, sanitizeFoveation } from "./configService";
+import { DEFAULT_SEASON, Season, sanitizeSeason } from "./season";
 import { ViewRanges, sanitizeViewRanges } from "./viewRanges";
 
 const STORAGE_KEY = 'retroflightsim.settings';
@@ -65,6 +66,8 @@ export interface AppSettings {
     pilotHelmet: boolean;
     /** Local solar time of day in hours (0..24); drives sun, palette and planform silhouettes. */
     daytime: number;
+    /** The date, when one is set: moves the sun with the place and lays the snow. */
+    season: Season;
     /**
      * Name of the baked terrain area to fly in, from the terrain manifest's
      * `areas` list. Empty means the area holding the authored scenery.
@@ -162,6 +165,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     carrier: 'kuznetsov',
     pilotHelmet: true,
     daytime: 14,
+    season: DEFAULT_SEASON,
     terrainArea: '',
     terrainTree: '',
     terrainDetailDistanceM: 2000,
@@ -235,6 +239,7 @@ export function loadSettings(): AppSettings {
             carrier: isCarrierId(parsed.carrier) ? parsed.carrier : DEFAULT_SETTINGS.carrier,
             pilotHelmet: typeof parsed.pilotHelmet === 'boolean' ? parsed.pilotHelmet : DEFAULT_SETTINGS.pilotHelmet,
             daytime: isValidDaytime(parsed.daytime) ? parsed.daytime : DEFAULT_SETTINGS.daytime,
+            season: sanitizeSeason(parsed.season),
             terrainArea: typeof parsed.terrainArea === 'string'
                 ? parsed.terrainArea : DEFAULT_SETTINGS.terrainArea,
             terrainTree: isValidTerrainTree(parsed.terrainTree) ? parsed.terrainTree : DEFAULT_SETTINGS.terrainTree,

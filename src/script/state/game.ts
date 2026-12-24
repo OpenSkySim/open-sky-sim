@@ -4,6 +4,11 @@ import { AudioSystem } from '../audio/audioSystem';
 import { ConfigService, Foveation } from '../config/configService';
 import { isOverlayKeyEvent } from '../input/overlayKeys';
 import { daytimePalette } from '../config/palettes/daytimePalette';
+import { SnowField } from '../snow/snowField';
+import { LAPSE_C_PER_M } from '../snow/climate';
+import { snowShare } from '../snow/snowModel';
+import { cloudSnow } from '../snow/snowfall';
+import { SNOWFALL_UNIFORMS, SnowSide, placeFlakes, snowTopM } from '../scene/models/lib/snowfallModelBuilder';
 import { Palette, PaletteCategory, PaletteColor } from '../config/palettes/palette';
 import { ShowcasePalette } from '../config/palettes/showcase';
 import { HDMidnightPalette } from '../config/palettes/hd-midnight';
@@ -13,7 +18,7 @@ import { Kernel, KernelRenderTask, KernelUpdateTask } from '../core/kernel';
 import { fm2GroundRestHeight } from '../physics/fm2/fm2AircraftConfig';
 import { AIRBASE_RUNWAY as AIRBASE_RUNWAY_RAW, APPROACH_ALTITUDE_M, APPROACH_SPEED_MPS, COCKPIT_FAR, COCKPIT_FOV, HIGH_ALTITUDE_M, H_RES, PLANE_DISTANCE_TO_GROUND, RUNWAY_HALF_LENGTH_M, SPACE_ALTITUDE_M, V_RES } from '../defs';
 import {
-    DEFAULT_SUN_HOURS, setSunTime, SUN_DIRECTION, SUN_STATE, SUN_VISIBILITY, sunVisibilityFor,
+    DEFAULT_SUN_HOURS, setSunPlace, setSunTime, SUN_DIRECTION, SUN_STATE, SUN_VISIBILITY, sunVisibilityFor,
 } from '../scene/materials/shaders/sun';
 import {
     DISC_DIAMETER_DEG as SUN_DISC_DIAMETER_DEG, placeSun, SUN_SET_ELEVATION_DEG,
@@ -29,12 +34,14 @@ const SUN_SKYLINE_EVERY_FRAMES = 4;
 import { fitToGamut, GLARE_CLOUD_T, makeSkyPainter, paintSkyDome, SkyDome, skyDomeOf } from '../scene/models/lib/skyDomeModelBuilder';
 import { paintSunBloom } from '../scene/models/lib/sunModelBuilder';
 import { CloudSettings } from '../config/cloudSettings';
+import { Season } from '../config/season';
 import { setCloudsSoft } from '../scene/models/lib/softClouds';
 import { CLOUD_BLUR, CLOUD_DISTANCE } from '../scene/models/lib/cloudBlur';
 import { IMPOSTOR_UNIFORMS, impostorStats, setImpostorBlur, updateImpostorLayout } from '../scene/models/lib/overcastImpostorModelBuilder';
-import { GLOBE_CLOUD_UNIFORMS, cloudHandover, ecefOfScene, setOvercastFrame, OVERCAST_SCALE, OVERCAST_TEMPORAL, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
+import { GLOBE_CLOUD_UNIFORMS, cloudHandover, cloudShape, cloudWeather, ecefOfScene, setOvercastFrame, OVERCAST_SCALE, OVERCAST_TEMPORAL, OVERCAST_UNIFORMS, overcastDebug, overcastSunTransmittance } from '../scene/models/lib/overcastModelBuilder';
 import { ATMOSPHERE_SHELL_UNIFORMS, SHELL_MAX_AREAS, bakedInsideRadiusM } from '../scene/models/lib/atmosphereShellModelBuilder';
 import { earthMap } from '../scene/earthMap';
+import { GlobeSnowMap } from '../scene/globeSnowMap';
 import { SPACE_FOG } from '../scene/materials/shaders/spaceFog';
 import { HAZE_UNIFORMS, setScatterSun } from '../scene/materials/shaders/haze';
 import { Model } from '../scene/models/models';
@@ -358,6 +365,10 @@ const SHELL_STRETCHED = new THREE.Vector3();
 /** Scratch for {@link Game.updateSunEntity}. */
 const SUN_FACING = new THREE.Quaternion();
 
+/** Snowflakes' velocity, scene axes, m/s: down, and along with a light wind from the west. */
+const FLAKE_VELOCITY = new THREE.Vector3(3.5, -1.5, 0.8);
+const FLAKE_PAST = new THREE.Vector3();
+const CLOUD_SNOW_FIELD = new Float64Array(3);
 /** A cloud's flat base sits this far above the highest ground under it (sea level over water). */
 const CLOUD_BASE_ABOVE_GROUND_M = 2000;
 /** Per-puff undulation of the base around {@link CLOUD_BASE_ABOVE_GROUND_M}. */
@@ -2022,6 +2033,13 @@ export class Game {
             this.coverTooltipEl = el;
         }
         el.textContent = COVER_CLASS_NAMES[cover.cls] ?? 'Unknown';
+        if (!isWater && this.snow) {
+            const x = origin.x + direction.x * tLand, z = origin.z + direction.z * tLand;
+            const depth = this.snow.depthAt(x, z);
+            if (depth >= 0.01) {
+                el.textContent += `, ${Math.round(depth * 100)} cm snow`;
+            }
+        }
         if (isTerrainWireframe()) {
             // Shift+F8: the drawn level and the cover texture's mip under the cursor.
             const t = isWater ? tDem : tLand;
@@ -2913,6 +2931,7 @@ export class Game {
             return;
         }
         advanceFxClock(delta);
+        this.flakeSeconds += delta;
         if (this.cameraBlend) {
             this.cameraBlend.elapsed += delta;
         }
@@ -2943,6 +2962,9 @@ export class Game {
                 this.updateReplayHud();
             }
             return;
+        }
+        if (this.state === GameState.PLAYER || this.state === GameState.FIXED_CAMERA) {
+            this.snowSeconds += delta;
         }
         if (this.state === GameState.PLAYER) {
             this.maybeRebase();
@@ -4286,6 +4308,7 @@ export class Game {
             this.placeDriveCamera();
             this.applyCameraBlend();
             this.playerCamera.update();
+            this.updateSeason();
             this.applyAltitudeCameraFar();
             if (this.loadoutPreview?.active) {
                 this.loadoutPreview.placeLabels(this.playerCamera.main);
@@ -4323,6 +4346,7 @@ export class Game {
             this.applySpaceSkyState();
             this.updateAtmosphereShell();
             this.updateOvercast();
+            this.updateSnowfall();
             this.updateSunVisibility();
         }
         this.updateHdResolution();
@@ -4506,6 +4530,119 @@ export class Game {
         // The view ray (rotation, projection, viewport) is set per draw by the
         // shell itself: the fovea and the weapons-target MFD draw it through
         // cameras of their own.
+    }
+
+    /** The snow on the ground; made when a date is first set. */
+    private snow: SnowField | undefined;
+    /** The same for the globe map; made with it. */
+    private globeSnow: GlobeSnowMap | undefined;
+    /** Where and when the sun was last placed for; undefined for the fixed equinox sun. */
+    private sunPlacedFor: { lat: number; day: number } | undefined;
+
+    /** Keeps the sun and the snow with the date, when one is set, and with the place under the camera. */
+    private updateSeason(): void {
+        const season = this.configService.season.getActive();
+        const terrain = this.planetTerrain;
+        const cam = this.playerCamera.main.position;
+        // The map is always at noon under the fixed sun: a polar winter's would be dark.
+        const dated = season.on && terrain !== undefined && this.view !== PlayerViewState.SHOWCASE;
+        // Until updateSnowfall, which the map leaves out.
+        SNOWFALL_UNIFORMS.uSnowSide.value = SnowSide.NONE;
+        SNOWFALL_UNIFORMS.uFlakes.value = 0;
+        const place = dated && !this.mapDrawn
+            ? { lat: geodeticOnSurfaceAtEnu(terrain.basis, cam.x, -cam.z).lat, day: season.day } : undefined;
+        const was = this.sunPlacedFor;
+        // A tenth of a degree is 11 km: the sun creeps rather than jumps.
+        if (place?.day !== was?.day || (place && was && Math.abs(place.lat - was.lat) > 0.1)) {
+            this.sunPlacedFor = place;
+            setSunPlace(place?.lat, place?.day);
+            setSunTime(SUN_STATE.hours);
+            this.refreshDaytimePalette();
+            this.updateSunEntity();
+        }
+        if (dated && !this.snow) {
+            this.snow = new SnowField({
+                basis: terrain.basis,
+                heightAtWorld: (x, z) => terrain.heightAtWorld(x, z),
+                geodeticAltitudeAtWorld: (x, y, z) => terrain.geodeticAltitudeAtWorld(x, y, z),
+                isFineAt: (x, z) => terrain.heights.heightResolutionAtWorld(x, z) === 'fine',
+            }, this.cloudSnowAt);
+        }
+        this.snow?.setDay(season.on ? season.day : undefined);
+        if (dated) {
+            this.globeSnow ??= new GlobeSnowMap();
+        }
+        this.globeSnow?.setDay(season.on ? season.day : undefined);
+        if (dated) {
+            // In flight to the horizon; on the map to the corner of the screen.
+            const altitude = Math.max(0, cam.y);
+            const reachM = this.mapDrawn && this.mapView
+                ? this.mapView.metresPerPixel * Math.hypot(window.innerWidth, window.innerHeight) / 2 / Math.max(0.2, Math.cos(this.mapView.tiltRad))
+                : Math.sqrt(2 * WGS84_A * altitude);
+            this.snow?.update(cam, performance.now(), reachM);
+        }
+    }
+
+    /** Time since the last frame the flakes have to move by: none while the flight is held. */
+    private flakeSeconds = 0;
+    /** The same for what builds up on the ground: none in a replay either. */
+    private snowSeconds = 0;
+    /** Where the camera was a frame ago; undefined after a change of frame. */
+    private snowfallCam: THREE.Vector3 | undefined;
+    /** How far the air has carried the flakes, scene metres. */
+    private readonly flakeDrift = new THREE.Vector3();
+
+    /** How hard the cloud over a scene point snows, 0..1. */
+    private readonly cloudSnowAt = (x: number, z: number): number => {
+        if (!this.overcastOn || !this.configService.season.getActive().fall) {
+            return 0;
+        }
+        const u = OVERCAST_UNIFORMS, drift = u.uDrift.value;
+        // A third into the layer, where its clouds are fullest.
+        const y = snowTopM(u.uBase.value, u.uTop.value) - u.uOriginAlt.value - (x * x + z * z) * (0.5 / WGS84_A);
+        const q = ecefOfScene(x + drift.x, y + drift.y, z + drift.z, CLOUD_SNOW_FIELD);
+        return cloudSnow(cloudWeather(q, this.overcastCover)[0], cloudShape(q));
+    };
+
+    /** Lets it snow from the cover, once the clouds are placed for the frame. */
+    private updateSnowfall(): void {
+        const season = this.configService.season.getActive();
+        const now = performance.now(), seconds = Math.min(0.25, this.flakeSeconds), falls = Math.min(0.25, this.snowSeconds);
+        this.flakeSeconds = this.snowSeconds = 0;
+        const was = this.snowfallCam;
+        const cam = this.playerCamera.main.position;
+        const seaLevelC = this.snow?.seaLevelTempAt(cam.x, cam.z);
+        if (!season.on || !season.fall || !this.snow || seaLevelC === undefined || !this.overcast?.enabled
+            || this.view === PlayerViewState.SHOWCASE) {
+            this.snowfallCam = undefined;
+            if (season.on && this.view !== PlayerViewState.SHOWCASE) {
+                this.snow?.keepFallen(cam, now);
+            }
+            return;
+        }
+        this.snow.fall(cam, falls * season.pace, now);
+        const clouds = this.configService.clouds.getActive();
+        const altitude = this.planetTerrain.geodeticAltitudeAtWorld(cam.x, cam.y, cam.z);
+        const top = snowTopM(clouds.base, clouds.top);
+        const u = SNOWFALL_UNIFORMS;
+        u.uSnowLine.value = (seaLevelC - 1) / LAPSE_C_PER_M;
+        const [r, g, b] = this.palette.light ?? [1, 1, 1];
+        u.uSnowHue.value.set(r, g, b).divideScalar(Math.max(0.2126 * r + 0.7152 * g + 0.0722 * b, 1e-3));
+        u.uFlakes.value = this.snow.falling.sample(this.snow.falling.rate, cam.x, cam.z)
+            * snowShare(seaLevelC - LAPSE_C_PER_M * altitude) * (1 - THREE.MathUtils.smoothstep(altitude, top, top + 300));
+        this.flakeDrift.addScaledVector(FLAKE_VELOCITY, seconds);
+        placeFlakes(cam, this.flakeDrift);
+        // Held, the streaks stay as they were.
+        if (seconds > 0) {
+            const v = u.uFlakeV.value.copy(FLAKE_VELOCITY);
+            const past = FLAKE_PAST.copy(cam).sub(was ?? cam).divideScalar(seconds);
+            // A cut to another view is no flight.
+            if (past.length() < 1500) {
+                v.sub(past);
+            }
+        }
+        this.snowfallCam = cam.clone();
+        u.uSnowSide.value = altitude < top ? SnowSide.BELOW : SnowSide.ABOVE;
     }
 
     /** Feeds the overcast pass the frame's camera, sun, wind and palette light. */
@@ -5467,8 +5604,9 @@ export class Game {
                 case 'n': {
                     // Quick day/night flip: jumps the time-of-day setting between
                     // the default afternoon sun and midnight.
-                    this.configService.daytime.setActive(
-                        SUN_STATE.dayFactor > 0.5 ? 0 : DEFAULT_SUN_HOURS);
+                    // By the clock, not the light: a polar winter's afternoon is dark.
+                    const hours = this.configService.daytime.getActive();
+                    this.configService.daytime.setActive(hours > 6 && hours < 18 ? 0 : DEFAULT_SUN_HOURS);
                     break;
                 }
             }
@@ -9540,6 +9678,8 @@ export class Game {
         this.walkerDemo?.rebase(shift);
         // The overcast's noise stays put on the ground.
         shift.point(OVERCAST_UNIFORMS.uAnchor.value);
+        this.snow?.rebase(shift);
+        this.snowfallCam = undefined;
         if (this.onFoot && this.onFootWalker && !this.onFoot.frame.onCarrier) {
             // The walker's feet were carried over with the scene; the controller follows them.
             // (On the carrier the controller is carrier-local: the ship's pose carries it.)
@@ -10239,6 +10379,13 @@ export class Game {
             this.refreshDaytimePalette();
             this.updateSunEntity();
         };
+        (globalThis as Record<string, unknown>).__season = (day?: number, more: Partial<Season> = {}) => {
+            const season = this.configService.season.getActive();
+            this.configService.season.setActive(day === undefined ? { ...season, on: false } : { ...season, on: true, day, ...more });
+        };
+        (globalThis as Record<string, unknown>).__snow = () => this.snow;
+        (globalThis as Record<string, unknown>).__globeSnow = () => this.globeSnow;
+        (globalThis as Record<string, unknown>).__snowfall = SNOWFALL_UNIFORMS;
         (globalThis as Record<string, unknown>).__overcast = () => ({
             ...overcastDebug(), enabled: this.overcast?.enabled,
             camY: OVERCAST_UNIFORMS.uCamPos.value.y, originAlt: OVERCAST_UNIFORMS.uOriginAlt.value,

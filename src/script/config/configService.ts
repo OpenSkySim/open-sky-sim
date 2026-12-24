@@ -15,6 +15,7 @@ import {
 import { LANDUSE_BLEND_DEFAULT, clampLanduseBlend } from "../terrain/tones";
 import { TREE_DENSITY_MULTIPLIER_DEFAULT, clampTreeDensityMultiplier } from "../terrain/treeBillboards";
 import { TechProfile } from "./profiles/profile";
+import { Season, sanitizeSeason } from "./season";
 import { Setting } from "./setting";
 import { DEFAULT_VIEW_RANGES, ViewRanges, sameViewRanges, sanitizeViewRanges } from "./viewRanges";
 
@@ -195,6 +196,8 @@ export class ConfigService {
      * {@link setSunTime} and {@link daytimePalette}.
      */
     readonly daytime: Setting<number>;
+    /** The date, when one is set: the sun follows it and the place, and snow lies as it would. */
+    readonly season: Setting<Season>;
     readonly colourAdjust: ColourAdjustSetting;
 
     constructor(
@@ -228,6 +231,7 @@ export class ConfigService {
         initialOvercast?: number,
         initialOvercastQuality?: number,
         initialClouds?: CloudSettings,
+        initialSeason?: Season,
     ) {
         this.techProfiles = new ConfigSet(profiles, initialTechProfile);
         this.flightModels = new ConfigSet(flightModels, initialFlightModel);
@@ -266,6 +270,8 @@ export class ConfigService {
         this.aircraftSmoothShading = new Setting(initialAircraftSmoothShading ?? false);
         this.treeDensity = new Setting(initialTreeDensity ?? TREE_DENSITY_MULTIPLIER_DEFAULT, { normalize: clampTreeDensityMultiplier });
         this.daytime = new Setting(initialDaytime ?? DEFAULT_SUN_HOURS, { normalize: clampDaytime });
+        this.season = new Setting(sanitizeSeason(initialSeason),
+            { normalize: sanitizeSeason, same: (a, b) => a.on === b.on && a.day === b.day && a.fall === b.fall && a.pace === b.pace });
         this.colourAdjust = new ColourAdjustSetting(initialColourAdjust);
     }
 }

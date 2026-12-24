@@ -283,7 +283,9 @@ ${COMMON_PARS}
     // in. Weighted by the whole cloud's facing, not the ball's: per ball it
     // left single dark balls in a lit cloud.
     vec3 cloudN = normalize((hit - vCluster.xyz) * vec3(1.0, 1.5, 1.0));
-    float downward = base ? 1.0 : smoothstep(0.25, -0.55, cloudN.y);
+    // All of it at the base, whatever way the ball faces: the flat underside
+    // gets all of it too, and stood out as a dark disc with a hard edge.
+    float downward = base ? 1.0 : max(smoothstep(0.25, -0.55, cloudN.y), 1.0 - smoothstep(0.0, 700.0, above));
     col *= mix(1.0, shadeAt(hit), downward);
     cloudColour = vec4(applyHaze(col, hit - camScene(), 0.0), edgeAlpha);
   }

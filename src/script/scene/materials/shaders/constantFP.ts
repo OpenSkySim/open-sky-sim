@@ -3,6 +3,7 @@ import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
 import { CUTAWAY_PARS_FRAGMENT } from './cutaway';
 import { LAMP_PARS_FRAGMENT } from './lamps';
+import { SNOW_OBJECT_PARS_FRAGMENT } from './snow';
 
 export const ConstantFragProgram: string = `
   precision highp float;
@@ -122,6 +123,7 @@ ${HAZE_MATERIAL_PARS_FRAGMENT}
 ${DITHER_PARS_FRAGMENT}
 ${CUTAWAY_PARS_FRAGMENT}
 ${LAMP_PARS_FRAGMENT}
+${SNOW_OBJECT_PARS_FRAGMENT}
   void main() {
     // Hide ship hull (etc.) below the waterline. Disabled when clipBelowY is very negative.
     // Threshold is in camera-relative world Y (absolute clip − RENDER_ORIGIN.y).
@@ -152,6 +154,9 @@ ${LAMP_PARS_FRAGMENT}
     if (shadingType != 0) diffuse = facadeWall(TONE_PRIMARY) * lampLight(vLight);
     vec4 fc = facadeColor(facadeWall(TONE_PRIMARY));
     diffuse = mix(diffuse, fc.rgb * lampLight(vLight), fc.a);
+#endif
+#ifdef GROUND_SNOW
+    diffuse = mix(winterColour(diffuse, vWinter), vSnowLit, objectSnow(0.0));
 #endif
     gl_FragColor = vec4(cutRim > 0.5 ? CUT_RIM_COLOR : hazed(diffuse, vHazeRay), 1.0);
 ${LOG_DEPTH_FRAGMENT}

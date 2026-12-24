@@ -36,7 +36,7 @@
  */
 
 import {
-    BroadleafParams, TreeModel, V3, add, broadleaf, clamp, dot, fir, lerp, normalize, palm, rng, scale, scotsPine, sub, umbrella,
+    BroadleafParams, TreeModel, V3, add, broadleaf, clamp, dot, fir, leafless, lerp, normalize, palm, rng, scale, scotsPine, sub, umbrella,
 } from './treeModel';
 
 export enum TreeView {
@@ -84,6 +84,14 @@ export enum Species {
 }
 
 export const SPECIES_COUNT = 11;
+/**
+ * The species that drop their leaves. Each has a second kind of sprite in the
+ * atlas, bare, after all the species: BARE_KINDS[i] is SPECIES_COUNT + i. The
+ * vertex program picks it by the winter where the tree stands.
+ */
+export const BARE_KINDS: readonly Species[] = [Species.MAPLE, Species.LINDEN, Species.SHRUB, Species.BUSH];
+/** Kinds of sprite in the tree atlas. */
+export const TREE_KIND_COUNT = SPECIES_COUNT + BARE_KINDS.length;
 /** Temperate forest, picked from uniformly. */
 export const TEMPERATE_FOREST: readonly Species[] = [Species.MAPLE, Species.PINE, Species.LINDEN, Species.FIR];
 /** Tropical forest, picked from uniformly: the canopy broadleaf is listed twice, the commonest. */
@@ -179,6 +187,10 @@ const SX = FRAME.w / QUAD_W_M, SY = FRAME.h / QUAD_H_M;
 const LIGHT = normalize([-0.35, 1.0, -0.35]);
 /** Thinner than this (SVG units) a bark segment is drawn this thick: about a pixel of the 128 px atlas cell. */
 const MIN_BARK_W = 0.75;
+/** The same for a bare tree, whose crown is all twigs: at a full pixel each they closed it into a blob. */
+const MIN_TWIG_W = 0.1;
+/** Twigs are this much paler than the trunk, against the light and the open crown round them. */
+const TWIG_PALER = 1.75;
 
 interface Poly {
     pts: number[];
@@ -228,16 +240,20 @@ export function renderTreeModel(model: TreeModel, elevationDeg: number, leafTone
     const items: Item[] = [];
 
     const bark = hexRgb(model.bark);
+    // A bare crown shades nothing: its twigs are lit by where they are in it, and drawn finer.
+    const bare = model.leaves.length === 0 && model.fronds.length === 0;
+    const minW = bare ? MIN_TWIG_W : MIN_BARK_W;
     for (const s of model.segs) {
         const ax = X(s.a), ay = Y(s.a), bx = X(s.b), by = Y(s.b);
         const L = Math.hypot(bx - ax, by - ay);
         // A segment seen end-on is just its cross-section: a short square stub.
         const nx = L > 0.05 ? -(by - ay) / L : 1, ny = L > 0.05 ? (bx - ax) / L : 0;
-        const wa = Math.max(s.ra * SX * k, MIN_BARK_W), wb = Math.max(s.rb * SX * k, MIN_BARK_W);
+        const wa = Math.max(s.ra * SX * k, minW), wb = Math.max(s.rb * SX * k, minW);
         const tx = L > 0.05 ? 0 : wa, ty = 0;
         // Shaded where it runs inside the crown, under the leaves; the runtime
         // lights it further with the sun and sky (treeBillboardVP.ts's vTrunk).
-        const shade = inCrown(s.a) < 1 ? 0.7 : 0.95;
+        const shade = !bare ? (inCrown(s.a) < 1 ? 0.7 : 0.95)
+            : s.ra < 0.05 ? TWIG_PALER * (0.75 + 0.35 * dot(normalize(sub(s.b, C)), LIGHT)) : 1.1;
         const quad = (outA: number, inA: number, rgb: V3): Poly => ({
             pts: [
                 ax + nx * wa * outA - tx, ay + ny * wa * outA - ty, bx + nx * wb * outA + tx, by + ny * wb * outA + ty,
@@ -394,6 +410,16 @@ export function generateTreeSprite(species: Species, view: TreeView): string {
         modelCache.set(species, model);
     }
     return renderTreeModel(model, TREE_VIEW_ANGLES_DEG[view], spec.leafTone, 1000 + species * 17 + view);
+}
+
+/** The sprite of one of the atlas's TREE_KIND_COUNT kinds: a species, or one of BARE_KINDS without its leaves. */
+export function generateTreeKindSprite(kind: number, view: TreeView): string {
+    if (kind < SPECIES_COUNT) {
+        return generateTreeSprite(kind as Species, view);
+    }
+    const species = BARE_KINDS[kind - SPECIES_COUNT];
+    const model = leafless(SPECIES_SPECS[species].model(), 2000 + kind);
+    return renderTreeModel(model, TREE_VIEW_ANGLES_DEG[view], LEAF_TONE, 1000 + kind * 17 + view);
 }
 
 export function speciesSpriteFileName(species: Species, view: TreeView): string {

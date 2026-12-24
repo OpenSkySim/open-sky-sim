@@ -1,6 +1,7 @@
 import { HAZE_PARS_VERTEX } from './haze';
 import { LAMP_PARS_VERTEX } from './lamps';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
+import { SNOW_OBJECT_PARS_VERTEX } from './snow';
 import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
 
 /** Size of the VERTEX_TONES colour table (see `vertexTones` in materials.ts). */
@@ -94,6 +95,7 @@ export const ShadedVertProgram: string = `
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
 ${LAMP_PARS_VERTEX}
+${SNOW_OBJECT_PARS_VERTEX}
 ${TILE_DRAW_PARS_VERTEX}
   void main() {
 ${TILE_DRAW_VERTEX}
@@ -158,6 +160,9 @@ ${TILE_DRAW_VERTEX}
     vWorldY = worldPos.y;
     vHazeRay = worldPos.xyz;
     vDist = length(worldPos.xyz);
+#ifdef GROUND_SNOW
+    setSnow(worldPos.xyz, worldNormal);
+#endif
 
     // Rim light. The lists are drawn camera-relative, so the camera is at the
     // origin and the direction back to it is just the negated position.

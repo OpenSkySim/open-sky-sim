@@ -2,8 +2,9 @@ import { HAZE_PARS_VERTEX } from './haze';
 import { WANTS_TIGHT_DEPTH } from '../../../render/tightDepth';
 import { COLOUR_ADJUST_PARS } from './colourAdjust';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX, TIGHT_DEPTH_VERTEX } from './logDepth';
+import { SNOW_OBJECT_PARS_VERTEX } from './snow';
 import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
-import { TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT } from '../../vegetation/treeSprites';
+import { BARE_KINDS, SPECIES_COUNT, TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT } from '../../vegetation/treeSprites';
 
 /**
  * Trees closer together on screen than this many pixels are thinned out.
@@ -91,9 +92,12 @@ ${COLOUR_ADJUST_PARS}
   varying vec3 vPosition;
   varying vec3 vLeaf;
   varying vec3 vTrunk;
+  /** 1 for a broadleaf standing bare. */
+  varying float vBare;
 ${WANTS_TIGHT_DEPTH}
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
+${SNOW_OBJECT_PARS_VERTEX}
 `;
 
 /**
@@ -141,6 +145,19 @@ const TREE_THIN = `
  * terrain is.
  */
 const TREE_SHADE = `
+    float kind = instanceSpecies;
+    vBare = 0.0;
+#ifdef LEAF_FALL
+    if (uSnowOn > 0.5) {
+      // The trees of a wood drop their leaves one by one, each at its own share.
+      float turn = fract(instanceHash * 613.0 + 0.11);
+      float bareKind = ${BARE_KINDS.map((s, i) => `abs(kind - ${f(s)}) < 0.5 ? ${f(SPECIES_COUNT + i)} : `).join('')}-1.0;
+      if (bareKind > 0.0 && winterAt(snowPlace(worldBase.xyz)).y > turn) {
+        kind = bareKind;
+        vBare = 1.0;
+      }
+    }
+#endif
     vPosition = vec3(worldBase.x, 0.0, worldBase.z);
     vHazeRay = worldBase.xyz;
     // The sampled ground colour is the baked (daylight) satellite colour, so
@@ -166,6 +183,12 @@ const TREE_SHADE = `
     // has darkened from its noon value, and light them the same way.
     vec3 lumaW = vec3(0.299, 0.587, 0.114);
     vTrunk = lit * clamp(dot(color, lumaW) / max(dot(uNoonForest, lumaW), 0.001), 0.03, 1.0);
+#ifdef GROUND_SNOW
+    // The slope is baked in the bake's frame, so it turns with the tile (see terrainVP).
+    setSnow(worldBase.xyz, normalize(mat3(modelMatrix) * instanceNormal));
+    // A tree stands upright on however steep a slope.
+    vSnowSpot.y = 1.0;
+#endif
 `;
 
 /** The tangents of TREE_VIEW_BAND_LIMITS_DEG: the camera's elevation is compared as rise over run, not through an atan per vertex. */
@@ -188,7 +211,7 @@ const TREE_ATLAS_CELL = `
         : elevTan < ${BAND_TANS[1]} ? 1.0
         : elevTan < ${BAND_TANS[2]} ? 2.0
         : elevTan < ${BAND_TANS[3]} ? 3.0 : 4.0;
-    float cellIndex = instanceSpecies * ${f(TREE_VIEW_COUNT)} + view;
+    float cellIndex = kind * ${f(TREE_VIEW_COUNT)} + view;
     float cellRow = floor((cellIndex + 0.5) / uAtlasGrid.x);
     vec2 cellOrigin = vec2(cellIndex - cellRow * uAtlasGrid.x, cellRow) / uAtlasGrid;
     float mirror = step(0.5, fract(instanceHash * 7919.0 + 0.37));

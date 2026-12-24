@@ -24,6 +24,7 @@ import {
 } from './shaders/terrainVP';
 import { COLOUR_ADJUST_UNIFORMS, ColourTweak, adjustColourInPlace, defaultColourTweak } from './shaders/colourAdjust';
 import { LAMP_UNIFORMS, LampMode } from './shaders/lamps';
+import { ObjectSnow, SNOW_BRIGHTNESS, SNOW_UNIFORMS } from './shaders/snow';
 import { SUN_UNIFORMS } from './shaders/sun';
 import { HAZE_UNIFORMS } from './shaders/haze';
 import { LANDUSE_BLEND_DEFAULT } from '../../terrain/tones';
@@ -111,6 +112,15 @@ interface SceneMaterialCommonProperties {
      * instead of the sun.
      */
     interior?: boolean;
+    /** Snow lies on it as on the ground beside it (shaders/snow.ts): meshes and trees that belong to the landscape. */
+    snow?: ObjectSnow;
+    /**
+     * With `snow` and `secondTone`: still water, frozen over in a hard
+     * winter where its tone attribute says it is a lake (terrain/lakeLevel.ts).
+     */
+    lakeIce?: boolean;
+    /** With `snow`, a tree billboard: its broadleaf kinds stand bare in winter (vegetation/treeSprites.ts). */
+    leafFall?: boolean;
 }
 
 /**
@@ -592,6 +602,12 @@ export class SceneMaterialManager implements KernelTask {
         if (p.type === SceneMaterialPrimitiveType.MESH && p.shaded && p.prominenceCut) {
             material.defines = { ...material.defines, PROMINENCE_CUT: '' };
         }
+        if (p.snow) {
+            material.defines = {
+                ...material.defines, GROUND_SNOW: '',
+                ...(p.lakeIce ? { LAKE_ICE: '' } : {}), ...(p.leafFall ? { LEAF_FALL: '' } : {}),
+            };
+        }
         if (!p.rawColor) {
             this.applyWaterTweak(p.category, material.uniforms as SceneMaterialUniforms);
         }
@@ -937,6 +953,14 @@ export class SceneMaterialManager implements KernelTask {
                 vCameraNormal: { value: new THREE.Vector3() },
                 vCameraD: { value: 0 }
             },
+            ...(properties.snow ? {
+                uSnowTake: {
+                    value: new THREE.Vector3(properties.snow.hiddenAtM, properties.snow.most,
+                        properties.snow.mostSecond ?? properties.snow.most),
+                },
+                uWinterTake: { value: new THREE.Vector2(...(properties.snow.winter ?? [0, 0])) },
+                ...SNOW_UNIFORMS,
+            } : {}),
             // Shared by reference when cut away, like the sun's.
             ...(properties.type === SceneMaterialPrimitiveType.MESH && properties.cutaway
                 ? CUTAWAY_UNIFORMS : noCutawayUniforms()),
@@ -1027,6 +1051,8 @@ export class SceneMaterialManager implements KernelTask {
             uCoverFromM: { value: 0 },
             // A water texel's colour: the water mesh's, set with the tones.
             uCoverWater: { value: new THREE.Color() },
+            // Shared by reference, like the sun's.
+            ...SNOW_UNIFORMS,
         };
     }
 
@@ -1104,6 +1130,8 @@ export class SceneMaterialManager implements KernelTask {
 
     setPalette(palette: Palette) {
         this.palette = palette;
+        SNOW_UNIFORMS.uSnowColor.value.copy(this.colorCache.getColor(PaletteColor(palette, PaletteCategory.TERRAIN_SNOW)))
+            .multiplyScalar(SNOW_BRIGHTNESS);
         const toPaint = palette === this.paintedPalette ? this.unpainted : this.materials;
         for (const m of toPaint) {
             this.paint(m, palette);
