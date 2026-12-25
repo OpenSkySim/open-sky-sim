@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SNOW_BANDS, SNOW_BAND_M, SNOW_CELL_M, SNOW_EXPOSURES, SNOW_GRID } from '../../../snow/snowModel';
 import { SHADE_SUNS, SKY_SHARE } from '../../../snow/snowShade';
+import { LEAF_STAGES } from '../../../snow/winter';
 import { WGS84_A } from '../../../terrain/geodesy';
 
 const f = (v: number) => v.toFixed(4);
@@ -22,6 +23,8 @@ export const SNOW_UNIFORMS = {
      * brown grass, bare broadleaf trees, lake ice in metres, the air's degC.
      */
     uWinterTable: { value: null as THREE.Data3DTexture | null },
+    /** The leaf stage of a broadleaf tree where it stands, on the winter table's grid (winter.ts's seasonStage), in the first channel. */
+    uLeafStageTable: { value: null as THREE.Data3DTexture | null },
     /** Snow come down while flying (snow/snowfall.ts): height in metres where it is cold enough, and how hard it snows now. */
     uFallMap: { value: null as THREE.DataTexture | null },
     /** The map's middle in scene x, z, its width in metres, and 1 once there is one. */
@@ -57,6 +60,7 @@ const SNOW_LOOKUP = `
   precision highp sampler3D;
   uniform sampler3D uSnowTable;
   uniform sampler3D uWinterTable;
+  uniform sampler3D uLeafStageTable;
   uniform vec3 uSnowCentre;
   uniform highp sampler2D uFallMap;
   uniform vec4 uFallAt;
@@ -69,6 +73,11 @@ const SNOW_LOOKUP = `
   /** Brown grass 0..1, bare broadleaf trees 0..1, lake ice in metres. */
   vec3 winterAt(vec3 at) {
     return textureLod(uWinterTable, snowCell(at), 0.0).rgb;
+  }
+
+  /** The leaf stage of a broadleaf tree there, 0 (bare) to ${f(LEAF_STAGES - 1)}; round it. */
+  float leafStageAt(vec3 at) {
+    return textureLod(uLeafStageTable, snowCell(at), 0.0).r;
   }
 
   /** New snow: what the clouds here have dropped, where the air is cold enough for it (snowShare in snowModel.ts). */

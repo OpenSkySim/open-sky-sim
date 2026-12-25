@@ -2,7 +2,7 @@ import assert from 'node:assert';
 import { describe, it } from 'node:test';
 import './climate.testkit.test';
 import { SNOW_BANDS, SNOW_BAND_M } from './snowModel';
-import { WINTER_CHANNELS, winterColumn } from './winter';
+import { WINTER_CHANNELS, seasonStage, winterColumn } from './winter';
 
 const JAN = 25, APR = 110, MAY = 145, JUL = 200, OCT = 283, DEC = 345;
 
@@ -53,5 +53,49 @@ describe('winter', () => {
     it('turns the year round in the south', () => {
         assert.ok(at(-45, 168.7, JUL, 375).bare > 0.9);
         assert.ok(at(-45, 168.7, JAN, 375).bare < 0.05);
+    });
+});
+
+describe('leaf stages', () => {
+    function stageAt(lat: number, lon: number, day: number): number {
+        const out = new Float32Array(SNOW_BANDS * WINTER_CHANNELS), stage = new Float32Array(SNOW_BANDS * WINTER_CHANNELS);
+        winterColumn(lat, lon, day, out, 0, SNOW_BANDS, SNOW_BAND_M, stage, 0);
+        return stage[0];
+    }
+
+    it('are bare in winter, leafing in spring and turning in autumn', () => {
+        assert.strictEqual(seasonStage(0, true), 0);
+        assert.strictEqual(stageAt(52.5, 13.4, JAN), 0, 'winter');
+        const spring = [APR, MAY].map(d => stageAt(52.5, 13.4, d));
+        assert.ok(spring.every(s => s >= 1 && s <= 4), `spring ${spring}`);
+        assert.ok(stageAt(52.5, 13.4, JUL) >= 4 && stageAt(52.5, 13.4, JUL) <= 5, 'summer');
+        const autumn = stageAt(52.5, 13.4, OCT);
+        assert.ok(autumn >= 5 && autumn <= 9, `autumn ${autumn}`);
+        assert.strictEqual(stageAt(52.5, 13.4, DEC), 0, 'December');
+    });
+
+    it('stay fresh green until 1 May in the north, go intermediate to mid-May, then turn dark', () => {
+        assert.strictEqual(stageAt(52.5, 13.4, 110), 2, 'late April, fresh');
+        assert.strictEqual(stageAt(52.5, 13.4, 125), 3, 'early May, intermediate');
+        assert.strictEqual(stageAt(52.5, 13.4, 140), 4, 'late May, dark');
+    });
+
+    it('stay dark green until October in the north, then the tops turn yellow', () => {
+        assert.strictEqual(stageAt(52.5, 13.4, 260), 4, 'mid-September, dark');
+        assert.strictEqual(stageAt(52.5, 13.4, 276), 5, 'early October, tops yellow');
+        assert.strictEqual(stageAt(52.5, 13.4, 290), 6, 'mid-October, thinning from the first week');
+    });
+
+    it('thin out from October to the end of November, then bare', () => {
+        const early = stageAt(52.5, 13.4, 280), late = stageAt(52.5, 13.4, 330);
+        assert.ok(late > early, `late ${late} after early ${early}`);
+        assert.strictEqual(late, 9, 'late November, the last thin stage');
+        assert.strictEqual(stageAt(52.5, 13.4, 345), 0, 'December, bare');
+    });
+
+    it('maps vigour and trend onto the ten stages', () => {
+        assert.deepStrictEqual([0.1, 0.5, 0.8, 1].map(v => seasonStage(v, true)), [1, 2, 3, 4]);
+        assert.deepStrictEqual([1, 0.8, 0.5, 0.2, 0.1].map(v => seasonStage(v, false)), [5, 6, 7, 8, 9]);
+        assert.strictEqual(seasonStage(0.04, false), 0);
     });
 });

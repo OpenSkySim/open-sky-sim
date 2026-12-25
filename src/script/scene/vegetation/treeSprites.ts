@@ -35,8 +35,9 @@
  * out by `atlasCell`, which the runtime mirrors in treeBillboardVP.ts.
  */
 
+import { LEAF_STAGES } from '../../snow/winter';
 import {
-    BroadleafParams, TreeModel, V3, add, broadleaf, clamp, dot, fir, leafless, lerp, normalize, palm, rng, scale, scotsPine, sub, umbrella,
+    BroadleafParams, Leaf, TreeModel, V3, add, broadleaf, clamp, dot, fir, leafless, lerp, normalize, palm, rng, scale, scotsPine, sub, umbrella,
 } from './treeModel';
 
 export enum TreeView {
@@ -85,13 +86,45 @@ export enum Species {
 
 export const SPECIES_COUNT = 11;
 /**
- * The species that drop their leaves. Each has a second kind of sprite in the
- * atlas, bare, after all the species: BARE_KINDS[i] is SPECIES_COUNT + i. The
- * vertex program picks it by the winter where the tree stands.
+ * The species that drop their leaves. Each has LEAF_STAGES sprites in the
+ * atlas, after all the species: the stage of SEASONAL_SPECIES[i] is
+ * SPECIES_COUNT + i * LEAF_STAGES + stage (see seasonalKind). Stage 0 is bare,
+ * 1-4 the spring leafing out, 5-9 the autumn turning and falling; the vertex
+ * program picks the stage by the season and climate where the tree stands.
  */
-export const BARE_KINDS: readonly Species[] = [Species.MAPLE, Species.LINDEN, Species.SHRUB, Species.BUSH];
+export const SEASONAL_SPECIES: readonly Species[] = [Species.MAPLE, Species.LINDEN, Species.SHRUB, Species.BUSH];
 /** Kinds of sprite in the tree atlas. */
-export const TREE_KIND_COUNT = SPECIES_COUNT + BARE_KINDS.length;
+export const TREE_KIND_COUNT = SPECIES_COUNT + SEASONAL_SPECIES.length * LEAF_STAGES;
+
+/** The atlas kind of a seasonal species' leaf stage. */
+export function seasonalKind(species: number, stage: number): number {
+    return SPECIES_COUNT + SEASONAL_SPECIES.indexOf(species as Species) * LEAF_STAGES + stage;
+}
+
+/**
+ * Leaf colour of each stage, multiplied into the palette's forest green: a
+ * fresh yellow-green as the leaves come, deep green in summer, then yellow,
+ * orange and brown in the fall. Stage 0 is bare and takes no leaf colour.
+ */
+export const SEASON_TINTS: readonly (readonly [number, number, number])[] = [
+    [1, 1, 1],
+    [1.5, 1.7, 1],
+    [1.3, 1.5, 0.9],
+    [1, 1.1, 0.85],
+    [0.7, 0.8, 0.8],
+    [1, 0.95, 0.65],
+    [1.5, 0.8, 0.5],
+    [1.4, 0.6, 0.4],
+    [1.6, 0.5, 0.4],
+    [2.4, 1.2, 0.5],
+];
+/**
+ * Share of the full crown's leaf clusters each stage keeps: the spring fills
+ * in, and the autumn thins from October to the end of November.
+ */
+const SEASON_LEAF_KEEP: readonly number[] = [0, 0.6, 0.8, 1, 1, 1, 0.8, 0.6, 0.4, 0.2];
+/** Size of each stage's leaf clusters, share of full size: small new leaves in spring that grow to summer. */
+const SEASON_LEAF_SIZE: readonly number[] = [1, 0.3, 0.55, 0.8, 1, 1, 0.8, 0.6, 0.45, 0.3];
 /** Temperate forest, picked from uniformly. */
 export const TEMPERATE_FOREST: readonly Species[] = [Species.MAPLE, Species.PINE, Species.LINDEN, Species.FIR];
 /** Tropical forest, picked from uniformly: the canopy broadleaf is listed twice, the commonest. */
@@ -413,13 +446,44 @@ export function generateTreeSprite(species: Species, view: TreeView): string {
     return renderTreeModel(model, TREE_VIEW_ANGLES_DEG[view], spec.leafTone, 1000 + species * 17 + view);
 }
 
-/** The sprite of one of the atlas's TREE_KIND_COUNT kinds: a species, or one of BARE_KINDS without its leaves. */
+/**
+ * The share `keep` of a crown's leaf clusters, taken from the top and the
+ * outside first: a thinning crown keeps its upper clumps, not scattered single
+ * clusters. A small hash of each cluster's position breaks up the cut line.
+ */
+function thinLeaves(leaves: readonly Leaf[], keep: number): Leaf[] {
+    if (keep >= 1 || leaves.length === 0) return [...leaves];
+    const ys = leaves.map(l => l.p[1]);
+    const minY = Math.min(...ys), maxY = Math.max(...ys), span = Math.max(maxY - minY, 1e-6);
+    const crown = leaves.map(l => {
+        const outer = Math.hypot(l.p[0], l.p[2]);
+        const hash = ((Math.sin(l.p[0] * 12.9898 + l.p[1] * 78.233 + l.p[2] * 37.719) * 43758.5453) % 1 + 1) % 1;
+        return { l, score: (l.p[1] - minY) / span + 0.35 * outer + 0.25 * hash };
+    });
+    crown.sort((a, b) => b.score - a.score);
+    const count = Math.round(leaves.length * keep);
+    return crown.slice(0, count).map(c => c.l);
+}
+
+/**
+ * The sprite of one of the atlas's TREE_KIND_COUNT kinds: a species, or one
+ * of its leaf stages. Stage 0 is bare; the others keep a share of the
+ * species' leaf clusters (SEASON_LEAF_KEEP), the upper clumps first (thinLeaves), each at the
+ * stage's size (SEASON_LEAF_SIZE).
+ */
 export function generateTreeKindSprite(kind: number, view: TreeView): string {
     if (kind < SPECIES_COUNT) {
         return generateTreeSprite(kind as Species, view);
     }
-    const species = BARE_KINDS[kind - SPECIES_COUNT];
-    const model = leafless(SPECIES_SPECS[species].model(), 2000 + kind);
+    const index = kind - SPECIES_COUNT;
+    const species = SEASONAL_SPECIES[Math.floor(index / LEAF_STAGES)];
+    const stage = index % LEAF_STAGES;
+    const base = SPECIES_SPECS[species].model();
+    const model = stage === 0 ? leafless(base, 2000 + kind) : {
+        ...base,
+        leaves: thinLeaves(base.leaves, SEASON_LEAF_KEEP[stage])
+            .map(l => ({ ...l, r: l.r * SEASON_LEAF_SIZE[stage] })),
+    };
     return renderTreeModel(model, TREE_VIEW_ANGLES_DEG[view], LEAF_TONE, 1000 + kind * 17 + view);
 }
 

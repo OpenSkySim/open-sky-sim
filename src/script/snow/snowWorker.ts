@@ -1,5 +1,5 @@
 import { loadClimate } from './climateFile';
-import { SNOW_BANDS, SNOW_EXPOSURES, snowColumn } from './snowModel';
+import { SNOW_BANDS, SNOW_BAND_M, SNOW_EXPOSURES, snowColumn } from './snowModel';
 import { WINTER_CHANNELS, winterColumn } from './winter';
 import { HeightGrid, computeShade, daySuns, groundSun, shaderSuns } from './snowShade';
 
@@ -24,7 +24,7 @@ export interface SnowShadeRequest {
 export type SnowRequest = SnowTableRequest | SnowShadeRequest;
 
 export type SnowReply =
-    | { kind: 'table'; id: number; columns: Float32Array; winter: Float32Array; ms: number }
+    | { kind: 'table'; id: number; columns: Float32Array; winter: Float32Array; leafStage: Float32Array; ms: number }
     | { kind: 'shade'; id: number; fine: Uint8Array; coarse: Uint8Array; sunFine: Float32Array; sunCoarse: Float32Array; ms: number };
 
 const climate = loadClimate();
@@ -38,12 +38,14 @@ self.onmessage = async (event: MessageEvent<SnowRequest>) => {
     if (r.kind === 'table') {
         const size = SNOW_BANDS * SNOW_EXPOSURES.length, cells = r.places.length / 2;
         const columns = new Float32Array(cells * size), winter = new Float32Array(cells * SNOW_BANDS * WINTER_CHANNELS);
+        const leafStage = new Float32Array(cells * SNOW_BANDS * WINTER_CHANNELS);
         for (let c = 0; c < cells; c++) {
             snowColumn(r.places[c * 2], r.places[c * 2 + 1], r.dayOfYear, columns, c * size);
-            winterColumn(r.places[c * 2], r.places[c * 2 + 1], r.dayOfYear, winter, c * SNOW_BANDS * WINTER_CHANNELS);
+            winterColumn(r.places[c * 2], r.places[c * 2 + 1], r.dayOfYear, winter, c * SNOW_BANDS * WINTER_CHANNELS,
+                SNOW_BANDS, SNOW_BAND_M, leafStage, c * SNOW_BANDS * WINTER_CHANNELS);
         }
-        const reply: SnowReply = { kind: 'table', id: r.id, columns, winter, ms: performance.now() - from };
-        self.postMessage(reply, { transfer: [columns.buffer, winter.buffer] });
+        const reply: SnowReply = { kind: 'table', id: r.id, columns, winter, leafStage, ms: performance.now() - from };
+        self.postMessage(reply, { transfer: [columns.buffer, winter.buffer, leafStage.buffer] });
         return;
     }
     const suns = daySuns(r.latitudeDeg, r.declinationDeg);

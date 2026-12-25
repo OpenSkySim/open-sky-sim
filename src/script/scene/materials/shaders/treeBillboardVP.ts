@@ -4,7 +4,8 @@ import { COLOUR_ADJUST_PARS } from './colourAdjust';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX, TIGHT_DEPTH_VERTEX } from './logDepth';
 import { SNOW_OBJECT_PARS_VERTEX } from './snow';
 import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
-import { BARE_KINDS, SPECIES_COUNT, TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT } from '../../vegetation/treeSprites';
+import { LEAF_STAGES } from '../../../snow/winter';
+import { SEASONAL_SPECIES, SEASON_TINTS, SPECIES_COUNT, TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT } from '../../vegetation/treeSprites';
 
 /**
  * Trees closer together on screen than this many pixels are thinned out.
@@ -147,14 +148,18 @@ const TREE_THIN = `
 const TREE_SHADE = `
     float kind = instanceSpecies;
     vBare = 0.0;
+    float tintStage = -1.0;
 #ifdef LEAF_FALL
     if (uSnowOn > 0.5) {
       // The trees of a wood drop their leaves one by one, each at its own share.
       float turn = fract(instanceHash * 613.0 + 0.11);
-      float bareKind = ${BARE_KINDS.map((s, i) => `abs(kind - ${f(s)}) < 0.5 ? ${f(SPECIES_COUNT + i)} : `).join('')}-1.0;
-      if (bareKind > 0.0 && winterAt(snowPlace(worldBase.xyz)).y > turn) {
-        kind = bareKind;
-        vBare = 1.0;
+      float seasonal = ${SEASONAL_SPECIES.map((s, i) => `abs(kind - ${f(s)}) < 0.5 ? ${f(i)} : `).join('')}-1.0;
+      if (seasonal >= 0.0) {
+        float stage = floor(leafStageAt(snowPlace(worldBase.xyz)) + 0.5);
+        if (winterAt(snowPlace(worldBase.xyz)).y > turn) stage = 0.0;
+        kind = ${f(SPECIES_COUNT)} + seasonal * ${f(LEAF_STAGES)} + stage;
+        vBare = stage < 0.5 ? 1.0 : 0.0;
+        tintStage = stage;
       }
     }
 #endif
@@ -170,6 +175,11 @@ const TREE_SHADE = `
     float leafLuma = dot(leaf, vec3(0.299, 0.587, 0.114));
     vLeaf = max(mix(vec3(leafLuma), leaf, 1.6), 0.0);
     vLeaf = adjustColour(vLeaf, uAdjTrees);
+    // A seasonal tree's leaves take their stage's colour: the spring green, the autumn yellow and orange.
+    if (tintStage >= 0.0) {
+      vec3 tint = ${SEASON_TINTS.map((t, i) => `tintStage < ${f(i + 0.5)} ? vec3(${t.map(f).join(', ')}) : `).join('')}vec3(1.0);
+      vLeaf *= tint;
+    }
 
     // Lit exactly the way the terrain is (same sun uniforms, same ambient and
     // direct terms, same facet normal), in absolute terms: the leaves darken

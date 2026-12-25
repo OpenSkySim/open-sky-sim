@@ -38,9 +38,46 @@ function smoothstep(a: number, b: number, v: number): number {
     return t * t * (3 - 2 * t);
 }
 
-/** The state of one altitude band after another at a place, on a day of the year: the bands times WINTER_CHANNELS. */
+/**
+ * Leaf stages a broadleaf goes through in a year, each a tree sprite variant:
+ * 0 bare, 1-4 the spring leafing out, 5-9 the autumn turning and falling.
+ * See seasonStage.
+ */
+export const LEAF_STAGES = 10;
+/** The day of year the leaves go from fresh green to dark green in spring: mid-May in the north, mid-November in the south. */
+const DARK_FROM_NORTH_DAY = 135;
+const DARK_FROM_SOUTH_DAY = 319;
+/** The day of year the autumn starts, the tops turning yellow: 1 October in the north, 1 April in the south. */
+const FALL_FROM_NORTH_DAY = 274;
+const FALL_FROM_SOUTH_DAY = 91;
+/**
+ * Days after the autumn starts when stages 5 to 9 begin: the yellow tops at
+ * once, the thinning from the first week on, the last thin stage by mid-November.
+ */
+const FALL_STAGE_OFFSETS: readonly number[] = [0, 12, 24, 36, 48];
+/** The day of year the autumn's thinning ends, the leaves gone after it: 30 November in the north, 31 May in the south. */
+const FALL_END_NORTH_DAY = 334;
+const FALL_END_SOUTH_DAY = 151;
+/** The intermediate green comes in this many days before the dark. */
+const INTERMEDIATE_DAYS = 14;
+
+/**
+ * The leaf stage for how much leaf a tree has (vigour, 0 bare to 1 in full
+ * leaf) and whether it is gaining leaf (spring) or losing it (autumn).
+ */
+export function seasonStage(vigour: number, rising: boolean): number {
+    if (vigour < 0.05) return 0;
+    if (rising) return vigour < 0.35 ? 1 : vigour < 0.7 ? 2 : vigour < 0.95 ? 3 : 4;
+    return vigour >= 0.95 ? 5 : vigour >= 0.7 ? 6 : vigour >= 0.4 ? 7 : vigour >= 0.15 ? 8 : 9;
+}
+
+/**
+ * The state of one altitude band after another at a place, on a day of the year: the bands times WINTER_CHANNELS.
+ * With `stage`, also the leaf stage (seasonStage) of each band, in the same layout: its first channel.
+ */
 export function winterColumn(
     latDeg: number, lonDeg: number, dayOfYear: number, out: Float32Array, offset = 0, bands = SNOW_BANDS, bandM = SNOW_BAND_M,
+    stage?: Float32Array, stageOffset = 0,
 ): void {
     const climate = climateAt(latDeg, lonDeg);
     const north = latDeg >= 0;
@@ -55,9 +92,10 @@ export function winterColumn(
     const warmest = Math.max(...climate.tempC);
     for (let band = 0; band < bands; band++) {
         const cooler = LAPSE_C_PER_M * band * bandM;
-        let leaf = air[0] - cooler, grass = leaf, lake = leaf, ice = 0;
+        let leaf = air[0] - cooler, grass = leaf, lake = leaf, ice = 0, lastLeaf = leaf;
         for (let i = 1; i <= days; i++) {
             const t = air[i] - cooler;
+            lastLeaf = leaf;
             leaf += (t - leaf) / LEAF_LAG_DAYS;
             grass += (t - grass) / GRASS_LAG_DAYS;
             lake += (t - lake) / LAKE_LAG_DAYS;
@@ -70,7 +108,32 @@ export function winterColumn(
         const full = Math.min(LEAF_FULL_C, warmest - cooler - LEAF_SUMMER_MARGIN_C);
         const at = offset + band * WINTER_CHANNELS;
         out[at] = 1 - smoothstep(GRASS_BROWN_C, GRASS_GREEN_C, grass);
-        out[at + 1] = 1 - smoothstep(full - (LEAF_FULL_C - LEAF_BARE_C), full, leaf);
+        const vigour = smoothstep(full - (LEAF_FULL_C - LEAF_BARE_C), full, leaf);
+        out[at + 1] = 1 - vigour;
+        if (stage) {
+            const rising = leaf > lastLeaf;
+            let s = seasonStage(vigour, rising);
+            if (rising) {
+                // Spring by date, in the north or in the south (its spring): fresh green until two weeks before the
+                // dark, the intermediate green for those two weeks, then dark.
+                const dark = north ? DARK_FROM_NORTH_DAY : DARK_FROM_SOUTH_DAY;
+                if (s >= 3 && dayOfYear < dark - INTERMEDIATE_DAYS) s = 2;
+                else if (s === 4 && dayOfYear < dark) s = 3;
+            } else {
+                const from = north ? FALL_FROM_NORTH_DAY : FALL_FROM_SOUTH_DAY, end = north ? FALL_END_NORTH_DAY : FALL_END_SOUTH_DAY;
+                if (dayOfYear >= from && dayOfYear <= end) {
+                    // Autumn by date: five stages from the first yellow tops (1 October in the north, 1 April in the
+                    // south) to the last thin orange (end of November, end of May), each a fifth of the season.
+                    let k = 0;
+                    while (k < FALL_STAGE_OFFSETS.length - 1 && dayOfYear - from >= FALL_STAGE_OFFSETS[k + 1]) k++;
+                    s = 5 + k;
+                } else if (s === 5 && dayOfYear < from) {
+                    // Before the autumn, still dark green.
+                    s = 4;
+                }
+            }
+            stage[stageOffset + band * WINTER_CHANNELS] = s;
+        }
         out[at + 2] = ice;
         out[at + 3] = air[days] - cooler;
     }

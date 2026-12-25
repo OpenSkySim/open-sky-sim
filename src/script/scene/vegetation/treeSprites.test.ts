@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import sharp from 'sharp';
+import { LEAF_STAGES } from '../../snow/winter';
 import {
-    ATLAS_COLS, BARE_KINDS, SPECIES_COUNT, TREE_KIND_COUNT, generateTreeKindSprite, SPECIES_SPECS, Species, TREE_VIEWS, TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT, TreeView,
-    atlasCell, atlasGrid, generateTreeSprite,
+    ATLAS_COLS, SEASONAL_SPECIES, SPECIES_COUNT, TREE_KIND_COUNT, generateTreeKindSprite, SPECIES_SPECS, Species, TREE_VIEWS, TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT, TreeView,
+    atlasCell, atlasGrid, generateTreeSprite, seasonalKind,
 } from './treeSprites';
 
 const ALL_SPECIES = Array.from({ length: SPECIES_COUNT }, (_, s) => s as Species);
@@ -70,20 +71,34 @@ describe('tree sprites', () => {
     });
 });
 
-describe('bare trees', () => {
-    it('are bark alone, in one colour, for every species that drops its leaves', () => {
-        assert.equal(TREE_KIND_COUNT, SPECIES_COUNT + BARE_KINDS.length);
-        for (let kind = SPECIES_COUNT; kind < TREE_KIND_COUNT; kind++) {
+describe('seasonal leaf stages', () => {
+    it('give every deciduous species LEAF_STAGES kinds, after the species', () => {
+        assert.equal(TREE_KIND_COUNT, SPECIES_COUNT + SEASONAL_SPECIES.length * LEAF_STAGES);
+        assert.equal(LEAF_STAGES, 10);
+    });
+
+    it('are bark alone, in one colour, at stage 0 (bare) of every deciduous species', () => {
+        for (const species of SEASONAL_SPECIES) {
             for (const view of TREE_VIEWS) {
-                const colours = fills(generateTreeKindSprite(kind, view));
-                assert.ok(colours.length > 60, `${kind} ${view}: ${colours.length} shapes`);
-                assert.equal(new Set(colours.map(String)).size, 1, `${kind} ${view}`);
-                assert.ok(!colours.some(isFoliage), `${kind} ${view}`);
+                const colours = fills(generateTreeKindSprite(seasonalKind(species, 0), view));
+                assert.ok(colours.length > 60, `${species} ${view}: ${colours.length} shapes`);
+                assert.equal(new Set(colours.map(String)).size, 1, `${species} ${view}`);
+                assert.ok(!colours.some(isFoliage), `${species} ${view}`);
             }
         }
     });
 
-    it('leave the leafed kinds as they were', () => {
+    it('have foliage at every leaf stage, sparser in the bud and the fall', () => {
+        const species = SEASONAL_SPECIES[0];
+        const foliage = (stage: number) => fills(generateTreeKindSprite(seasonalKind(species, stage), TreeView.DEG_0)).filter(isFoliage).length;
+        for (let stage = 1; stage < LEAF_STAGES; stage++) {
+            assert.ok(foliage(stage) > 0, `stage ${stage}`);
+        }
+        assert.ok(foliage(1) < foliage(4), 'bud sparser than full leaf');
+        assert.ok(foliage(9) < foliage(4), 'fall sparser than full leaf');
+    });
+
+    it('leave the full-leaf base kinds as they were', () => {
         assert.equal(generateTreeKindSprite(Species.MAPLE, TreeView.DEG_0), generateTreeSprite(Species.MAPLE, TreeView.DEG_0));
     });
 });

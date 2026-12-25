@@ -338,6 +338,7 @@ export class SnowField {
             this.stats.tables++;
             for (const [uniform, columns] of [
                 [SNOW_UNIFORMS.uSnowTable, reply.columns], [SNOW_UNIFORMS.uWinterTable, reply.winter],
+                [SNOW_UNIFORMS.uLeafStageTable, reply.leafStage],
             ] as const) {
                 uniform.value?.dispose();
                 uniform.value = tableTexture(columns);
