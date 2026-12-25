@@ -256,6 +256,16 @@ export function soloGesture(act: SoloAct, seed: number, t: number, seated: boole
     return m.done(seated);
 }
 
+/** `g` taken back to the clip's pose, but for `share` (0..1) of it: someone who walks swings their arms. */
+export function fade(g: CrewGesture, share: number): void {
+    g.bodyTurn *= share;
+    g.trunkYaw *= share;
+    g.trunkLean *= share;
+    g.headYaw *= share;
+    g.headPitch *= share;
+    for (const a of g.arms) a.share *= share;
+}
+
 /** `g` turned to look at someone at (x, z) by `share` (0..1): eyes and a nod for them, the hands left at what they do. */
 export function attend(g: CrewGesture, me: ActorPlace, x: number, z: number, share: number): void {
     if (share <= 0) return;

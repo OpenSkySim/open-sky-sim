@@ -3,6 +3,7 @@ import { KUZ_DECK_Y, TAKEOFF_POSITIONS } from './carrierDeckLayout';
 import { KUZ_HANGAR_FLOOR_Y } from './carrierParkedAircraft';
 import { ActorPlace, CrewGesture, SoloAct, attend, soloGesture, talkGesture } from './crewAct';
 import { CrewDressKind } from './crewDress';
+import { CrewRound } from './crewRound';
 import { CrewSpot } from './pilotCrew';
 import { PilotLook } from './pilotLook';
 
@@ -20,6 +21,10 @@ export interface CrewPost extends CrewSpot {
     look: PilotLook;
     /** What they do alone (crewAct.ts), if they are in no group. */
     solo?: SoloAct;
+    /** Where they walk to from here and back (crewRound.ts); they are in no group. */
+    round?: CrewRound;
+    /** What their habits go by, if not their place: for one who walks. */
+    habit?: number;
     /** Those they talk with, themselves among them, and what that group may point at. */
     group?: { members: readonly CrewPost[]; focus?: { x: number; z: number } };
 }
@@ -37,13 +42,21 @@ function alone(solo: SoloAct, p: CrewPost): CrewPost {
     return p;
 }
 
+/** This one, on their own, walks from here (at `solo`) by `way` to `to`, and back. */
+function walks(solo: SoloAct, p: CrewPost, way: CrewRound['way'], to: CrewRound['to'], stayS: CrewRound['stayS']): CrewPost {
+    p.round = { way, to, stayS };
+    p.habit = seedOf(p);
+    return alone(solo, p);
+}
+
+/** A place's own number, for its own habits. */
+const seedOf = (p: ActorPlace) => p.x * 1.7 + p.z * 0.31;
+
 /** What `post`'s holder does at time `t` (s), into `out`; someone at (visitor.x, visitor.z) is looked at by `share` (0..1). */
 export function crewGesture(post: CrewPost, t: number, out: CrewGesture, visitor?: { x: number; z: number }, share = 0): CrewGesture {
     const { group } = post;
-    // A place's own number, for its own habits.
-    const seed = (p: ActorPlace) => p.x * 1.7 + p.z * 0.31;
-    if (group) talkGesture(group.members, group.members.findIndex(m => m.x === post.x && m.z === post.z), seed(group.members[0]), t, out, group.focus);
-    else soloGesture(post.solo ?? 'watch', seed(post), t, post.seated === true, out);
+    if (group) talkGesture(group.members, group.members.findIndex(m => m.x === post.x && m.z === post.z), seedOf(group.members[0]), t, out, group.focus);
+    else soloGesture(post.solo ?? 'watch', post.habit ?? seedOf(post), t, post.seated === true, out);
     if (visitor) attend(out, post, visitor.x, visitor.z, share);
     return out;
 }
@@ -89,14 +102,22 @@ function post(room: string, y: number, dress: CrewDressKind, x: number, z: numbe
 const ULYANOVSK_POSTS = (): CrewPost[] => [
     // Hangar deck: at the bench and the table, along the shelves, on the engine, at the pumps' switchboard.
     alone('work', post('workshop', HANGAR_DECK_Y, 'sailor', 20.6, 6.25, FORWARD)),
-    alone('work', post('workshop', HANGAR_DECK_Y, 'sailor', 22.7, 10.3, FORWARD)),
+    // From the workshop's table to the stores.
+    walks('work', post('workshop', HANGAR_DECK_Y, 'sailor', 22.7, 10.3, FORWARD),
+        [[22.8, 13.0], [22.8, 15.45], [29.6, 15.45], [29.6, 13.0], [28.9, 10.9]], { x: 28.35, z: 9.3, heading: STARBOARD, solo: 'work' }, [24, 12]),
     alone('work', post('stores', HANGAR_DECK_Y, 'jumper', 27.25, 8.2, PORT)),
-    alone('work', post('engine_shop', HANGAR_DECK_Y, 'sailor', 23.85, 21.6, PORT)),
+    // Round the engine, to its other side.
+    walks('work', post('engine_shop', HANGAR_DECK_Y, 'sailor', 23.85, 21.6, PORT),
+        [[24.2, 20.3], [23.4, 18.9], [21.9, 19.0], [21.75, 20.6]], { x: 21.7, z: 22.2, heading: STARBOARD, solo: 'work' }, [21, 17]),
     alone('work', post('engine_shop', HANGAR_DECK_Y, 'sailor', 21.5, 25.75, AFT)),
     alone('work', post('pump_room', HANGAR_DECK_Y, 'jumper', 28.6, 26.1, AFT)),
     // Ready room deck: the flight gear's keeper, the cook at the counter, three at the tables, one at a cabin's desk.
-    alone('watch', post('gear', READY_ROOM_DECK_Y, 'sailor', 21.7, 29.9, STARBOARD)),
-    alone('work', post('mess', READY_ROOM_DECK_Y, 'cook', 24.9, 32.7, FORWARD)),
+    // To the officer in the cabins, by the long passage.
+    walks('watch', post('gear', READY_ROOM_DECK_Y, 'sailor', 21.7, 29.9, STARBOARD),
+        [[21.2, 29.0], [21.1, 28.4], [18.95, 28.4], [18.95, 43.6], [21.3, 43.6]], { x: 25.8, z: 43.4, heading: STARBOARD, solo: 'watch' }, [16, 10]),
+    // Round to the tables, and back to the counter.
+    walks('work', post('mess', READY_ROOM_DECK_Y, 'cook', 24.9, 32.7, FORWARD),
+        [[21.7, 32.7], [21.4, 33.6], [21.4, 35.8]], { x: 23.3, z: 36.1, heading: FORWARD, solo: 'work' }, [19, 7]),
     ...talking([
         post('mess', READY_ROOM_DECK_Y, 'jumper', 23.2, 33.475, AFT, true),
         post('mess', READY_ROOM_DECK_Y, 'jumper', 24.6, 35.125, FORWARD, true),
@@ -107,7 +128,9 @@ const ULYANOVSK_POSTS = (): CrewPost[] => [
     alone('console', post('flight_ops', GALLERY_DECK_Y, 'jumper', 20.5, 24.25, PORT, true)),
     alone('radio', post('flight_ops', GALLERY_DECK_Y, 'sailor', 20.5, 27.55, PORT, true)),
     alone('work', post('flight_ops', GALLERY_DECK_Y, 'officer', 23.5, 27.6, FORWARD)),
-    alone('work', post('flight_ops', GALLERY_DECK_Y, 'jumper', 22.4, 29.4, AFT)),
+    // From the board to the officer at the charts.
+    walks('work', post('flight_ops', GALLERY_DECK_Y, 'jumper', 22.4, 29.4, AFT),
+        [[24.9, 28.4], [25.4, 26.1], [27.5, 26.0], [27.8, 26.8], [30.0, 26.8]], { x: 30.4, z: 26.1, heading: 2.25, solo: 'watch' }, [18, 11]),
     // Off watch, across the bunk room's table.
     ...talking([
         post('bunk_room', GALLERY_DECK_Y, 'jumper', 21.975, 33.8, STARBOARD, true),
@@ -118,14 +141,17 @@ const ULYANOVSK_POSTS = (): CrewPost[] => [
         post('wardroom', GALLERY_DECK_Y, 'officer', 21.575, 41.8, STARBOARD, true),
         post('wardroom', GALLERY_DECK_Y, 'officer', 23.625, 43.2, PORT, true),
     ]),
-    alone('work', post('wardroom', GALLERY_DECK_Y, 'cook', 20.2, 45.2, PORT)),
+    walks('work', post('wardroom', GALLERY_DECK_Y, 'cook', 20.2, 45.2, PORT),
+        [[21.4, 45.5]], { x: 22.6, z: 45.1, heading: FORWARD, solo: 'work' }, [15, 9]),
     // At the chart table, and the weather's screens.
     alone('work', post('chart_room', GALLERY_DECK_Y, 'officer', 31.4, 25.2, STARBOARD)),
     alone('console', post('chart_room', GALLERY_DECK_Y, 'jumper', 30.75, 30.2, AFT, true)),
     // Two radio operators, and one at the racks.
     alone('console', post('radio_room', GALLERY_DECK_Y, 'jumper', 31.25, 40.35, FORWARD, true)),
     alone('radio', post('radio_room', GALLERY_DECK_Y, 'sailor', 31.25, 45.7, AFT, true)),
-    alone('work', post('radio_room', GALLERY_DECK_Y, 'jumper', 31.9, 43.0, STARBOARD)),
+    // With a signal for the officers in the wardroom.
+    walks('work', post('radio_room', GALLERY_DECK_Y, 'jumper', 31.9, 43.0, STARBOARD),
+        [[30.0, 43.0], [27.9, 43.0], [27.4, 42.5], [25.3, 42.5]], { x: 24.85, z: 42.9, heading: PORT, solo: 'watch' }, [22, 9]),
 ];
 
 export const SHIP_CREW_POSTS: readonly CrewPost[] = perCarrier<readonly CrewPost[]>({ kuznetsov: [], ulyanovsk: ULYANOVSK_POSTS() });
@@ -172,6 +198,10 @@ function deckPosts(): CrewPost[] {
             onDeck('overalls_dark', 20.4, 33, PORT + 0.7),
             onDeck('overalls', 20.9, 34.2, PORT - 0.7),
         ], { x: 0, z: 45 }),
+        // Between the take-off positions and the island, behind the aircraft at position 2.
+        walks('watch', onDeck('overalls', x + 0.2, z + 12, FORWARD), [[x + 0.2, z + 30]], { x: 18.6, z: -5.5, heading: AFT + 0.4, solo: 'watch' }, [12, 14]),
+        // Along the island.
+        walks('watch', onDeck('jacket_camo', 18.4, 4, PORT), [[18.0, 12]], { x: 18.0, z: 28, heading: PORT, solo: 'watch' }, [13, 11]),
     ];
 }
 
@@ -190,6 +220,9 @@ const hangarPosts = (): CrewPost[] => [
         inHangar('jacket_camo', 13.4, 34, PORT + 0.5),
         inHangar('overalls_dark', 13.0, 35.6, PORT - 0.7),
     ], { x: 5.3, z: 30 }),
+    // Along the hangar's two sides, past the Yak-44s.
+    walks('watch', inHangar('overalls', 13.7, 39.5, PORT), [], { x: 13.7, z: 63.5, heading: PORT, solo: 'work' }, [12, 15]),
+    walks('work', inHangar('overalls_dark', -3.4, 34, STARBOARD), [], { x: -3.4, z: 64.5, heading: STARBOARD, solo: 'watch' }, [16, 11]),
 ];
 
 /** The crew who work on the aircraft, on both carriers. */

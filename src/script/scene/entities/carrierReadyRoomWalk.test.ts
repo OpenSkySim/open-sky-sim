@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { itHasAircraftCrew } from './aircraftCrew.test-setup';
+import { itHasWalkingCrew } from './crewRound.test-setup';
 import { KUZ_PARKED_AIRCRAFT, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors } from './carrierParkedAircraft';
 import { CarrierWalkSurface } from './carrierWalkSurface';
 import { KUZ_LEVEL_QUAT } from './carrierLevel';
@@ -100,6 +101,7 @@ function follow(c: PilotWalkController, points: [number, number][], maxSeconds: 
     return i >= points.length;
 }
 
+describe('the crew who walk on the Kuznetsov', () => itHasWalkingCrew('assets/kuz.glb', 4));
 describe('the crew for the aircraft on the Kuznetsov', () => itHasAircraftCrew('assets/kuz.glb'));
 
 describe('carrier ready room walk (assets/kuz.glb)', () => {
