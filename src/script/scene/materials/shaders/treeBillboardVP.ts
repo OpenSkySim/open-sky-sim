@@ -5,7 +5,7 @@ import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX, TIGHT_DEPTH_VERTEX } from './l
 import { SNOW_OBJECT_PARS_VERTEX } from './snow';
 import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
 import { LEAF_STAGES } from '../../../snow/winter';
-import { SEASONAL_SPECIES, SEASON_TINTS, SPECIES_COUNT, TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT } from '../../vegetation/treeSprites';
+import { SEASONAL_SPECIES, SEASON_LEAF_RGB, SEASON_REF_LUMA, SPECIES_COUNT, TREE_VIEW_BAND_LIMITS_DEG, TREE_VIEW_COUNT } from '../../vegetation/treeSprites';
 
 /**
  * Trees closer together on screen than this many pixels are thinned out.
@@ -177,8 +177,8 @@ const TREE_SHADE = `
     vLeaf = adjustColour(vLeaf, uAdjTrees);
     // A seasonal tree's leaves take their stage's colour: the spring green, the autumn yellow and orange.
     if (tintStage >= 0.0) {
-      vec3 tint = ${SEASON_TINTS.map((t, i) => `tintStage < ${f(i + 0.5)} ? vec3(${t.map(f).join(', ')}) : `).join('')}vec3(1.0);
-      vLeaf *= tint;
+      vec3 seasonRGB = ${SEASON_LEAF_RGB.map((t, i) => `tintStage < ${f(i + 0.5)} ? vec3(${t.map(f).join(', ')}) : `).join('')}vec3(0.117, 0.389, 0.197);
+      vLeaf = seasonRGB * (leafLuma / ${f(SEASON_REF_LUMA)});
     }
 
     // Lit exactly the way the terrain is (same sun uniforms, same ambient and

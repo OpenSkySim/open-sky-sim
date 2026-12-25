@@ -102,22 +102,27 @@ export function seasonalKind(species: number, stage: number): number {
 }
 
 /**
- * Leaf colour of each stage, multiplied into the palette's forest green: a
- * fresh yellow-green as the leaves come, deep green in summer, then yellow,
- * orange and brown in the fall. Stage 0 is bare and takes no leaf colour.
+ * Leaf colour of each stage, as an absolute colour in the shader's leaf units.
+ * The shader scales it by the leaf's brightness relative to SEASON_REF_LUMA,
+ * so the colour is not a multiplier on the palette green: that green has no
+ * red to tint, and red and blue clamp to zero. Stage 0 is bare and unused.
+ * Spring: fresh intense green, then dark green. Fall: green-brown, brown, a
+ * lighter yellow-brown at the end.
  */
-export const SEASON_TINTS: readonly (readonly [number, number, number])[] = [
-    [1, 1, 1],
-    [1.5, 1.7, 1],
-    [1.3, 1.5, 0.9],
-    [1, 1.1, 0.85],
-    [0.7, 0.8, 0.8],
-    [1, 0.95, 0.65],
-    [1.5, 0.8, 0.5],
-    [1.4, 0.6, 0.4],
-    [1.6, 0.5, 0.4],
-    [2.4, 1.2, 0.5],
+export const SEASON_LEAF_RGB: readonly (readonly [number, number, number])[] = [
+    [0.117, 0.389, 0.197],
+    [0.35, 1.0, 0.1],
+    [0.22, 0.85, 0.08],
+    [0.14, 0.62, 0.1],
+    [0.12, 0.34, 0.08],
+    [0.36, 0.33, 0.08],
+    [0.5, 0.3, 0.08],
+    [0.55, 0.27, 0.08],
+    [0.5, 0.2, 0.07],
+    [0.75, 0.55, 0.14],
 ];
+/** Luma of the palette forest green the leaves are lit from (Rec. 601 weights). */
+export const SEASON_REF_LUMA = 0.285;
 /**
  * Share of the full crown's leaf clusters each stage keeps: the spring fills
  * in, and the autumn thins from October to the end of November.
