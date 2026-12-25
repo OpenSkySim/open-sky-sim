@@ -14,7 +14,7 @@ import { Palette, PaletteCategory } from '../../config/palettes/palette';
 import { ClipPose, LODHelper } from '../../render/helpers';
 import { Model, ModelManager } from '../models/models';
 import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableBodyGeometry } from './pilotBody';
-import { CROPPED_HAIR_COLOUR, CrewDress, croppedHair } from './crewDress';
+import { CROPPED_HAIR_COLOUR, CrewDress, croppedHair, croppedHead } from './crewDress';
 import { updateUniforms } from '../utils';
 import { DEFAULT_PILOT_LOOK, PILOT_LOOKS, PilotLook, suitTint } from './pilotLook';
 import { PILOT_CLIP_REST, PILOT_CLIP_SIT } from './pilotWalk';
@@ -74,18 +74,18 @@ export class PilotFigure {
             if (look.suit !== DEFAULT_PILOT_LOOK.suit) models.tintModel(model, PaletteCategory.VEHICLE_PILOT_SUIT, suitTint(look.suit));
             this.body?.setBuild(look.girth);
             if (skin && look.dress) {
-                this.dress = new CrewDress(look.dress, skin.mesh.geometry, skin.bind, c => models.clothMaterial(c), !look.capOff);
+                this.dress = new CrewDress(look.dress, skin.mesh.geometry, skin.bind, c => models.clothMaterial(c, !look.outdoors), !look.capOff);
                 for (const m of this.dress.meshes) {
                     m.onBeforeRender = updateUniforms;
                     skin.mesh.add(m);
                 }
             }
-            if (look.dress === 'sailor') {
+            if (croppedHead(look.dress)) {
                 for (const o of volumes) {
                     if (partBone(o) !== 'Hair') continue;
                     const hair = o as THREE.Mesh;
                     hair.geometry = croppedHair(hair.geometry);
-                    hair.material = models.clothMaterial(CROPPED_HAIR_COLOUR);
+                    hair.material = models.clothMaterial(CROPPED_HAIR_COLOUR, !look.outdoors);
                 }
             }
             this.helmetParts = volumes.filter(o => PILOT_HELMET_NODES.includes(partBone(o)));

@@ -16,6 +16,8 @@ export interface PilotLook {
     dress?: CrewDressKind;
     /** Without the dress's cap. */
     capOff?: boolean;
+    /** Seen by daylight, out on deck: the dress is lit by the sun, not the ship's lamps. */
+    outdoors?: boolean;
 }
 
 /** The figure as built: the pilot you start as. */

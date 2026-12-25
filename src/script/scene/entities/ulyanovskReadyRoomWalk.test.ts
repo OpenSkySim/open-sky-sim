@@ -18,6 +18,7 @@ import { READY_ROOM_SHIFT } from './carrierDeckLayout';
 import { READY_ROOM_CLOCK } from './carrierReadyRoomClock';
 import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, KUZ_CREW_SPOTS } from './pilotCrew';
 import { CREW_CLOTHES, SHIP_CREW_POSTS, crewPostInView } from './shipCrew';
+import { itHasAircraftCrew } from './aircraftCrew.test-setup';
 import { SUIT_COLOURS } from './pilotLook';
 import { KUZ_SEATS, sameSeat, seatStandSpot } from './pilotSeats';
 import { PilotWalkController } from './pilotWalkController';
@@ -289,6 +290,8 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
             assert.ok(follow(c, [[27.45, 30.0 + off], ...UP_TO_DECK], 120), `${off} m off: stuck at ${c.x.toFixed(2)}, ${c.z.toFixed(2)}`);
         }
     });
+
+    describe('the crew for the aircraft', () => itHasAircraftCrew(GLB));
 
     describe('the ship\'s company in the new rooms', () => {
         const rooms: Record<string, string> = {

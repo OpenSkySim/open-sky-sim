@@ -1,4 +1,6 @@
 import { perCarrier } from '../../state/activeCarrier';
+import { KUZ_DECK_Y, TAKEOFF_POSITIONS } from './carrierDeckLayout';
+import { KUZ_HANGAR_FLOOR_Y } from './carrierParkedAircraft';
 import { CrewDressKind } from './crewDress';
 import { CrewSpot } from './pilotCrew';
 import { PilotLook } from './pilotLook';
@@ -8,10 +10,11 @@ import { PilotLook } from './pilotLook';
  * dress (crewDress.ts) and not to be taken over by a click (pilotCrew.ts has the pilots).
  * They are in the Ulyanovsk's rooms round the ready room
  * (tools/ulyanovsk_decks.py), at the benches, consoles and tables there: keep
- * their places in step with that file's furniture.
+ * their places in step with that file's furniture. On both carriers, those who
+ * work on the aircraft are out on the flight deck and in the hangar.
  */
 export interface CrewPost extends CrewSpot {
-    /** The room they are in (ulyanovsk_decks.py SPACES). */
+    /** The room they are in (ulyanovsk_decks.py SPACES), or 'deck' or 'hangar'. */
     room: string;
     look: PilotLook;
 }
@@ -23,6 +26,13 @@ export const CREW_CLOTHES: Record<CrewDressKind, string> = {
     officer: '#1d2536',
     /** Cook and steward: white. */
     cook: '#cfcdc4',
+    /** Those who work on the aircraft: dark blue overalls, or charcoal. */
+    overalls: '#1f2e50',
+    overalls_dark: '#33353a',
+    overalls_helmet: '#1f2e50',
+    /** The trousers under the thick jacket. */
+    jacket: '#1b1f29',
+    jacket_camo: '#4d5a37',
 };
 
 const HANGAR_DECK_Y = 4.5;
@@ -83,11 +93,76 @@ const ULYANOVSK_POSTS = (): CrewPost[] => [
 
 export const SHIP_CREW_POSTS: readonly CrewPost[] = perCarrier<readonly CrewPost[]>({ kuznetsov: [], ulyanovsk: ULYANOVSK_POSTS() });
 
+/** Out on the flight deck, dressed for the wind: hats on, in daylight. */
+function onDeck(dress: CrewDressKind, x: number, z: number, heading: number): CrewPost {
+    const p = post('deck', KUZ_DECK_Y, dress, x, z, heading);
+    return { ...p, look: { ...p.look, capOff: false, outdoors: true } };
+}
+
+const inHangar = (dress: CrewDressKind, x: number, z: number, heading: number) => post('hangar', KUZ_HANGAR_FLOOR_Y, dress, x, z, heading);
+
+/**
+ * On the flight deck between the first two take-off positions, off both
+ * lanes, and along the island, off the landing area.
+ */
+function deckPosts(): CrewPost[] {
+    const [one, two] = [TAKEOFF_POSITIONS[0].start, TAKEOFF_POSITIONS[1].start];
+    const x = (one.x + two.x) / 2, z = one.z;
+    return [
+        // Seeing the aircraft at position 1 off.
+        onDeck('overalls_helmet', x - 1.6, z - 4.6, PORT),
+        onDeck('jacket_camo', x - 0.4, z - 5.8, PORT + 0.3),
+        onDeck('jacket', x - 0.3, z - 3.2, PORT - 0.4),
+        // One for position 2, and two talking behind.
+        onDeck('overalls_helmet', x + 1.7, z + 2.5, STARBOARD),
+        onDeck('jacket', x - 0.8, z + 8, STARBOARD + 0.3),
+        onDeck('jacket_camo', x + 0.5, z + 7.6, PORT + 0.3),
+        // By the island.
+        onDeck('jacket', 20, -2, 0.9),
+        onDeck('jacket_camo', 21.2, -1.1, PORT - 0.6),
+        onDeck('overalls_dark', 19.8, -0.2, 2.2),
+        onDeck('overalls', 19.6, 22, AFT + 0.5),
+        onDeck('overalls_dark', 20.2, 23.3, FORWARD + 0.5),
+        onDeck('overalls_dark', 20.4, 33, PORT),
+        onDeck('overalls', 20.9, 34.2, PORT - 0.3),
+    ];
+}
+
+/** In the hangar, round the helicopters' noses and the forward Yak-44 (KUZ_PARKED_AIRCRAFT). */
+const hangarPosts = (): CrewPost[] => [
+    inHangar('jacket_camo', -5.6, 69.3, AFT - 0.2),
+    inHangar('jacket_camo', -3.2, 69.8, AFT - 0.5),
+    inHangar('overalls', -2.0, 69.0, PORT + 0.4),
+    ...perCarrier({
+        kuznetsov: [inHangar('jacket_camo', 13.9, 69.2, AFT + 0.4), inHangar('jacket_camo', 15.6, 69.6, AFT - 0.2)],
+        ulyanovsk: [inHangar('jacket_camo', 10.4, 91.2, AFT + 0.4), inHangar('jacket_camo', 12.3, 91.6, AFT - 0.2)],
+    }),
+    inHangar('jacket_camo', 13.4, 34, PORT),
+    inHangar('overalls_dark', 13.0, 35.6, PORT - 0.5),
+];
+
+/** The crew who work on the aircraft, on both carriers. */
+export const AIRCRAFT_CREW_POSTS: readonly CrewPost[] = [...deckPosts(), ...hangarPosts()];
+/** Everyone aboard who is no pilot. */
+export const ALL_CREW_POSTS: readonly CrewPost[] = [...SHIP_CREW_POSTS, ...AIRCRAFT_CREW_POSTS];
+
+/** Those on the flight deck are shown this near (m), from the deck or the air. */
+const DECK_SHOWN_WITHIN_M = 150;
+/** Feet above this are up on the flight deck or over it, as far as seeing those on it goes. */
+const ABOVE_DECK_Y = KUZ_DECK_Y - 1;
+/** In the hangar: this far along it, and from this far above its floor (a camera behind an aircraft there). */
+const HANGAR_SHOWN_WITHIN_M = 90;
+const HANGAR_SHOWN_ABOVE_M = 3.2;
+
 /** The crew are shown on the deck the viewer is on (its floor this near the viewer's feet, m), this near along it. */
 const SAME_DECK_M = 1.9;
 const SHOWN_WITHIN_M = 32;
 
 /** Whether the one at `post` can be in view of someone whose feet (or eye less a figure's height) are at (x, y, z), carrier-local. */
-export function crewPostInView(post: CrewSpot, x: number, y: number, z: number): boolean {
+export function crewPostInView(post: CrewPost, x: number, y: number, z: number): boolean {
+    if (post.room === 'deck') return y > ABOVE_DECK_Y && Math.hypot(post.x - x, post.y - y, post.z - z) < DECK_SHOWN_WITHIN_M;
+    if (post.room === 'hangar') {
+        return y > post.y - SAME_DECK_M && y < post.y + HANGAR_SHOWN_ABOVE_M && Math.hypot(post.x - x, post.z - z) < HANGAR_SHOWN_WITHIN_M;
+    }
     return Math.abs(post.y - y) < SAME_DECK_M && Math.hypot(post.x - x, post.z - z) < SHOWN_WITHIN_M;
 }

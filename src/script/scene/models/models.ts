@@ -549,18 +549,20 @@ export class ModelManager {
 
     private xray: THREE.Material | undefined;
 
-    /** Cloth of `colour` ('#rrggbb') under the ship's lamps: the dress of a crew that is only ever below decks. One per colour, shared. */
-    clothMaterial(colour: string): THREE.Material {
-        let m = this.cloth.get(colour);
+    /** Cloth of `colour` ('#rrggbb'), the crew's dress: under the ship's lamps (`lamps`) or in the sun out on deck. One per colour and light, shared. */
+    clothMaterial(colour: string, lamps = true): THREE.Material {
+        const key = lamps ? colour : `sun ${colour}`;
+        let m = this.cloth.get(key);
         if (!m) {
-            m = this.materials.lampLit(this.materials.build({
+            const sun = this.materials.build({
                 type: SceneMaterialPrimitiveType.MESH,
                 category: PaletteCategory.VEHICLE_PILOT_SUIT,
                 rawColor: colour,
                 shaded: true,
                 depthWrite: true,
-            }));
-            this.cloth.set(colour, m);
+            });
+            m = lamps ? this.materials.lampLit(sun) : sun;
+            this.cloth.set(key, m);
         }
         return m;
     }

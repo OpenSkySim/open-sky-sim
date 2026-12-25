@@ -96,7 +96,7 @@ import { ExteriorDataEntity } from '../scene/entities/overlay/exteriorData';
 import { HUDEntity } from '../scene/entities/overlay/hud';
 import { PerfHudEntity } from '../scene/entities/overlay/perfHud';
 import { PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
-import { CrewPost, SHIP_CREW_POSTS, crewPostInView } from '../scene/entities/shipCrew';
+import { ALL_CREW_POSTS, CrewPost, crewPostInView } from '../scene/entities/shipCrew';
 import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, CREW_PICK_HEIGHT_M, CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
 import { pilotLook } from '../scene/entities/pilotLook';
 import { KUZ_SEATS, SEAT_PICK_HEIGHT_M, nearestSeat, sameSeat, seatStandSpot } from '../scene/entities/pilotSeats';
@@ -721,6 +721,8 @@ const MACHINE_PICK_CLEAR_M = 0.15;
 const SEATED_PILOT_PICK_RADIUS_M = 0.6;
 /** The pilots aboard are drawn (and posed) only this near the camera (m). */
 const CREW_SHOWN_WITHIN_M = 250;
+/** The ship's company farther from the camera than this (m) hold still. */
+const CREW_STILL_BEYOND_M = 40;
 /** The fuselage's half-width as a share of the airframe's length, and its bounds (m): the box the pilot walks round. */
 const ON_FOOT_FUSELAGE_HALF_WIDTH_SHARE = 0.075;
 const ON_FOOT_FUSELAGE_HALF_WIDTH_MIN_M = 0.8;
@@ -1155,8 +1157,8 @@ export class Game {
      * (KUZ_CREW_SPOTS, carrier-local): a click on one takes it over.
      */
     private crew: { walker: PilotWalkerEntity; spot: CrewSpot }[] = [];
-    /** The ship's company at their posts (SHIP_CREW_POSTS), each figure made when first in view; no click takes them over. */
-    private readonly shipCrew: { walker?: PilotWalkerEntity; post: CrewPost }[] = SHIP_CREW_POSTS.map(post => ({ post }));
+    /** The ship's company at their posts (ALL_CREW_POSTS), each figure made when first in view; no click takes them over. */
+    private readonly shipCrew: { walker?: PilotWalkerEntity; post: CrewPost }[] = ALL_CREW_POSTS.map(post => ({ post: { ...post } }));
     /** Where the left button went down on the view (page px), for a click that is not a drag. */
     private pilotClickDown: { x: number; y: number } | undefined;
     private readonly pilotPickRaycaster = new THREE.Raycaster();
@@ -9073,11 +9075,15 @@ export class Game {
         this.syncShipCrew(camera);
     }
 
-    /** The ship's company in the rooms of the deck the pilot on foot is on (or the camera, with nobody on foot), moving with the ship. */
+    /**
+     * The ship's company, moving with the ship: those in the rooms and the hangar
+     * on the level of the pilot on foot (or the camera, with nobody on foot), and
+     * those on the flight deck from anywhere near it.
+     */
     private syncShipCrew(camera: THREE.Vector3): void {
         if (this.shipCrew.length === 0) return;
         const frame = this.carrierWalkFrame;
-        const at = this._crewV;
+        const at = this._shipCrewAt;
         if (this.onFoot?.frame.onCarrier) {
             const c = this.onFoot.controller;
             at.set(c.x, c.y, c.z);
@@ -9087,7 +9093,8 @@ export class Game {
         }
         for (const member of this.shipCrew) {
             const { post } = member;
-            const shown = kuzIndoors(at.x, at.y, at.z) && crewPostInView(post, at.x, at.y, at.z);
+            const outside = post.room === 'deck';
+            const shown = (outside || kuzIndoors(at.x, at.y, at.z)) && crewPostInView(post, at.x, at.y, at.z);
             if (!shown) {
                 if (member.walker) member.walker.enabled = false;
                 continue;
@@ -9098,8 +9105,11 @@ export class Game {
                 made.upright = true;
                 made.settle();
                 made.xray = false;
-                made.indoors = true;
-                made.lampShare = 1;
+                made.indoors = !outside;
+                made.lampShare = outside ? 0 : 1;
+                // The flight deck is not all one height.
+                const floor = outside ? this.carrierWalk?.floorAt(post.x, post.z, post.y + 0.5) : undefined;
+                if (floor !== undefined && Number.isFinite(floor)) post.y = floor;
                 this.scene.add(made);
                 member.walker = made;
             }
@@ -9107,6 +9117,7 @@ export class Game {
             frame.toWorld(this._frameV.set(post.x, post.y, post.z), walker.position);
             frame.toWorld(this._frameV.set(0, 0, 0), walker.floorOrigin);
             walker.heading = post.heading + frame.yaw();
+            walker.still = walker.position.distanceTo(camera) > CREW_STILL_BEYOND_M;
             walker.enabled = true;
         }
     }
@@ -9273,6 +9284,7 @@ export class Game {
     }
 
     private readonly _crewV = new THREE.Vector3();
+    private readonly _shipCrewAt = new THREE.Vector3();
     private readonly _crewW = new THREE.Vector3();
 
     private endOnFoot(): void {
@@ -9350,7 +9362,7 @@ export class Game {
         if (onFoot.frame.onCarrier) {
             this.parkedAircraft?.footprints(onFoot.obstacles);
             // The other pilots and the ship's company, on your level: walked round, not through.
-            for (const spot of [...this.crew.map(m => m.spot), ...SHIP_CREW_POSTS]) {
+            for (const spot of [...this.crew.map(m => m.spot), ...ALL_CREW_POSTS]) {
                 if (Math.abs(spot.y - onFoot.controller.y) > 1) continue;
                 onFoot.obstacles.push({ x: spot.x, z: spot.z, heading: spot.heading, halfWidth: CREW_HALF_WIDTH_M, halfLength: CREW_HALF_DEPTH_M });
             }

@@ -4,7 +4,9 @@
  * neck over the striped undershirt, with its yellow name tapes, the flag on
  * the left sleeve and the soft peaked cap; an officer's white
  * collar and tie, buttons, shoulder boards, sleeve rings and peaked cap; a
- * cook's white cap over the striped undershirt.
+ * cook's white cap over the striped undershirt. The men who work on the
+ * aircraft wear dark blue or charcoal overalls, a thick dark jacket over dark or
+ * camouflage trousers.
  *
  * Each piece is laid out by eye along the standing (bind) figure and dropped
  * onto the nearest face of its suit, and stays pinned to that face: so it bends
@@ -14,7 +16,12 @@
 import * as THREE from 'three';
 import { PILOT_BONES } from './pilotBody';
 
-export type CrewDressKind = 'sailor' | 'officer' | 'cook';
+export type CrewDressKind = 'sailor' | 'officer' | 'cook' | 'overalls' | 'overalls_dark' | 'overalls_helmet' | 'jacket' | 'jacket_camo';
+
+/** Who has their hair cropped short, rather than a pilot's. */
+export function croppedHead(kind: CrewDressKind | undefined): boolean {
+    return kind !== undefined && kind !== 'officer' && kind !== 'cook';
+}
 
 /** The dress's own colours, as they look at noon; the suit under it takes its wearer's (PilotLook.suit). */
 const COLOURS = {
@@ -28,6 +35,18 @@ const COLOURS = {
     navy: '#1d2536',
     gold: '#c19a3c',
     red: '#b3231f',
+    /** The overalls' seams, pockets and collar. */
+    seam: '#18233d',
+    seamDark: '#1f2124',
+    /** The thick jacket, its collar and trim. */
+    coat: '#20242d',
+    fur: '#12141a',
+    knit: '#191b21',
+    helmet: '#c9cac6',
+    /** Camouflage, on green (shipCrew.ts CREW_CLOTHES). */
+    camoDark: '#262e1d',
+    camoBrown: '#4a3b28',
+    camoLight: '#7d8058',
 };
 type Colour = keyof typeof COLOURS;
 type P3 = readonly [number, number, number];
@@ -115,6 +134,23 @@ class SuitSurface {
         return s;
     }
 
+    /** The suit's faces (their first corners' indices). */
+    faces(): number[] {
+        return Array.from({ length: this.body.getAttribute('position').count / 3 }, (_, i) => i * 3);
+    }
+
+    /** Whether `on`'s bones move most of face `f`. */
+    mostly(f: number, on: readonly string[]): boolean {
+        return this.share(f, on) >= 1.5;
+    }
+
+    /** The point `bary` of face `f`, `out` m off it. */
+    pin(f: number, bary: THREE.Vector3, out: number): Corner {
+        const corner: Corner = { p: new THREE.Vector3(), face: f, bary: bary.clone(), out };
+        this.normals.place(this.body, corner, corner.p);
+        return corner;
+    }
+
     /** The spot of the suit nearest `at`, `out` m off it; only on faces moved mostly by `on`'s bones. */
     drop(at: P3, out: number, on: readonly string[]): Corner {
         const seed = new THREE.Vector3(...at), pos = this.body.getAttribute('position');
@@ -134,6 +170,8 @@ class SuitSurface {
 
 const TRUNK = ['Pelvis', 'Torso', 'Head', 'UpperArmL', 'UpperArmR'];
 const WAIST = ['Pelvis', 'Torso'];
+const ARMS = ['UpperArmL', 'UpperArmR', 'ForearmL', 'ForearmR'];
+const FACE_CORNERS = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 
 /** Collects faces by colour. */
 class Tailor {
@@ -163,6 +201,11 @@ class Tailor {
                 this.face(colours(r), q[0], q[2], q[3], out);
             }
         }
+    }
+
+    /** The suit's spot nearest `p`, `out` m off it. */
+    onSuit(p: THREE.Vector3, out: number): Corner {
+        return this.suit.drop([p.x, p.y, p.z], out, TRUNK);
     }
 
     /** A patch over the suit: `at(u, v)` for u, v in 0..1, dropped onto it. */
@@ -208,6 +251,72 @@ class Tailor {
     capPlate(colour: Colour, points: readonly P3[], outward: THREE.Vector3): void {
         const c = points.map(p => this.cap(...p));
         for (let i = 1; i + 1 < c.length; i++) this.face(colour, c[0], c[i], c[i + 1], outward);
+    }
+
+    /**
+     * A garment as thick as `thick` says over the arms and the trunk, from
+     * `hem` (its height) up to `neck`: the suit's own faces, cut off level
+     * there and stood off the suit, closed in at the edges.
+     */
+    shell(colour: Colour, hem: number, neck: number, thick: (p: THREE.Vector3) => number): void {
+        const { suit } = this;
+        const key = (p: THREE.Vector3) => p.toArray().map(v => Math.round(v * 2e3)).join();
+        const edges = new Map<string, { n: number; a: [Corner, Corner]; b: [Corner, Corner] }>();
+        for (const f of suit.faces()) {
+            let poly = FACE_CORNERS.map(b => suit.pin(f, b, 0));
+            // Level cuts: what is over the hem (the arms hang below it whole), and under the neck.
+            for (const [level, side] of [[hem, 1], [neck, -1]]) {
+                if (side > 0 && suit.mostly(f, ARMS)) continue;
+                const next: Corner[] = [];
+                poly.forEach((a, i) => {
+                    const b = poly[(i + 1) % poly.length];
+                    const da = (a.p.y - level) * side, db = (b.p.y - level) * side;
+                    if (da >= 0) next.push(a);
+                    if ((da > 0 && db < 0) || (da < 0 && db > 0)) next.push(suit.pin(f, a.bary.clone().lerp(b.bary, da / (da - db)), 0));
+                });
+                poly = next;
+            }
+            if (poly.length < 3) continue;
+            const outer = poly.map(c => suit.pin(f, c.bary, thick(c.p)));
+            const inner = poly.map(c => suit.pin(f, c.bary, 0.002));
+            const outward = new THREE.Vector3().subVectors(poly[1].p, poly[0].p).cross(new THREE.Vector3().subVectors(poly[2].p, poly[0].p));
+            for (let i = 1; i + 1 < outer.length; i++) this.face(colour, outer[0], outer[i], outer[i + 1], outward);
+            poly.forEach((a, i) => {
+                const j = (i + 1) % poly.length, k = [key(a.p), key(poly[j].p)];
+                if (k[0] === k[1]) return;
+                const e = edges.get(k.sort().join('|'));
+                if (e) e.n++;
+                else edges.set(k.join('|'), { n: 1, a: [inner[i], outer[i]], b: [inner[j], outer[j]] });
+            });
+        }
+        // An edge of one face only is the garment's: closed in to the suit, seen from either side.
+        for (const { n, a, b } of edges.values()) {
+            if (n > 1) continue;
+            for (const side of [UP, DOWN]) {
+                this.face(colour, a[0], b[0], b[1], side);
+                this.face(colour, a[0], b[1], a[1], side);
+            }
+        }
+    }
+
+    /** Blotches over the suit below `top`, by `colours` at a spot (undefined: the cloth itself); each face in `n` by `n` bits. */
+    blotches(top: number, n: number, colours: (p: THREE.Vector3) => Colour | undefined): void {
+        const { suit } = this, mid = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), outward = new THREE.Vector3();
+        for (const f of suit.faces()) {
+            const whole = FACE_CORNERS.map(c => suit.pin(f, c, 0));
+            if (whole.every(c => c.p.y > top)) continue;
+            outward.crossVectors(a.subVectors(whole[1].p, whole[0].p), b.subVectors(whole[2].p, whole[0].p));
+            const at = (i: number, j: number) => suit.pin(f, new THREE.Vector3(1 - (i + j) / n, i / n, j / n), 0.003);
+            for (let i = 0; i < n; i++) for (let j = 0; i + j < n; j++) {
+                const bits = [[at(i, j), at(i + 1, j), at(i, j + 1)]];
+                if (i + j < n - 1) bits.push([at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+                for (const t of bits) {
+                    mid.copy(t[0].p).add(t[1].p).add(t[2].p).divideScalar(3);
+                    const colour = mid.y < top + 0.03 ? colours(mid) : undefined;
+                    if (colour) this.face(colour, t[0], t[1], t[2], outward);
+                }
+            }
+        }
     }
 
     done(): DressCut {
@@ -349,7 +458,99 @@ function cook(t: Tailor): void {
     t.capRings([[0.094, 0.114, 0.165, 0], [0.095, 0.115, 0.215, 0], [0.112, 0.13, 0.25, 0], [0.105, 0.122, 0.3, 0]], () => 'white', 'white');
 }
 
-const CUTS: Record<CrewDressKind, (t: Tailor) => void> = { sailor, officer, cook };
+/** Woodland blotches: dark, brown and light on the green, a hand or two across. */
+function camouflage(p: THREE.Vector3): Colour | undefined {
+    const wave = (a: number, b: number, c: number, s: number) =>
+        Math.sin(p.x * a + p.y * b + s) + Math.sin(p.y * a * 0.8 - p.z * c + s * 2.1) + Math.sin(p.z * b + p.x * c * 1.3 - p.y * 9 + s * 0.7);
+    if (wave(31, 24, 27, 0.4) > 0.75) return 'camoDark';
+    if (wave(26, 33, 30, 2.9) > 1.0) return 'camoBrown';
+    if (wave(35, 28, 24, 5.1) > 1.25) return 'camoLight';
+    return undefined;
+}
+
+/** A turned-down collar in `colour`, `out` m off the suit. */
+function collar(t: Tailor, colour: Colour, out: number): void {
+    for (const side of [1, -1]) {
+        t.bands(side > 0 ? COLLAR_IN : mirror(COLLAR_IN), side > 0 ? COLLAR_OUT : mirror(COLLAR_OUT), [0, 0.5, 1], () => colour, out);
+    }
+}
+
+/** A knitted hat, turned up at the edge. */
+function knitHat(t: Tailor): void {
+    t.capRings([[0.1, 0.12, 0.13, 0.012], [0.101, 0.121, 0.175, 0.012], [0.096, 0.116, 0.178, 0.012], [0.09, 0.108, 0.235, 0], [0.055, 0.066, 0.272, 0]],
+        gap => (gap === 0 ? 'fur' : 'knit'), 'knit');
+}
+
+/** A soft cap with a peak. */
+function softCap(t: Tailor, colour: Colour): void {
+    t.capRings([[0.093, 0.113, 0.16, 0], [0.098, 0.117, 0.19, 0.003], [0.096, 0.113, 0.228, 0.01], [0.074, 0.088, 0.262, 0.008]], () => colour, colour);
+    peak(t, colour, 0.068, 0.166, 0.018);
+}
+
+/** Overalls: zipped up, pockets on the chest and thighs, a belt, all in `seam`. */
+function overalls(t: Tailor, seam: Colour): void {
+    shirt(t, striped, 1.4);
+    collar(t, seam, 0.013);
+    t.patch(seam, 1, 10, 0.006, (u, v) => [(u - 0.5) * 0.014, 0.9 + 0.49 * v, 0.13]);
+    t.patch(seam, 20, 1, 0.009, (u, v) => {
+        const a = u * Math.PI * 2;
+        return [0.18 * Math.sin(a), 1.0 + 0.035 * v, 0.14 * Math.cos(a)];
+    }, WAIST);
+    for (const x of [-0.07, 0.07]) t.patch(seam, 3, 2, 0.007, (u, v) => [x + (u - 0.5) * 0.07, 1.25 + 0.07 * v, 0.11]);
+    for (const side of [1, -1]) {
+        t.patch(seam, 2, 3, 0.008, (u, v) => [side * 0.2, 0.6 + 0.13 * v, -0.04 + 0.09 * u], [side > 0 ? 'ThighL' : 'ThighR'],
+            () => new THREE.Vector3(side, 0, 0));
+    }
+}
+
+/** The deck's white helmet with its ear cups. */
+function deckHelmet(t: Tailor): void {
+    t.capRings([[0.102, 0.122, 0.135, 0.012], [0.106, 0.126, 0.18, 0.01], [0.1, 0.12, 0.235, 0.004], [0.068, 0.082, 0.277, 0]], () => 'helmet', 'helmet');
+    for (const side of [1, -1]) {
+        const ring = (r: number, x: number) => Array.from({ length: 9 }, (_, i) =>
+            t.cap(side * x, 0.105 + r * Math.cos(i * Math.PI / 4), -0.002 + r * 0.8 * Math.sin(i * Math.PI / 4)));
+        const middle = t.cap(0, 0.105, 0).p, away = new THREE.Vector3(side, 0, 0);
+        t.rows([ring(0.046, 0.085), ring(0.046, 0.115), ring(0.034, 0.124)], () => 'black', at => at.clone().sub(middle).setX(0).addScaledVector(away, 0.01));
+        t.rows([ring(0.034, 0.124), ring(0.0001, 0.125)], () => 'black', () => away);
+    }
+}
+
+/** How thick the jacket is at `p`: padded over the trunk, less down the arms and up to the neck. */
+function padding(p: THREE.Vector3): number {
+    const arm = THREE.MathUtils.smoothstep(Math.abs(p.x), 0.16, 0.22);
+    const trunk = 0.034 - 0.016 * THREE.MathUtils.smoothstep(p.y, 1.4, 1.5);
+    return trunk + (0.014 + 0.008 * THREE.MathUtils.smoothstep(p.y, 0.9, 1.3) - trunk) * arm;
+}
+
+/** The thick dark jacket: a fur collar, a zip, two slanted pockets and a knitted hem. */
+function jacket(t: Tailor): void {
+    t.shell('coat', 0.88, 1.5, padding);
+    // The collar stands round the neck, over the jacket's edge.
+    const ring = (y: number, rx: number, rz: number, out: number) => Array.from({ length: 15 }, (_, i) => {
+        const a = (i % 14) / 14 * Math.PI * 2;
+        const c = t.cap(rx * Math.sin(a), y - SKULL[1], rz * Math.cos(a) - 0.045);
+        return t.onSuit(c.p, out);
+    });
+    t.rows([ring(1.45, 0.11, 0.11, 0.028), ring(1.485, 0.095, 0.095, 0.036), ring(1.53, 0.08, 0.08, 0.034), ring(1.535, 0.07, 0.07, 0.008)],
+        () => 'fur', at => at.clone().sub(new THREE.Vector3(0, 1.46, -0.01)));
+    t.patch('fur', 1, 10, 0.038, (u, v) => [(u - 0.5) * 0.016, 0.89 + 0.55 * v, 0.13]);
+    t.patch('fur', 20, 1, 0.037, (u, v) => {
+        const a = u * Math.PI * 2;
+        return [0.18 * Math.sin(a), 0.885 + 0.045 * v, 0.14 * Math.cos(a)];
+    }, [...WAIST, 'ThighL', 'ThighR']);
+    for (const side of [1, -1]) {
+        t.patch('fur', 1, 3, 0.039, (u, v) => [side * (0.085 + 0.02 * u + 0.03 * (1 - v)), 1.0 + 0.11 * v, 0.12]);
+    }
+}
+
+const CUTS: Record<CrewDressKind, (t: Tailor) => void> = {
+    sailor, officer, cook,
+    overalls: t => { overalls(t, 'seam'); knitHat(t); },
+    overalls_dark: t => { overalls(t, 'seamDark'); knitHat(t); },
+    overalls_helmet: t => { overalls(t, 'seam'); deckHelmet(t); },
+    jacket: t => { jacket(t); knitHat(t); },
+    jacket_camo: t => { t.blotches(0.9, 4, camouflage); jacket(t); softCap(t, 'knit'); },
+};
 const cut = new Map<CrewDressKind, DressCut>();
 
 /** The dress as cut to the suit `body` (skinnableBodyGeometry, still in its bind pose); the same for every figure. */

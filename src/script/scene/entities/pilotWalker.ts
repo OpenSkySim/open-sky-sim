@@ -163,6 +163,9 @@ export class PilotWalkerEntity implements Entity {
     seated = false;
     /** Seated, sits up, hands on the thighs, looking down at a desk or table, where a pilot leans back in a chair. */
     upright = false;
+    /** Keeps the pose it has (one far off, whose breathing nobody sees), saving the work of bending the suit. */
+    still = false;
+    private posed = false;
     /** Where in the Idle clip a figure found standing starts (0..1), so that no two breathe in step. */
     private idleFrom = 0;
     private _seatedShare = 0;
@@ -251,6 +254,7 @@ export class PilotWalkerEntity implements Entity {
         if (this.figure) this.figure.lampShare = 0;
         this.figure = figure;
         this.lod = lod;
+        this.posed = false;
         figure.helmet = this._helmet;
         figure.lampShare = this._lampShare;
         // Every figure has the same clips: the gait (its phase) carries on across a change.
@@ -304,7 +308,8 @@ export class PilotWalkerEntity implements Entity {
 
     update(delta: number): void {
         this.drawPosition.copy(this.position);
-        if (this.lod && this.gait) {
+        if (this.lod && this.gait && !(this.still && this.posed)) {
+            this.posed = true;
             const stair = stairShare(this.grade);
             // The clips are the figure's own size: a shorter pilot takes more of its steps to cover the ground.
             const size = this._look.height;
