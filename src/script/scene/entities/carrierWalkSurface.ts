@@ -54,7 +54,12 @@ interface WallTri {
     a: [number, number, number];
     e1: [number, number, number];
     e2: [number, number, number];
+    /** Its box, a hair over: a segment that misses it misses the face. */
+    x0: number; x1: number; y0: number; y1: number; z0: number; z1: number;
 }
+
+/** How far past a wall face a hit may lie (EPS of its edges) and more (m). */
+const WALL_BOX_PAD_M = 1e-3;
 
 /** Where a moving part is now, from where its triangles were baked (m, carrier-local). */
 export interface WalkPartOffset {
@@ -73,6 +78,11 @@ export class CarrierWalkSurface {
     private wallStamp: Uint32Array = new Uint32Array(0);
     private floorStamp: Uint32Array = new Uint32Array(0);
     private stamp = 0;
+    /** The plan its faces lie in. */
+    private minX = Infinity;
+    private maxX = -Infinity;
+    private minZ = Infinity;
+    private maxZ = -Infinity;
 
     /** `triangles`: carrier-local soup, 9 floats per triangle. */
     constructor(triangles: ArrayLike<number>) {
@@ -98,8 +108,17 @@ export class CarrierWalkSurface {
                 });
             } else {
                 this.addToCells(this.wallCells, this.walls.length, minX, maxX, minZ, maxZ);
-                this.walls.push({ a: [ax, ay, az], e1: [ux, uy, uz], e2: [vx, vy, vz] });
+                const pad = WALL_BOX_PAD_M;
+                this.walls.push({
+                    a: [ax, ay, az], e1: [ux, uy, uz], e2: [vx, vy, vz],
+                    x0: minX - pad, x1: maxX + pad, z0: minZ - pad, z1: maxZ + pad,
+                    y0: Math.min(ay, by, cy) - pad, y1: Math.max(ay, by, cy) + pad,
+                });
             }
+            this.minX = Math.min(this.minX, minX);
+            this.maxX = Math.max(this.maxX, maxX);
+            this.minZ = Math.min(this.minZ, minZ);
+            this.maxZ = Math.max(this.maxZ, maxZ);
         }
         this.wallStamp = new Uint32Array(this.walls.length);
         this.floorStamp = new Uint32Array(this.floors.length);
@@ -196,6 +215,21 @@ export class CarrierWalkSurface {
         return best;
     }
 
+    /** Whether there is any flat face over (x, z) above `y`: ceilingAbove is finite. */
+    isCovered(x: number, z: number, y: number): boolean {
+        const cell = this.floorCells.get(cellKey(Math.floor(x / CELL_M), Math.floor(z / CELL_M)));
+        if (cell) {
+            for (const i of cell) {
+                const t = this.floors[i];
+                if (t.pa * x + t.pb * z + t.pc > y && insideFloor(t, x, z)) return true;
+            }
+        }
+        for (const { surface, offset: o } of this.parts) {
+            if (surface.isCovered(x - o.x, z - o.z, y - o.y)) return true;
+        }
+        return false;
+    }
+
     private ownCeilingAbove(x: number, z: number, y: number): number {
         const cell = this.floorCells.get(cellKey(Math.floor(x / CELL_M), Math.floor(z / CELL_M)));
         if (!cell) return Infinity;
@@ -235,6 +269,11 @@ export class CarrierWalkSurface {
      * the camera, which must see past none of them.
      */
     clearShare(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
+        // Wholly to one side of all of it (a lift, a door, for most rooms).
+        if (this.parts.length === 0 && (Math.max(x0, x1) < this.minX - WALL_BOX_PAD_M || Math.min(x0, x1) > this.maxX + WALL_BOX_PAD_M
+            || Math.max(z0, z1) < this.minZ - WALL_BOX_PAD_M || Math.min(z0, z1) > this.maxZ + WALL_BOX_PAD_M)) {
+            return 1;
+        }
         let share = Math.min(this.segmentWall(x0, y0, z0, x1, y1, z1), this.segmentFloor(x0, y0, z0, x1, y1, z1));
         for (const { surface, offset: o } of this.parts) {
             share = Math.min(share, surface.clearShare(x0 - o.x, y0 - o.y, z0 - o.z, x1 - o.x, y1 - o.y, z1 - o.z));
@@ -285,6 +324,8 @@ export class CarrierWalkSurface {
     /** First wall crossing along the 3D segment, as a share of it; 1 when none. */
     private segmentWall(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
         const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+        const loX = Math.min(x0, x1), hiX = Math.max(x0, x1), loY = Math.min(y0, y1), hiY = Math.max(y0, y1);
+        const loZ = Math.min(z0, z1), hiZ = Math.max(z0, z1);
         const stamp = this.nextStamp();
         let best = 1;
         const cx0 = Math.floor(Math.min(x0, x1) / CELL_M), cx1 = Math.floor(Math.max(x0, x1) / CELL_M);
@@ -296,7 +337,9 @@ export class CarrierWalkSurface {
                 for (const i of cell) {
                     if (this.wallStamp[i] === stamp) continue;
                     this.wallStamp[i] = stamp;
-                    const t = segmentTriangle(this.walls[i], x0, y0, z0, dx, dy, dz);
+                    const w = this.walls[i];
+                    if (loX > w.x1 || hiX < w.x0 || loY > w.y1 || hiY < w.y0 || loZ > w.z1 || hiZ < w.z0) continue;
+                    const t = segmentTriangle(w, x0, y0, z0, dx, dy, dz);
                     if (t < best) best = t;
                 }
             }

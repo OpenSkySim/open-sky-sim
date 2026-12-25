@@ -69,4 +69,43 @@ describe('carrierMesh', () => {
         assert.ok(Math.abs(sampleCarrierMeshSurfaceYMax(0.8, 0, [low, high]) - 5) < 1e-4);
         assert.equal(sampleCarrierMeshSurfaceYMax(50, 0, [low, high]), NO_SURFACE_Y);
     });
+
+    it('a mesh large enough for the grid reads as a scan of all its triangles', () => {
+        // Big plates and small ones over each other, tilted, some upright, with gaps.
+        let seed = 7;
+        const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        const triangles: number[] = [];
+        for (let i = 0; i < 400; i++) {
+            const size = i % 20 === 0 ? 60 : 4;
+            const x = rnd() * 80 - 40, y = rnd() * 20, z = rnd() * 200 - 100;
+            for (let k = 0; k < 3; k++) {
+                triangles.push(x + (i % 7 === 0 ? 0 : (rnd() - 0.5) * size), y + rnd() * 3, z + (rnd() - 0.5) * size);
+            }
+        }
+        const axis = (k: number) => triangles.filter((_, i) => i % 3 === k);
+        const aabb = {
+            min: [0, 1, 2].map(k => Math.min(...axis(k))) as [number, number, number],
+            max: [0, 1, 2].map(k => Math.max(...axis(k))) as [number, number, number],
+        };
+        const whole = createCarrierMeshCollider(100, 3, -50, { triangles, aabb });
+        // One collider a triangle: too few for a grid, so each is scanned.
+        const single = [];
+        for (let i = 0; i < triangles.length; i += 9) {
+            single.push(createCarrierMeshCollider(100, 3, -50, { triangles: triangles.slice(i, i + 9), aabb }));
+        }
+        let hits = 0;
+        const same = (x: number, z: number) => {
+            const y = sampleCarrierMeshSurfaceY(100 + x, z - 50, whole);
+            assert.equal(y, sampleCarrierMeshSurfaceYMax(100 + x, z - 50, single), `at ${x},${z}`);
+            if (y !== NO_SURFACE_Y) hits++;
+        };
+        for (let i = 0; i < 3000; i++) {
+            same(aabb.min[0] + rnd() * (aabb.max[0] - aabb.min[0]), aabb.min[2] + rnd() * (aabb.max[2] - aabb.min[2]));
+        }
+        // On the corners themselves, and the edges of the box.
+        for (let i = 0; i < triangles.length; i += 3) same(triangles[i], triangles[i + 2]);
+        same(aabb.max[0], aabb.max[2]);
+        same(aabb.min[0], aabb.min[2]);
+        assert.ok(hits > 1000, `${hits}`);
+    });
 });

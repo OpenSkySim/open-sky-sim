@@ -76,6 +76,7 @@ import { setBuildingsAtOnce } from '../terrain/buildingMeshes';
 import { ArrestorCablesEntity } from '../scene/entities/arrestorCablesEntity';
 import { BarricadeEntity } from '../scene/entities/barricadeEntity';
 import { CarrierDeckEntity } from '../scene/entities/carrierDeckEntity';
+import { CarrierSight, carrierSight, inHangarPlan } from '../scene/entities/carrierSight';
 import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_FLOOR_Y, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors, kuzLampShare } from '../scene/entities/carrierParkedAircraft';
 import { CarrierHangarSpawnEntity } from '../scene/entities/carrierHangarSpawn';
 import { CarrierDeckSurface } from '../scene/entities/carrierDeckSurface';
@@ -724,6 +725,10 @@ const SEATED_PILOT_PICK_RADIUS_M = 0.6;
 const CREW_SHOWN_WITHIN_M = 250;
 /** The ship's company farther from the camera than this (m) hold still. */
 const CREW_STILL_BEYOND_M = 40;
+/** A figure's sphere about its middle, with room for the view to turn in a frame (m). */
+const CREW_SPHERE_M = 2;
+const NO_TURN = new THREE.Quaternion();
+const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 /** They look at a pilot on foot who comes this near (m), turning to them in this long (s). */
 const CREW_NOTICE_WITHIN_M = 2.2;
 const CREW_NOTICE_S = 0.9;
@@ -1006,6 +1011,17 @@ export class Game {
     private readonly excludeSkyFieldsFilter = (entity: Entity): boolean =>
         entity !== this.cloudField && entity !== this.cirrusField && entity !== this.atmosphereShell
         && entity !== this.overcast && entity !== this.cloudBlur;
+    /** What the camera can see from where it is on the carrier (syncCarrierSight); all of it anywhere else. */
+    private readonly carrierView: CarrierSight = { outside: true, hangar: true };
+    /** The camera's frustum in the carrier's frame, last frame drawn; undefined away from the ship. */
+    private carrierFrustum: THREE.Frustum | undefined;
+    /** Seen only from outside the ship, or from the hangar (and outside). */
+    private readonly outdoorEntities = new Set<Entity>();
+    private readonly hangarEntities = new Set<Entity>();
+    private readonly unseenBelowDeckFilter = (entity: Entity): boolean =>
+        entity === this.onFootWalker
+        || !(!this.carrierView.outside && this.outdoorEntities.has(entity))
+        && !(!this.carrierView.hangar && this.hangarEntities.has(entity));
     /** F9-toggled live FPS / draw-call / terrain-LOD readout. */
     private perfHud: PerfHudEntity | undefined;
 
@@ -1503,7 +1519,8 @@ export class Game {
             {
                 target: MAIN_RENDER_TARGET_HD,
                 camera: this.playerCamera.main,
-                lists: [SceneLayers.Terrain, SceneLayers.EntityFlats, SceneLayers.EntityVolumes, SceneLayers.EntityFX]
+                lists: [SceneLayers.Terrain, SceneLayers.EntityFlats, SceneLayers.EntityVolumes, SceneLayers.EntityFX],
+                entityFilter: this.unseenBelowDeckFilter
             },
             {
                 target: MAIN_RENDER_TARGET_HD,
@@ -1512,9 +1529,11 @@ export class Game {
                 // The glare veils the scene rather than replacing it, so it needs
                 // the depth the main pass just wrote - read back through that
                 // camera's far plane, not the background one's.
-                sceneDepthFrom: this.playerCamera.main
+                sceneDepthFrom: this.playerCamera.main,
+                entityFilter: this.unseenBelowDeckFilter
             }
         ];
+        this.playerMainLayer = playerLayersHd[2];
         const targetLayersHd: RenderLayer[] = [
             {
                 target: WEAPONSTARGET_RENDER_TARGET_HD,
@@ -4343,6 +4362,7 @@ export class Game {
                     this.skyEntity.enabled = false;
                 }
                 this.applySpaceClearColor(this.exteriorRenderLayersHd);
+                this.syncCarrierSight();
                 this.renderer.render(this.scene, this.exteriorRenderLayersHd);
                 this.mapView!.updateOverlay();
                 this.missionOverlay?.update();
@@ -4403,7 +4423,54 @@ export class Game {
             }
         }
         this.applySpaceClearColor(layers);
+        this.syncCarrierSight();
         this.renderer.render(this.scene, layers);
+    }
+
+    /** The player's main 3D pass, in every view that flies or walks. */
+    private playerMainLayer: RenderLayer | undefined;
+    private readonly _sightMatrix = new THREE.Matrix4();
+    private readonly _sightShip = new THREE.Matrix4();
+    private readonly _sightEye = new THREE.Vector3();
+    private readonly _sightPilot = new THREE.Vector3();
+    private readonly _sightSphere = new THREE.Sphere(new THREE.Vector3(), CREW_SPHERE_M);
+    private readonly _sightFrustum = new THREE.Frustum();
+
+    /**
+     * Below deck, leave out of the frame what no opening shows: the land, sea
+     * and sky, and from the rooms the hangar (carrierSight.ts).
+     */
+    private syncCarrierSight(): void {
+        const sight = this.carrierView;
+        sight.outside = sight.hangar = true;
+        this.carrierFrustum = undefined;
+        const walk = this.carrierWalk;
+        const cam = this.playerCamera.main;
+        const pose = this.kuz && walk ? this.carrierPose() : undefined;
+        if (walk && pose && cam.position.distanceTo(pose.position as THREE.Vector3) < CREW_SHOWN_WITHIN_M) {
+            const eye = this.carrierWalkFrame.toLocal(cam.position, this._sightEye);
+            cam.updateMatrixWorld();
+            this._sightShip.compose(pose.position as THREE.Vector3, this._sightQuat.copy(pose.quaternion ?? NO_TURN), UNIT_SCALE);
+            this._sightMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).multiply(this._sightShip);
+            this.carrierFrustum = this._sightFrustum.setFromProjectionMatrix(
+                this._sightMatrix, THREE.WebGLCoordinateSystem, cam.reversedDepth);
+            if (!(globalThis as Record<string, unknown>).__debugDrawUnseen) {
+                const covered = walk.isCovered(eye.x, eye.z, eye.y) && Number.isFinite(walk.floorAt(eye.x, eye.z, eye.y, false));
+                const onFoot = this.view === PlayerViewState.ON_FOOT && this.onFoot?.frame.onCarrier ? this.onFoot.controller : undefined;
+                carrierSight(eye, this._sightFrustum, covered,
+                    onFoot && this._sightPilot.set(onFoot.x, onFoot.y, onFoot.z), sight);
+            }
+        }
+        if (this.playerMainLayer) {
+            this.playerMainLayer.unseenList = sight.outside ? undefined : SceneLayers.Terrain;
+        }
+    }
+    private readonly _sightQuat = new THREE.Quaternion();
+
+    /** Whether a figure with its feet at (x, y, z), carrier-local, was in the last frame's view: posed only then. */
+    private figureInView(x: number, y: number, z: number): boolean {
+        this._sightSphere.center.set(x, y + 1, z);
+        return this.carrierFrustum?.intersectsSphere(this._sightSphere) ?? true;
     }
 
     /** Raise main / target far planes with altitude so the planetary limb stays in range. */
@@ -8148,6 +8215,9 @@ export class Game {
         // be routed apart here.
         this.sunEntity = new SimpleEntity(this.sunModel, SceneLayers.BackgroundSky, SceneLayers.ForegroundSky);
         this.scene.add(this.sunEntity);
+        for (const sky of [this.atmosphereShell, this.overcast, this.cloudBlur, this.overcastImpostors, this.sunEntity]) {
+            this.outdoorEntities.add(sky);
+        }
         this.updateSunEntity();
 
         // Low-poly cumulus deck, tiled around the camera (see SceneryField) with a
@@ -8210,6 +8280,7 @@ export class Game {
             cloudAltitudeAt,
         );
         this.scene.add(this.cloudField);
+        this.outdoorEntities.add(this.cloudField);
 
         // High-altitude cirrus streaks — a separate, sparser, much higher
         // band above the cumulus deck. Bigger tiles since streaks are large
@@ -8236,6 +8307,7 @@ export class Game {
             cirrusAltitudeAt,
         );
         this.scene.add(this.cirrusField);
+        this.outdoorEntities.add(this.cirrusField);
 
         setBootProgress(8, 'Loading terrain...');
         this.planetTerrain = new TerrainEntity({
@@ -9078,6 +9150,10 @@ export class Game {
             walker.lampShare = kuzLampShare(spot.x, spot.y, spot.z);
             // In flight, or from a URL's camera (or behind the menus): wherever the camera is near.
             walker.enabled = walker.position.distanceTo(camera) < CREW_SHOWN_WITHIN_M;
+            const inHangar = walker.indoors && inHangarPlan(spot.x);
+            if (inHangar) this.hangarEntities.add(walker);
+            else this.hangarEntities.delete(walker);
+            walker.still = inHangar && !this.carrierView.hangar || !this.figureInView(spot.x, spot.y, spot.z);
         }
         this.syncShipCrew(camera, delta);
     }
@@ -9119,6 +9195,8 @@ export class Game {
                 if (floor !== undefined && Number.isFinite(floor)) post.y = floor;
                 this.scene.add(made);
                 member.walker = made;
+                if (outside) this.outdoorEntities.add(made);
+                else if (post.room === 'hangar') this.hangarEntities.add(made);
             }
             const walker = member.walker;
             frame.toWorld(this._frameV.set(post.x, post.y, post.z), walker.position);
@@ -9129,7 +9207,9 @@ export class Game {
             member.noticed = Math.max(0, Math.min(1, member.noticed + (near ? delta : -delta) / CREW_NOTICE_S));
             walker.gesture = crewGesture(post, this.crewClock, member.gesture, visitor, member.noticed);
             walker.heading = post.heading + member.gesture.bodyTurn + frame.yaw();
-            walker.still = walker.position.distanceTo(camera) > CREW_STILL_BEYOND_M;
+            walker.still = walker.position.distanceTo(camera) > CREW_STILL_BEYOND_M
+                || !this.carrierView.outside && outside || !this.carrierView.hangar && post.room === 'hangar'
+                || !this.figureInView(post.x, post.y, post.z);
             walker.enabled = true;
         }
     }
@@ -9270,6 +9350,7 @@ export class Game {
         c.place(stand.x, stand.z, stand.heading, stand.y + 0.3);
         // Swap the figures: each keeps its own look (helmet) and gait.
         this.onFootWalker = member.walker;
+        this.onFootWalker.still = false;
         this.onFootWalker.footGround = (x, z, fromY) => this.onFootFloorAt(x, z, fromY);
         this.onFootWalker.enabled = true;
         this.onFootWalker.xray = true;
@@ -9488,7 +9569,7 @@ export class Game {
             const x = a.x + (b.x - a.x) * u;
             const y = a.y + (b.y - a.y) * u;
             const z = a.z + (b.z - a.z) * u;
-            if (!Number.isFinite(walk.ceilingAbove(x, z, y))) return Math.max(least, (i - 1) / steps);
+            if (!walk.isCovered(x, z, y)) return Math.max(least, (i - 1) / steps);
         }
         return 1;
     }
@@ -10187,6 +10268,7 @@ export class Game {
         const parked = new CarrierParkedAircraftEntity(this.models, () => this.carrierPose(),
             id => this.aircraftRegistry.get(id));
         this.parkedAircraft = parked;
+        this.hangarEntities.add(parked);
         scene.add(parked);
         if (kuzCollision) {
             // The lifts and lift doors, their own nodes in kuz.glb: moved by a click or the hangar spawn.
@@ -10284,6 +10366,7 @@ export class Game {
         if (atSea) {
             const shipWake = new ShipWakeEntity(this.materials, () => this.carrierPose());
             scene.add(shipWake);
+            this.outdoorEntities.add(shipWake);
         }
 
         // Only the ski-jumps OSM maps (Saki's T2); the authored ramp down the

@@ -1,7 +1,7 @@
 /**
  * The Russian navy's dress, worn over the pilot figure (pilotFigure.ts) by the
  * ship's company (shipCrew.ts): a sailor's black working jacket, open at the
- * neck over the striped undershirt, with its yellow name tapes, the flag on
+ * neck over the striped undershirt, with its yellow name tapes, a badge on
  * the left sleeve and the soft peaked cap, or the navy blue jumper with the
  * wide collar edged in white, number tag, belt and beret; an officer's white
  * collar and tie, buttons, shoulder boards, sleeve rings and peaked cap; a
@@ -29,7 +29,6 @@ const COLOURS = {
     /** The working dress's seams and edges, a shade off its black. */
     cloth: '#272b34',
     tape: '#d8c02a',
-    flagBlue: '#2450a8',
     white: '#dcdcd6',
     stripe: '#2b4a80',
     black: '#14161a',
@@ -37,7 +36,6 @@ const COLOURS = {
     /** The jumper's wide collar, a shade lighter than its navy. */
     jumperCollar: '#192644',
     gold: '#c19a3c',
-    red: '#b3231f',
     /** The overalls' seams, pockets and collar. */
     seam: '#18233d',
     seamDark: '#1f2124',
@@ -411,10 +409,7 @@ function sailor(t: Tailor): void {
         tape('black', 0.069, 0.022, 0.0095);
         tape('tape', 0.056, 0.009, 0.012);
     }
-    // The flag on the left sleeve, a gold badge on black under it.
-    (['red', 'flagBlue', 'white'] as const).forEach((colour, i) => {
-        t.patch(colour, 3, 1, 0.008, (u, v) => [0.28, 1.28 + 0.018 * (i + v), -0.07 + 0.075 * u], ['UpperArmL'], () => LEFT);
-    });
+    // A gold badge on black on the left sleeve.
     t.patch('black', 3, 1, 0.008, (u, v) => [0.28, 1.24 + 0.04 * v, -0.07 + 0.075 * u], ['UpperArmL'], () => LEFT);
     t.patch('gold', 1, 1, 0.011, (u, v) => [0.28, 1.248 + 0.022 * v, -0.047 + 0.028 * u], ['UpperArmL'], () => LEFT);
     // The soft cap: round, a little higher in front, with its peak and the gold badge.

@@ -291,6 +291,68 @@ export function sampleCarrierMeshSurfaceY(
     return carrier.lifts ? Math.max(fixed, sampleCarrierLiftY(worldX, worldZ, carrier)) : fixed;
 }
 
+/** The triangles over each square of a soup's plan, by their offset in `triangles`. */
+interface SoupGrid {
+    nx: number;
+    nz: number;
+    /** Cell c holds items[start[c]] up to items[start[c + 1]]. */
+    start: Uint32Array;
+    items: Uint32Array;
+}
+
+const SOUP_CELL_M = 2;
+/** Under this many triangles a scan is as quick. */
+const SOUP_GRID_MIN_TRIANGLES = 64;
+/** Wider than the edge tolerance of {@link pointInTriangleXZ} on the largest triangle (m). */
+const SOUP_CELL_PAD_M = 1e-3;
+
+/** By the triangle array, which is never changed once baked: a soup's copies share it. */
+const soupGrids = new WeakMap<number[], SoupGrid>();
+
+/**
+ * A ship is tens of thousands of triangles and is asked for its height dozens
+ * of times a frame (shadows, the barricade, the gear), so each asks only the
+ * triangles over its own square.
+ */
+function soupGrid(soup: CarrierSoup): SoupGrid | undefined {
+    const tris = soup.triangles;
+    if (tris.length < SOUP_GRID_MIN_TRIANGLES * 9) {
+        return undefined;
+    }
+    let grid = soupGrids.get(tris);
+    if (grid) {
+        return grid;
+    }
+    const { min, max } = soup.aabb;
+    const nx = Math.max(1, Math.ceil((max[0] - min[0]) / SOUP_CELL_M));
+    const nz = Math.max(1, Math.ceil((max[2] - min[2]) / SOUP_CELL_M));
+    const eachCell = (visit: (cell: number, i: number) => void) => {
+        const at = (v: number, from: number, n: number) => Math.max(0, Math.min(n - 1, Math.floor((v - from) / SOUP_CELL_M)));
+        for (let i = 0; i + 8 < tris.length; i += 9) {
+            const x0 = at(Math.min(tris[i], tris[i + 3], tris[i + 6]) - SOUP_CELL_PAD_M, min[0], nx);
+            const x1 = at(Math.max(tris[i], tris[i + 3], tris[i + 6]) + SOUP_CELL_PAD_M, min[0], nx);
+            const z0 = at(Math.min(tris[i + 2], tris[i + 5], tris[i + 8]) - SOUP_CELL_PAD_M, min[2], nz);
+            const z1 = at(Math.max(tris[i + 2], tris[i + 5], tris[i + 8]) + SOUP_CELL_PAD_M, min[2], nz);
+            for (let z = z0; z <= z1; z++) {
+                for (let x = x0; x <= x1; x++) {
+                    visit(z * nx + x, i);
+                }
+            }
+        }
+    };
+    const start = new Uint32Array(nx * nz + 1);
+    eachCell(c => { start[c + 1]++; });
+    for (let c = 0; c < nx * nz; c++) {
+        start[c + 1] += start[c];
+    }
+    const items = new Uint32Array(start[nx * nz]);
+    const next = start.slice();
+    eachCell((c, i) => { items[next[c]++] = i; });
+    grid = { nx, nz, start, items };
+    soupGrids.set(tris, grid);
+    return grid;
+}
+
 /** Highest surface of a soup at (lx, lz) in its own frame, or {@link NO_SURFACE_Y}. */
 function soupSurfaceY(lx: number, lz: number, soup: CarrierSoup): number {
     const { min, max } = soup.aabb;
@@ -298,8 +360,14 @@ function soupSurfaceY(lx: number, lz: number, soup: CarrierSoup): number {
         return NO_SURFACE_Y;
     }
     const tris = soup.triangles;
+    const grid = soupGrid(soup);
+    const cell = grid && Math.min(grid.nz - 1, Math.floor((lz - min[2]) / SOUP_CELL_M)) * grid.nx
+        + Math.min(grid.nx - 1, Math.floor((lx - min[0]) / SOUP_CELL_M));
+    const from = grid ? grid.start[cell!] : 0;
+    const to = grid ? grid.start[cell! + 1] : Math.floor(tris.length / 9);
     let bestY = -Infinity;
-    for (let i = 0; i + 8 < tris.length; i += 9) {
+    for (let n = from; n < to; n++) {
+        const i = grid ? grid.items[n] : n * 9;
         const ax = tris[i], ay = tris[i + 1], az = tris[i + 2];
         const bx = tris[i + 3], by = tris[i + 4], bz = tris[i + 5];
         const cx = tris[i + 6], cy = tris[i + 7], cz = tris[i + 8];

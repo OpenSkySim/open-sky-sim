@@ -121,6 +121,12 @@ export interface RenderLayer {
      */
     entityFilter?: (entity: Entity) => boolean;
     /**
+     * A list of this layer to build but not draw this frame, when nothing in
+     * it can be seen (the land from a room below deck). Built all the same, so
+     * what its entities keep up as they are drawn stays up to date.
+     */
+    unseenList?: string;
+    /**
      * Resolve the depth already standing in this target before the layer draws,
      * so its materials can sample how far away what they cover is. Set on the
      * foreground sky pass, whose glare veils the scene rather than replacing it.
@@ -937,6 +943,7 @@ export class Renderer {
             this.relativeRoot.position.set(-this.savedCamPos.x, -this.savedCamPos.y, -this.savedCamPos.z);
             this.mergedListScene.add(this.relativeRoot);
             for (const listId of layer.lists) {
+                if (listId === layer.unseenList) continue;
                 const list = this.current3DRenderLists.get(listId);
                 assertIsDefined(list);
                 this.relativeRoot.add(list);
@@ -955,6 +962,7 @@ export class Renderer {
 
         if (layer.lists.length > 1) {
             for (const listId of layer.lists) {
+                if (listId === layer.unseenList) continue;
                 const list = this.current3DRenderLists.get(listId);
                 assertIsDefined(list);
                 this.mergedListScene.add(list);
