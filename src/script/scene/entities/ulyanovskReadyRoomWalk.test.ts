@@ -301,6 +301,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
             for (const p of SHIP_CREW_POSTS) {
                 assert.equal(p.y, DECKS[ROOMS.find(r => r.name === rooms[p.room])!.deck].y, p.room);
                 assert.ok(!SUIT_COLOURS.includes(p.look.suit) && Object.values(CREW_CLOTHES).some(c => c === p.look.suit), p.room);
+                assert.ok(p.look.dress && p.look.capOff, `${p.room}: in uniform, no cap on indoors`);
             }
         });
 

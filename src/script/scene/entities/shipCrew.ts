@@ -39,10 +39,9 @@ const BUILDS: readonly [height: number, girth: number][] = [
 let made = 0;
 function post(room: string, y: number, dress: CrewDressKind, x: number, z: number, heading: number, seated = false): CrewPost {
     const [height, girth] = BUILDS[made++ % BUILDS.length];
+    // Inside the ship nobody wears a cap.
     // A seat is as high as the figure as built sits: seated, all are that size.
-    // Sailors wear the cap at work on the hangar deck; in the rooms above they have it off.
-    const capOff = dress === 'sailor' && y !== HANGAR_DECK_Y;
-    return { room, x, y, z, heading, seated, look: { height: seated ? 1 : height, girth, suit: CREW_CLOTHES[dress], dress, capOff } };
+    return { room, x, y, z, heading, seated, look: { height: seated ? 1 : height, girth, suit: CREW_CLOTHES[dress], dress, capOff: true } };
 }
 
 /** A seat's hips are 0.1 m behind its middle (pilotSeats.ts SEAT_HIPS_BACK_M): the places given are the hips'. */
