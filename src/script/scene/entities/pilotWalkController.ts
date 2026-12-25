@@ -35,7 +35,7 @@ const GRADE_STEP_M = 0.1;
  * at two points, reads one riser more or less as each passes underfoot, and
  * the pace and stride it sets would lurch at every tread.
  */
-const GRADE_EASE_PER_S = 5;
+export const GRADE_EASE_PER_S = 5;
 /** Kept between the pilot's centre and an obstacle box (m). */
 export const WALK_BODY_RADIUS_M = 0.3;
 
@@ -153,20 +153,7 @@ export class PilotWalkController {
      * a step off) on it counts as level: it is not a slope.
      */
     private gradeHere(): number {
-        return (this.floorAlong(1) - this.floorAlong(-1)) / (2 * GRADE_PROBE_M);
-    }
-
-    /** The floor's height GRADE_PROBE_M ahead (`way` 1) or behind (-1), followed there a step at a time. */
-    private floorAlong(way: 1 | -1): number {
-        const sx = Math.sin(this.heading) * way, sz = Math.cos(this.heading) * way;
-        const steps = Math.round(GRADE_PROBE_M / GRADE_STEP_M);
-        let y = this.y;
-        for (let i = 1; i <= steps; i++) {
-            const h = this.world.groundAt(this.x + sx * GRADE_STEP_M * i, this.z + sz * GRADE_STEP_M * i, y);
-            if (!(Math.abs(h - y) <= WALK_MAX_STEP_UP_M)) break;
-            y = h;
-        }
-        return y;
+        return floorGrade((x, z, y) => this.world.groundAt(x, z, y), this);
     }
 
     /** Rise per metre from here toward (x, z), over SLOPE_PROBE_M, past any kerb at the near end. */
@@ -207,6 +194,23 @@ export class PilotWalkController {
         this.y = h;
         return true;
     }
+}
+
+/** The floor's rise per metre along the heading of someone at `at` (see PilotWalkController.gradeHere). */
+export function floorGrade(floorAt: (x: number, z: number, fromY: number) => number, at: { x: number; y: number; z: number; heading: number }): number {
+    /** The floor's height GRADE_PROBE_M ahead (`way` 1) or behind (-1), followed there a step at a time. */
+    const along = (way: 1 | -1): number => {
+        const sx = Math.sin(at.heading) * way, sz = Math.cos(at.heading) * way;
+        const steps = Math.round(GRADE_PROBE_M / GRADE_STEP_M);
+        let y = at.y;
+        for (let i = 1; i <= steps; i++) {
+            const h = floorAt(at.x + sx * GRADE_STEP_M * i, at.z + sz * GRADE_STEP_M * i, y);
+            if (!(Math.abs(h - y) <= WALK_MAX_STEP_UP_M)) break;
+            y = h;
+        }
+        return y;
+    };
+    return (along(1) - along(-1)) / (2 * GRADE_PROBE_M);
 }
 
 /** Probe this far (m) to tell a slope from a step. */

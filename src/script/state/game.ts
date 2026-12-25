@@ -98,7 +98,7 @@ import { HUDEntity } from '../scene/entities/overlay/hud';
 import { PerfHudEntity } from '../scene/entities/overlay/perfHud';
 import { PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
 import { CrewGesture, SoloAct, attend, fade, newGesture } from '../scene/entities/crewAct';
-import { CrewWalk } from '../scene/entities/crewRound';
+import { CrewWalk, crewWalks } from '../scene/entities/crewRound';
 import { ALL_CREW_POSTS, CrewPost, crewGesture, crewPostInView } from '../scene/entities/shipCrew';
 import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, CREW_PICK_HEIGHT_M, CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
 import { pilotLook } from '../scene/entities/pilotLook';
@@ -731,6 +731,24 @@ const CREW_SPHERE_M = 2;
 const NO_TURN = new THREE.Quaternion();
 const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 /** They look at a pilot on foot who comes this near (m), turning to them in this long (s). */
+/** One of the ship's company: their figure, once shown, and their own copy of the post, which for one who walks is where they are now. */
+interface ShipCrewMember {
+    walker?: PilotWalkerEntity;
+    post: CrewPost;
+    gesture: CrewGesture;
+    noticed: number;
+    walk?: CrewWalk;
+    /** What they do at their post, and its room. */
+    solo?: SoloAct;
+    room: string;
+}
+
+function aboard(posts: readonly CrewPost[]): ShipCrewMember[] {
+    const walks = crewWalks(posts), own = posts.map(p => ({ ...p }));
+    for (const p of own) p.party = p.party?.map(m => own[posts.indexOf(m)]);
+    return own.map((post, i) => ({ post, gesture: newGesture(), noticed: 0, walk: walks[i], solo: post.solo, room: post.room }));
+}
+
 const CREW_NOTICE_WITHIN_M = 2.2;
 const CREW_NOTICE_S = 0.9;
 /** The fuselage's half-width as a share of the airframe's length, and its bounds (m): the box the pilot walks round. */
@@ -1179,12 +1197,7 @@ export class Game {
      */
     private crew: { walker: PilotWalkerEntity; spot: CrewSpot }[] = [];
     /** The ship's company at their posts (ALL_CREW_POSTS), each figure made when first in view; no click takes them over. */
-    private readonly shipCrew: { walker?: PilotWalkerEntity; post: CrewPost; gesture: CrewGesture; noticed: number; walk?: CrewWalk; solo?: SoloAct }[] =
-        ALL_CREW_POSTS.map((post, i) => ({
-            // Its own copy: the place, for those who walk, is where they are.
-            post: { ...post }, gesture: newGesture(), noticed: 0, solo: post.solo,
-            walk: post.round && new CrewWalk(post, post.round, (i * 0.37) % 1),
-        }));
+    private readonly shipCrew = aboard(ALL_CREW_POSTS);
     /** The clock the ship's company go by (s): every group's members on the same one. */
     private crewClock = 0;
     /** Where the left button went down on the view (page px), for a click that is not a drag. */
@@ -9181,8 +9194,8 @@ export class Game {
         }
         for (const member of this.shipCrew) {
             const { post, walk } = member;
-            const outside = post.room === 'deck';
             if (walk) this.moveCrew(member, walk, delta, visitor);
+            const outside = post.room === 'deck';
             const shown = (outside || kuzIndoors(at.x, at.y, at.z)) && crewPostInView(post, at.x, at.y, at.z);
             if (!shown) {
                 if (member.walker) member.walker.enabled = false;
@@ -9206,6 +9219,11 @@ export class Game {
                 else if (post.room === 'hangar') this.hangarEntities.add(made);
             }
             const walker = member.walker;
+            if (walk && !outside) {
+                if (post.room === 'hangar') this.hangarEntities.add(walker);
+                else this.hangarEntities.delete(walker);
+                walker.lampShare = kuzLampShare(post.x, post.y, post.z);
+            }
             frame.toWorld(this._frameV.set(post.x, post.y, post.z), walker.position);
             frame.toWorld(this._frameV.set(0, 0, 0), walker.floorOrigin);
             // Whoever walks up to them is looked at, until they walk on.
@@ -9218,6 +9236,7 @@ export class Game {
             // The feet go where they walk.
             if (walk) member.gesture.bodyTurn *= walk.settled;
             walker.speedMps = walk?.speed ?? 0;
+            walker.grade = walk?.grade ?? 0;
             walker.heading = post.heading + member.gesture.bodyTurn + frame.yaw();
             walker.still = walker.position.distanceTo(camera) > (walk?.walking ? CREW_SHOWN_WITHIN_M : CREW_STILL_BEYOND_M)
                 || !this.carrierView.outside && outside || !this.carrierView.hangar && post.room === 'hangar'
@@ -9227,25 +9246,25 @@ export class Game {
     }
 
     /** One who walks taken on along their round, over the coamings and stopping for whoever is in front of them. */
-    private moveCrew(member: Game['shipCrew'][number], walk: CrewWalk, delta: number, visitor: { x: number; y: number; z: number } | undefined): void {
+    private moveCrew(member: ShipCrewMember, walk: CrewWalk, delta: number, visitor: { x: number; y: number; z: number } | undefined): void {
         const { post } = member;
         const inWay = this._crewInWay;
         inWay.length = 0;
-        if (visitor && Math.abs(visitor.y - post.y) < 1) inWay.push(visitor);
-        // The first of two who meet goes on, the other waits.
-        for (const o of this.shipCrew) {
-            if (o === member) break;
-            if (o.walk?.walking && Math.abs(o.post.y - post.y) < 1) inWay.push(o.post);
-        }
-        walk.update(delta, inWay);
+        if (visitor && Math.abs(visitor.y - post.y) < 1.2) inWay.push(visitor);
+        walk.update(delta, this.crewFloor, inWay, this.crewWalks);
         post.x = walk.x;
+        post.y = walk.y;
         post.z = walk.z;
         post.heading = walk.heading;
-        if (post.round) post.solo = walk.away ? post.round.to.solo : member.solo;
-        const floor = this.carrierWalk?.floorAt(post.x, post.z, post.y + 0.5);
-        if (floor !== undefined && Math.abs(floor - post.y) < 0.6) post.y = floor;
+        post.solo = walk.solo ?? member.solo;
+        if (member.room === 'deck') return;
+        // In and out of the hangar, and from deck to deck.
+        post.room = inHangarPlan(post.x) ? 'hangar' : member.room === 'hangar' ? 'rooms' : member.room;
+        post.climbing = Math.abs(walk.grade) > 0.4;
     }
     private readonly _crewInWay: { x: number; z: number }[] = [];
+    private readonly crewWalks: readonly CrewWalk[] = this.shipCrew.flatMap(m => m.walk ?? []);
+    private readonly crewFloor = (x: number, z: number, fromY: number): number => this.carrierWalk?.floorAt(x, z, fromY) ?? NaN;
 
     /**
      * The pilot under the pointer (page px), if there is one to take over:

@@ -101,7 +101,7 @@ function follow(c: PilotWalkController, points: [number, number][], maxSeconds: 
     return i >= points.length;
 }
 
-describe('the crew who walk on the Kuznetsov', () => itHasWalkingCrew('assets/kuz.glb', 4));
+describe('the crew who walk on the Kuznetsov', () => itHasWalkingCrew('assets/kuz.glb', 4, ['4.5-8'], [2, 3]));
 describe('the crew for the aircraft on the Kuznetsov', () => itHasAircraftCrew('assets/kuz.glb'));
 
 describe('carrier ready room walk (assets/kuz.glb)', () => {

@@ -293,7 +293,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
     });
 
     describe('the crew for the aircraft', () => itHasAircraftCrew(GLB));
-    describe('the crew who walk', () => itHasWalkingCrew(GLB, 11));
+    describe('the crew who walk', () => itHasWalkingCrew(GLB, 11, ['4.5-8', '8-10.9']));
 
     describe('the ship\'s company in the new rooms', () => {
         const rooms: Record<string, string> = {
