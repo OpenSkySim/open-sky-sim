@@ -100,7 +100,7 @@ describe('the ship\'s company\'s dress', () => {
     it('has the sailor\'s striped shirt, yellow name tapes, flag and gold badge, the officer\'s gold, the cook\'s white', () => {
         const colours = (k: CrewDressKind) => new Set(crewDressCut(k, body).map(g => g.colour));
         for (const c of ['#dcdcd6', '#2b4a80', '#d8c02a', '#2450a8', '#b3231f', '#c19a3c']) assert.ok(colours('sailor').has(c), c);
-        for (const c of ['#dcdcd6', '#2b4a80', '#1d2a50', '#14161a', '#c19a3c']) assert.ok(colours('jumper').has(c), c);
+        for (const c of ['#dcdcd6', '#2b4a80', '#192644', '#14161a', '#c19a3c']) assert.ok(colours('jumper').has(c), c);
         assert.ok(colours('officer').has('#c19a3c') && !colours('officer').has('#d8c02a'));
         assert.deepEqual([...colours('cook')].sort(), ['#2b4a80', '#dcdcd6']);
     });

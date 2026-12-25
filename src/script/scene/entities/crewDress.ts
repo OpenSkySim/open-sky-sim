@@ -34,8 +34,8 @@ const COLOURS = {
     stripe: '#2b4a80',
     black: '#14161a',
     navy: '#1d2536',
-    /** The jumper's wide collar, a shade off its blue. */
-    jumperCollar: '#1d2a50',
+    /** The jumper's wide collar, a shade lighter than its navy. */
+    jumperCollar: '#192644',
     gold: '#c19a3c',
     red: '#b3231f',
     /** The overalls' seams, pockets and collar. */

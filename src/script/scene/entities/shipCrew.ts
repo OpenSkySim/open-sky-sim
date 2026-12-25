@@ -53,7 +53,7 @@ export const CREW_CLOTHES: Record<CrewDressKind, string> = {
     /** The black working jacket and trousers. */
     sailor: '#191c23',
     /** The navy blue jumper and trousers. */
-    jumper: '#273765',
+    jumper: '#10182f',
     officer: '#1d2536',
     /** Cook and steward: white. */
     cook: '#cfcdc4',
