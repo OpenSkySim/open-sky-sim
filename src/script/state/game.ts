@@ -96,7 +96,8 @@ import { ExteriorDataEntity } from '../scene/entities/overlay/exteriorData';
 import { HUDEntity } from '../scene/entities/overlay/hud';
 import { PerfHudEntity } from '../scene/entities/overlay/perfHud';
 import { PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
-import { ALL_CREW_POSTS, CrewPost, crewPostInView } from '../scene/entities/shipCrew';
+import { CrewGesture, newGesture } from '../scene/entities/crewAct';
+import { ALL_CREW_POSTS, CrewPost, crewGesture, crewPostInView } from '../scene/entities/shipCrew';
 import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, CREW_PICK_HEIGHT_M, CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
 import { pilotLook } from '../scene/entities/pilotLook';
 import { KUZ_SEATS, SEAT_PICK_HEIGHT_M, nearestSeat, sameSeat, seatStandSpot } from '../scene/entities/pilotSeats';
@@ -723,6 +724,9 @@ const SEATED_PILOT_PICK_RADIUS_M = 0.6;
 const CREW_SHOWN_WITHIN_M = 250;
 /** The ship's company farther from the camera than this (m) hold still. */
 const CREW_STILL_BEYOND_M = 40;
+/** They look at a pilot on foot who comes this near (m), turning to them in this long (s). */
+const CREW_NOTICE_WITHIN_M = 2.2;
+const CREW_NOTICE_S = 0.9;
 /** The fuselage's half-width as a share of the airframe's length, and its bounds (m): the box the pilot walks round. */
 const ON_FOOT_FUSELAGE_HALF_WIDTH_SHARE = 0.075;
 const ON_FOOT_FUSELAGE_HALF_WIDTH_MIN_M = 0.8;
@@ -1158,7 +1162,10 @@ export class Game {
      */
     private crew: { walker: PilotWalkerEntity; spot: CrewSpot }[] = [];
     /** The ship's company at their posts (ALL_CREW_POSTS), each figure made when first in view; no click takes them over. */
-    private readonly shipCrew: { walker?: PilotWalkerEntity; post: CrewPost }[] = ALL_CREW_POSTS.map(post => ({ post: { ...post } }));
+    private readonly shipCrew: { walker?: PilotWalkerEntity; post: CrewPost; gesture: CrewGesture; noticed: number }[] =
+        ALL_CREW_POSTS.map(post => ({ post: { ...post }, gesture: newGesture(), noticed: 0 }));
+    /** The clock the ship's company go by (s): every group's members on the same one. */
+    private crewClock = 0;
     /** Where the left button went down on the view (page px), for a click that is not a drag. */
     private pilotClickDown: { x: number; y: number } | undefined;
     private readonly pilotPickRaycaster = new THREE.Raycaster();
@@ -2994,7 +3001,7 @@ export class Game {
             this.syncCarrierSystems();
             this.driveWalkerDemo(delta);
             this.updateOnFoot(delta);
-            this.syncCrew();
+            this.syncCrew(delta);
             this.scene.update(delta);
             this.syncOnFootCutaway(delta);
             this.pumpCombatSim(delta);
@@ -3031,7 +3038,7 @@ export class Game {
             // A pilot on foot on the carrier goes along with it, even standing still;
             // and the pilots aboard stand at their spots, seen from a URL's camera too.
             this.syncOnFootWalker();
-            this.syncCrew();
+            this.syncCrew(delta);
             this.scene.update(delta);
             // A flight paused under the map waits whole: its AI too.
             if (!(this.mapView && this.mapReturn?.state === GameState.PLAYER)) {
@@ -9042,7 +9049,7 @@ export class Game {
      * The pilots aboard, once the carrier's floors are in: shown standing at
      * their spots (moving with the ship), and only within sight of it.
      */
-    private syncCrew(): void {
+    private syncCrew(delta = 0): void {
         if (!this.carrierWalk) return;
         if (this.crew.length === 0) {
             this.crew = KUZ_CREW_SPOTS.map((spot, i) => {
@@ -9072,7 +9079,7 @@ export class Game {
             // In flight, or from a URL's camera (or behind the menus): wherever the camera is near.
             walker.enabled = walker.position.distanceTo(camera) < CREW_SHOWN_WITHIN_M;
         }
-        this.syncShipCrew(camera);
+        this.syncShipCrew(camera, delta);
     }
 
     /**
@@ -9080,13 +9087,13 @@ export class Game {
      * on the level of the pilot on foot (or the camera, with nobody on foot), and
      * those on the flight deck from anywhere near it.
      */
-    private syncShipCrew(camera: THREE.Vector3): void {
-        if (this.shipCrew.length === 0) return;
+    private syncShipCrew(camera: THREE.Vector3, delta: number): void {
+        this.crewClock += delta;
         const frame = this.carrierWalkFrame;
         const at = this._shipCrewAt;
-        if (this.onFoot?.frame.onCarrier) {
-            const c = this.onFoot.controller;
-            at.set(c.x, c.y, c.z);
+        const visitor = this.onFoot?.frame.onCarrier ? this.onFoot.controller : undefined;
+        if (visitor) {
+            at.set(visitor.x, visitor.y, visitor.z);
         } else {
             frame.toLocal(camera, at);
             at.y -= CREW_PICK_HEIGHT_M;
@@ -9116,7 +9123,12 @@ export class Game {
             const walker = member.walker;
             frame.toWorld(this._frameV.set(post.x, post.y, post.z), walker.position);
             frame.toWorld(this._frameV.set(0, 0, 0), walker.floorOrigin);
-            walker.heading = post.heading + frame.yaw();
+            // Whoever walks up to them is looked at, until they walk on.
+            const near = visitor !== undefined && Math.abs(visitor.y - post.y) < 1
+                && Math.hypot(visitor.x - post.x, visitor.z - post.z) < CREW_NOTICE_WITHIN_M;
+            member.noticed = Math.max(0, Math.min(1, member.noticed + (near ? delta : -delta) / CREW_NOTICE_S));
+            walker.gesture = crewGesture(post, this.crewClock, member.gesture, visitor, member.noticed);
+            walker.heading = post.heading + member.gesture.bodyTurn + frame.yaw();
             walker.still = walker.position.distanceTo(camera) > CREW_STILL_BEYOND_M;
             walker.enabled = true;
         }

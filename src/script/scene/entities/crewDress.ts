@@ -2,7 +2,8 @@
  * The Russian navy's dress, worn over the pilot figure (pilotFigure.ts) by the
  * ship's company (shipCrew.ts): a sailor's black working jacket, open at the
  * neck over the striped undershirt, with its yellow name tapes, the flag on
- * the left sleeve and the soft peaked cap; an officer's white
+ * the left sleeve and the soft peaked cap, or the navy blue jumper with the
+ * wide collar edged in white, number tag, belt and beret; an officer's white
  * collar and tie, buttons, shoulder boards, sleeve rings and peaked cap; a
  * cook's white cap over the striped undershirt. The men who work on the
  * aircraft wear dark blue or charcoal overalls, a thick dark jacket over dark or
@@ -16,7 +17,7 @@
 import * as THREE from 'three';
 import { PILOT_BONES } from './pilotBody';
 
-export type CrewDressKind = 'sailor' | 'officer' | 'cook' | 'overalls' | 'overalls_dark' | 'overalls_helmet' | 'jacket' | 'jacket_camo';
+export type CrewDressKind = 'sailor' | 'jumper' | 'officer' | 'cook' | 'overalls' | 'overalls_dark' | 'overalls_helmet' | 'jacket' | 'jacket_camo';
 
 /** Who has their hair cropped short, rather than a pilot's. */
 export function croppedHead(kind: CrewDressKind | undefined): boolean {
@@ -33,6 +34,8 @@ const COLOURS = {
     stripe: '#2b4a80',
     black: '#14161a',
     navy: '#1d2536',
+    /** The jumper's wide collar, a shade off its blue. */
+    jumperCollar: '#1d2a50',
     gold: '#c19a3c',
     red: '#b3231f',
     /** The overalls' seams, pockets and collar. */
@@ -420,6 +423,35 @@ function sailor(t: Tailor): void {
     t.capPlate('gold', [[-0.013, 0.2, 0.121], [0, 0.187, 0.121], [0.013, 0.2, 0.121], [0.01, 0.216, 0.121], [0, 0.223, 0.121], [-0.01, 0.216, 0.121]], AHEAD);
 }
 
+/** The wide collar: round the neck and down to the chest, square across the back. */
+const WIDE_IN: readonly P3[] = [[0, 1.545, -0.05], [0.05, 1.54, -0.035], [0.066, 1.52, 0.01], [0.06, 1.475, 0.055], [0.036, 1.42, 0.1], [0.004, 1.335, 0.12]];
+const WIDE_OUT: readonly P3[] = [[0, 1.34, -0.14], [0.125, 1.345, -0.13], [0.155, 1.46, -0.04], [0.14, 1.45, 0.04], [0.1, 1.4, 0.1], [0.012, 1.315, 0.12]];
+
+/** The jumper: striped shirt in the neck, the wide collar with its three white lines, a number tag, the belt; a beret. */
+function jumper(t: Tailor): void {
+    shirt(t, striped, 1.33);
+    for (const side of [1, -1]) {
+        t.bands(side > 0 ? WIDE_IN : mirror(WIDE_IN), side > 0 ? WIDE_OUT : mirror(WIDE_OUT),
+            [0, 0.35, 0.66, 0.71, 0.77, 0.82, 0.88, 0.93, 1], band => (band === 2 || band === 4 || band === 6 ? 'white' : 'jumperCollar'), 0.013, 4);
+    }
+    // The number on the left of the chest: black figures on a white tag.
+    t.patch('white', 4, 1, 0.009, (u, v) => [0.026 + 0.108 * u, 1.228 + 0.04 * v, 0.11]);
+    for (const x of [0.04, 0.07, 0.1]) t.patch('black', 1, 1, 0.0115, (u, v) => [x + 0.017 * u, 1.237 + 0.022 * v, 0.11]);
+    t.patch('black', 24, 1, 0.012, (u, v) => {
+        const a = u * Math.PI * 2;
+        return [0.18 * Math.sin(a), 0.995 + 0.042 * v, 0.14 * Math.cos(a)];
+    }, WAIST);
+    t.patch('gold', 2, 1, 0.017, (u, v) => [(u - 0.5) * 0.056, 0.997 + 0.038 * v, 0.14], WAIST);
+    // The beret, pulled over to one side, its badge in front.
+    const ring = (rx: number, rz: number, y: number, over: number) => Array.from({ length: 15 }, (_, i) => {
+        const a = (i % 14) / 14 * Math.PI * 2;
+        return t.cap(rx * Math.sin(a) - over, y + 0.012 * Math.cos(a) + over * 0.5 * Math.sin(a), rz * Math.cos(a) - over * 0.4);
+    });
+    const middle = t.cap(0, 0.2, 0).p, rows = [ring(0.095, 0.115, 0.165, 0), ring(0.097, 0.117, 0.185, 0), ring(0.122, 0.138, 0.225, 0.012), ring(0.11, 0.125, 0.252, 0.016), ring(0.0001, 0.0001, 0.264, 0.012)];
+    t.rows(rows, () => 'black', at => at.clone().sub(middle));
+    t.capPlate('gold', [[-0.012, 0.196, 0.13], [0, 0.183, 0.128], [0.012, 0.196, 0.13], [0, 0.212, 0.134]], AHEAD);
+}
+
 function officer(t: Tailor): void {
     shirt(t, () => 'white');
     // The shirt's collar round the neck, and the tie.
@@ -544,7 +576,7 @@ function jacket(t: Tailor): void {
 }
 
 const CUTS: Record<CrewDressKind, (t: Tailor) => void> = {
-    sailor, officer, cook,
+    sailor, jumper, officer, cook,
     overalls: t => { overalls(t, 'seam'); knitHat(t); },
     overalls_dark: t => { overalls(t, 'seamDark'); knitHat(t); },
     overalls_helmet: t => { overalls(t, 'seam'); deckHelmet(t); },

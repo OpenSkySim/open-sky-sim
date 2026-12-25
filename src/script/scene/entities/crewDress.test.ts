@@ -8,7 +8,7 @@ import { PILOT_BODY_NODE, PILOT_BONES, PilotBodySkin, clipNodeMatrix, skinnableB
 import { PILOT_MODEL_URL } from './pilotFigure';
 import { PILOT_CLIP_CHAIR, PILOT_CLIP_REST } from './pilotWalk';
 
-const KINDS: CrewDressKind[] = ['sailor', 'officer', 'cook', 'overalls', 'overalls_dark', 'overalls_helmet', 'jacket', 'jacket_camo'];
+const KINDS: CrewDressKind[] = ['sailor', 'jumper', 'officer', 'cook', 'overalls', 'overalls_dark', 'overalls_helmet', 'jacket', 'jacket_camo'];
 /** How far off the suit each lies at most (m): the jacket is thick. */
 const THICK = (k: CrewDressKind) => (k.startsWith('jacket') ? 0.055 : 0.025);
 
@@ -100,6 +100,7 @@ describe('the ship\'s company\'s dress', () => {
     it('has the sailor\'s striped shirt, yellow name tapes, flag and gold badge, the officer\'s gold, the cook\'s white', () => {
         const colours = (k: CrewDressKind) => new Set(crewDressCut(k, body).map(g => g.colour));
         for (const c of ['#dcdcd6', '#2b4a80', '#d8c02a', '#2450a8', '#b3231f', '#c19a3c']) assert.ok(colours('sailor').has(c), c);
+        for (const c of ['#dcdcd6', '#2b4a80', '#1d2a50', '#14161a', '#c19a3c']) assert.ok(colours('jumper').has(c), c);
         assert.ok(colours('officer').has('#c19a3c') && !colours('officer').has('#d8c02a'));
         assert.deepEqual([...colours('cook')].sort(), ['#2b4a80', '#dcdcd6']);
     });

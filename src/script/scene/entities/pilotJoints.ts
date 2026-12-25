@@ -165,6 +165,26 @@ export function limitLimbParts(limb: LimbParts): void {
     _u.copy(_u0);
     _v.copy(_v0);
     if (!limitLimb(_u, _v, limb.side, limb.limits)) return;
+    turnLimb(limb, l1, l2);
+}
+
+/** Pose an arm: `share` (0..1) of the way from where it is to its parts pointing along `upperTo` and `lowerTo` (unit), within its limits. */
+export function poseArm(limb: LimbParts, upperTo: THREE.Vector3, lowerTo: THREE.Vector3, share: number): void {
+    const upper = limb.upper[0], lower = limb.lower[0];
+    if (!upper || !lower || share <= 0) return;
+    const l1 = lower.position.distanceTo(upper.position);
+    if (l1 < 1e-6) return;
+    _u0.subVectors(lower.position, upper.position).multiplyScalar(1 / l1);
+    _v0.copy(limb.lowerAxis).applyQuaternion(lower.quaternion).normalize();
+    _u.copy(_u0).lerp(upperTo, share).normalize();
+    _v.copy(_v0).lerp(lowerTo, share).normalize();
+    limitLimb(_u, _v, limb.side, limb.limits);
+    turnLimb(limb, l1, 0);
+}
+
+/** Turns the limb's parts from _u0, _v0 (as they are) to _u, _v; `l1` and `l2` are its parts' lengths. */
+function turnLimb(limb: LimbParts, l1: number, l2: number): void {
+    const upper = limb.upper[0], end = limb.end[0];
     // The upper part turns about its joint; the lower is moved to the new middle joint and turned; the end follows.
     _q.setFromUnitVectors(_u0, _u);
     for (const o of limb.upper) o.quaternion.premultiply(_q);

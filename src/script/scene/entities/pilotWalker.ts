@@ -8,7 +8,8 @@ import { Model, ModelManager } from '../models/models';
 import { Scene, SceneLayers } from '../scene';
 import { updateUniforms } from '../utils';
 import { PILOT_BARE_HEAD_NODES, PILOT_HELMET_NODES, PilotFigure, partBone } from './pilotFigure';
-import { ARM_LIMITS, ClipPoseKeeper, LEG_LIMITS, LimbParts, limitLimbParts } from './pilotJoints';
+import { ARM_LIMITS, ClipPoseKeeper, LEG_LIMITS, LimbParts, limitLimbParts, poseArm } from './pilotJoints';
+import { CrewGesture } from './crewAct';
 import { DEFAULT_PILOT_LOOK, PilotLook, armSpreadRad } from './pilotLook';
 import { FootGround, LegParts, SizedFootPlacer, stairPace, stairShare, stairStrideScale } from './pilotStairs';
 import {
@@ -163,6 +164,8 @@ export class PilotWalkerEntity implements Entity {
     seated = false;
     /** Seated, sits up, hands on the thighs, looking down at a desk or table, where a pilot leans back in a chair. */
     upright = false;
+    /** What they do with head, trunk and arms over the clip's pose (crewAct.ts); the feet turn with whoever sets `heading`. */
+    gesture: CrewGesture | undefined;
     /** Keeps the pose it has (one far off, whose breathing nobody sees), saving the work of bending the suit. */
     still = false;
     private posed = false;
@@ -331,6 +334,7 @@ export class PilotWalkerEntity implements Entity {
             this.spreadArms(armSpreadRad(this._look.girth));
             if (sat === 0) this.lean(this.feet.lean);
             else if (this.upright) this.sitUp(SIT_UP_RAD * sat);
+            if (this.gesture) gestureParts(this.upper, this.limbs, this.gesture);
             this.keeper?.end();
             this.figure?.skin();
         }
@@ -452,6 +456,39 @@ const _leanAxis = new THREE.Vector3(1, 0, 0);
 /** An arm spreads about the model's +Z: down (-Y) swings towards +X. */
 const _spreadAxis = new THREE.Vector3(0, 0, 1);
 
+const _gestureQ = new THREE.Quaternion();
+const _gestureTurn = new THREE.Quaternion();
+const _gestureU = new THREE.Vector3();
+const _gestureV = new THREE.Vector3();
+
+/** Turns `parts` by `q` about `pivot`. */
+function turnAbout(parts: readonly THREE.Object3D[], pivot: THREE.Vector3, q: THREE.Quaternion): void {
+    for (const o of parts) {
+        o.position.sub(pivot).applyQuaternion(q).add(pivot);
+        o.quaternion.premultiply(q);
+    }
+}
+
+/** The posed figure's upper body (upperBodyParts) and arms (among `limbs`) put to `g`: trunk about the waist, head about the neck, then the arms. */
+export function gestureParts(upper: readonly THREE.Object3D[], limbs: readonly LimbParts[], g: CrewGesture): void {
+    const waist = upper.find(o => partBone(o) === 'Torso'), head = upper.find(o => partBone(o) === 'Head');
+    if (!waist || !head) return;
+    _gestureTurn.setFromAxisAngle(UP, g.trunkYaw).multiply(_gestureQ.setFromAxisAngle(_leanAxis, g.trunkLean));
+    turnAbout(upper, _leanPivot.copy(waist.position), _gestureTurn);
+    // The nod is about the neck's own sideways, whichever way the head is turned.
+    _gestureQ.setFromAxisAngle(UP, g.headYaw);
+    _leanQ.setFromAxisAngle(_gestureU.copy(_leanAxis).applyQuaternion(_gestureQ), g.headPitch).multiply(_gestureQ);
+    turnAbout(upper.filter(o => !ARM_BONE.test(partBone(o)) && partBone(o) !== 'Torso'), _leanPivot.copy(head.position), _leanQ);
+    for (const limb of limbs) {
+        if (limb.limits !== ARM_LIMITS) continue;
+        const a = g.arms[limb.side > 0 ? 0 : 1];
+        if (a.share <= 0) continue;
+        poseArm(limb, _gestureU.copy(a.upper).applyQuaternion(_gestureTurn), _gestureV.copy(a.lower).applyQuaternion(_gestureTurn), a.share);
+    }
+}
+
+const ARM_BONE = /^(UpperArm|Forearm)[LR]$/;
+
 /** The meshes of the upper body, waist up: torso, head with what it wears (hair or helmet), both arms. */
 function upperBodyParts(model: Model): THREE.Object3D[] {
     const bones = new Set(['Torso', 'Head', 'UpperArmL', 'ForearmL', 'UpperArmR', 'ForearmR',
@@ -472,7 +509,11 @@ function legParts(model: Model): LegParts[] {
  * left (+X) side first; a limb missing a part is left out.
  */
 function limbParts(model: Model): LimbParts[] {
-    const volumes = model.lod[0]?.volumes ?? [];
+    return limbsOf(model.lod[0]?.volumes ?? []);
+}
+
+/** limbParts, of a figure's meshes. */
+export function limbsOf(volumes: readonly THREE.Object3D[]): LimbParts[] {
     const moved = (bone: string) => volumes.filter(o => ((o.userData.animNode as string | undefined) ?? o.name) === bone);
     const limbs: LimbParts[] = [];
     for (const [s, side] of [['L', 1], ['R', -1]] as const) {
