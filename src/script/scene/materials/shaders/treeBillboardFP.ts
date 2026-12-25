@@ -38,6 +38,9 @@ ${SNOW_OBJECT_PARS_FRAGMENT}
     return vBare > 0.5 ? 0.22 : 0.5;
   }
 
+  /** The most snow on bark, as a share of what the foliage carries. */
+  const float WOOD_SNOW = 0.7;
+
   /** The tree's colour at atlas texel \`texel\` (alpha already tested). */
   vec3 treeColour(vec4 texel) {
     float mx = max(texel.r, max(texel.g, texel.b));
@@ -49,9 +52,11 @@ ${SNOW_OBJECT_PARS_FRAGMENT}
     float canopyMask = step((mx - mn) / max(mx, 0.004), 0.15);
     vec3 leaf = vLeaf * texel.r * uLeafGain;
 #ifdef GROUND_SNOW
-    // It lies on the boughs that catch the light, the grey's bright side.
+    // It lies all over a tree, whose shading shows through; on a stone (gain 1)
+    // only where it catches the light, the grey's bright side.
     float bough = texel.r * uLeafGain;
-    leaf = mix(leaf, vSnowLit * min(0.55 + 0.45 * bough, 1.05), objectSnow(0.0) * smoothstep(0.55, 1.05, bough));
+    leaf = mix(leaf, vSnowLit * min(0.55 + 0.45 * bough, 1.05),
+      objectSnow(0.0) * max(smoothstep(0.55, 1.05, bough), step(1.01, uLeafGain)));
 #endif
     // The bark is an sRGB colour, like any picked by eye, but the scene is lit
     // in linear light (and encoded on write - see renderer.ts's
@@ -61,8 +66,8 @@ ${SNOW_OBJECT_PARS_FRAGMENT}
     vec3 bark = pow(texel.rgb, vec3(2.2));
     vec3 wood = bark * vTrunk * 0.7;
 #ifdef GROUND_SNOW
-    // Bare boughs carry a line of it.
-    wood = mix(wood, vSnowLit * 0.85, objectSnow(0.0) * vBare * 0.35);
+    // Less on trunk and branches: a bare tree still stands out from white ground.
+    wood = mix(wood, vSnowLit * 0.85, objectSnow(0.0) * WOOD_SNOW);
 #endif
     return mix(wood, leaf, canopyMask);
   }
@@ -109,10 +114,10 @@ ${TREE_FRAG_PARS}
   void main() {
     vec3 colour;
     if (vPointPx < ${TREE_POINT_DOT_PX.toFixed(1)}) {
-      // A bare tree is a dot of its twigs' brown.
-      colour = mix(vLeaf * 0.75, vec3(0.3, 0.23, 0.155) * vTrunk * 0.7, vBare);
+      // A bare tree is a dot of its bark's brown, decoded (treeSprites.ts's BARE_SHADE).
+      colour = mix(vLeaf * 0.75, vec3(0.057, 0.041, 0.023) * vTrunk * 0.7, vBare);
 #ifdef GROUND_SNOW
-      colour = mix(colour, vSnowLit * 0.9, objectSnow(0.0) * mix(0.6, 0.35, vBare));
+      colour = mix(colour, vSnowLit * 0.9, objectSnow(0.0) * mix(step(1.01, uLeafGain) * 0.4 + 0.6, WOOD_SNOW, vBare));
 #endif
     } else {
       // gl_PointCoord runs top to bottom, as the atlas cells do (canopy up).

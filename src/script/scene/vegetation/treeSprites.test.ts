@@ -71,12 +71,13 @@ describe('tree sprites', () => {
 });
 
 describe('bare trees', () => {
-    it('are bark alone, for every species that drops its leaves', () => {
+    it('are bark alone, in one colour, for every species that drops its leaves', () => {
         assert.equal(TREE_KIND_COUNT, SPECIES_COUNT + BARE_KINDS.length);
         for (let kind = SPECIES_COUNT; kind < TREE_KIND_COUNT; kind++) {
             for (const view of TREE_VIEWS) {
                 const colours = fills(generateTreeKindSprite(kind, view));
-                assert.ok(colours.length > 200, `${kind} ${view}: ${colours.length} shapes`);
+                assert.ok(colours.length > 60, `${kind} ${view}: ${colours.length} shapes`);
+                assert.equal(new Set(colours.map(String)).size, 1, `${kind} ${view}`);
                 assert.ok(!colours.some(isFoliage), `${kind} ${view}`);
             }
         }

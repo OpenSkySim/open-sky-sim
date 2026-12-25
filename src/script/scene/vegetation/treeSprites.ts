@@ -188,9 +188,9 @@ const LIGHT = normalize([-0.35, 1.0, -0.35]);
 /** Thinner than this (SVG units) a bark segment is drawn this thick: about a pixel of the 128 px atlas cell. */
 const MIN_BARK_W = 0.75;
 /** The same for a bare tree, whose crown is all twigs: at a full pixel each they closed it into a blob. */
-const MIN_TWIG_W = 0.1;
-/** Twigs are this much paler than the trunk, against the light and the open crown round them. */
-const TWIG_PALER = 1.75;
+const MIN_TWIG_W = 0.2;
+/** A bare tree is one colour from trunk to twig: its bark, this much darker, as wet winter wood is. */
+const BARE_SHADE = 0.75;
 
 interface Poly {
     pts: number[];
@@ -240,7 +240,7 @@ export function renderTreeModel(model: TreeModel, elevationDeg: number, leafTone
     const items: Item[] = [];
 
     const bark = hexRgb(model.bark);
-    // A bare crown shades nothing: its twigs are lit by where they are in it, and drawn finer.
+    // A bare crown shades nothing, and its twigs are drawn finer.
     const bare = model.leaves.length === 0 && model.fronds.length === 0;
     const minW = bare ? MIN_TWIG_W : MIN_BARK_W;
     for (const s of model.segs) {
@@ -249,11 +249,12 @@ export function renderTreeModel(model: TreeModel, elevationDeg: number, leafTone
         // A segment seen end-on is just its cross-section: a short square stub.
         const nx = L > 0.05 ? -(by - ay) / L : 1, ny = L > 0.05 ? (bx - ax) / L : 0;
         const wa = Math.max(s.ra * SX * k, minW), wb = Math.max(s.rb * SX * k, minW);
-        const tx = L > 0.05 ? 0 : wa, ty = 0;
+        // A bare tree's flat colour shows the hairline between two segments: they overlap a little.
+        const over = bare ? 0.3 : 0;
+        const tx = L > 0.05 ? ny * over : wa, ty = L > 0.05 ? -nx * over : 0;
         // Shaded where it runs inside the crown, under the leaves; the runtime
         // lights it further with the sun and sky (treeBillboardVP.ts's vTrunk).
-        const shade = !bare ? (inCrown(s.a) < 1 ? 0.7 : 0.95)
-            : s.ra < 0.05 ? TWIG_PALER * (0.75 + 0.35 * dot(normalize(sub(s.b, C)), LIGHT)) : 1.1;
+        const shade = bare ? BARE_SHADE : inCrown(s.a) < 1 ? 0.7 : 0.95;
         const quad = (outA: number, inA: number, rgb: V3): Poly => ({
             pts: [
                 ax + nx * wa * outA - tx, ay + ny * wa * outA - ty, bx + nx * wb * outA + tx, by + ny * wb * outA + ty,
@@ -262,7 +263,7 @@ export function renderTreeModel(model: TreeModel, elevationDeg: number, leafTone
             rgb,
         });
         const polys = [quad(1.05, 1.05, [bark[0] * shade, bark[1] * shade, bark[2] * shade])];
-        if (wa > 1.6) {
+        if (wa > 1.6 && !bare) {
             // The lit side of a trunk or a heavy limb.
             const lit = shade * 1.35;
             polys.push(quad(1.05, -0.2, [bark[0] * lit, bark[1] * lit, bark[2] * lit]));
