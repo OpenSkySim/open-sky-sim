@@ -530,15 +530,44 @@ function overalls(t: Tailor, seam: Colour): void {
     }
 }
 
-/** The deck's white helmet with its ear cups. */
+/** The deck's ear defenders alone, as on a noise-protection set: a big black cup over each ear, a black band over the crown, no helmet, the head bare. */
 function deckHelmet(t: Tailor): void {
-    t.capRings([[0.102, 0.122, 0.135, 0.012], [0.106, 0.126, 0.18, 0.01], [0.1, 0.12, 0.235, 0.004], [0.068, 0.082, 0.277, 0]], () => 'helmet', 'helmet');
+    // How far the head (and the hair over the ear) stands out at height y (m from the skull's middle): the cup's inner face follows it.
+    const SIDE_AT: [number, number][] = [[0.03, 0.04], [0.05, 0.054], [0.07, 0.064], [0.09, 0.075], [0.11, 0.083], [0.13, 0.086], [0.15, 0.086], [0.17, 0.084]];
+    const sideAt = (y: number) => {
+        if (y <= SIDE_AT[0][0]) return SIDE_AT[0][1];
+        for (let i = 0; i + 1 < SIDE_AT.length; i++) {
+            const [y0, x0] = SIDE_AT[i], [y1, x1] = SIDE_AT[i + 1];
+            if (y <= y1) return x0 + (x1 - x0) * (y - y0) / (y1 - y0);
+        }
+        return SIDE_AT[SIDE_AT.length - 1][1];
+    };
+    const GAP = -0.002;
     for (const side of [1, -1]) {
-        const ring = (r: number, x: number) => Array.from({ length: 9 }, (_, i) =>
-            t.cap(side * x, 0.105 + r * Math.cos(i * Math.PI / 4), -0.002 + r * 0.8 * Math.sin(i * Math.PI / 4)));
-        const middle = t.cap(0, 0.105, 0).p, away = new THREE.Vector3(side, 0, 0);
-        t.rows([ring(0.046, 0.085), ring(0.046, 0.115), ring(0.034, 0.124)], () => 'black', at => at.clone().sub(middle).setX(0).addScaledVector(away, 0.01));
-        t.rows([ring(0.034, 0.124), ring(0.0001, 0.125)], () => 'black', () => away);
+        // Each ring: its height offset r about the ear's middle, and how far out it stands from the head (depth).
+        // The cup covers the ear only: about 7 cm tall, centred on the ear at y 0.085.
+        const EAR_Y = 0.125, EAR_Z = -0.005;
+        /** The cup's front-to-back width, 20% more than its first size. */
+        const CUP_WIDTH = 1.2;
+        const ring = (r: number, depth: number) => Array.from({ length: 11 }, (_, i) => {
+            const y = EAR_Y + r * Math.cos(i * Math.PI / 5);
+            return t.cap(side * (sideAt(y) + GAP + depth), y, EAR_Z + r * 0.85 * CUP_WIDTH * Math.sin(i * Math.PI / 5));
+        });
+        const middle = t.cap(0, EAR_Y, EAR_Z).p, away = new THREE.Vector3(side, 0, 0);
+        t.rows([ring(0.036, 0), ring(0.04, 0.012), ring(0.03, 0.024)], () => 'black', at => at.clone().sub(middle).setX(0).addScaledVector(away, 0.012));
+        t.rows([ring(0.03, 0.024), ring(0.0001, 0.028)], () => 'black', () => away);
+    }
+    // The headband: over the hair from one cup to the other, a thin strip about 4 cm wide.
+    // The crown's profile (m above the skull's middle) across the band, from the cup on one side to the other.
+    const RIDGE: [number, number][] = [[0.104, 0.125], [0.098, 0.17], [0.086, 0.21], [0.07, 0.24], [0.052, 0.257], [0.03, 0.267], [0, 0.27]];
+    const across = [...RIDGE.map(([x, y]) => [-x, y] as [number, number]), ...RIDGE.slice(0, -1).reverse().map(([x, y]) => [x, y] as [number, number])];
+    const arc = (z: number) => across.map(([x, y]) => t.cap(x, y, z));
+    const up = (at: THREE.Vector3) => at.clone().sub(new THREE.Vector3(SKULL[0], SKULL[1] + 0.1, SKULL[2]));
+    t.rows([arc(-0.02), arc(0.02)], () => 'black', up);
+    // A thin steel arm from the band down to each cup, as on the muffs in the photo.
+    for (const side of [1, -1]) {
+        const strip = (x1: number, y1: number, x2: number, y2: number) => [-0.006, 0.006].map(z => [t.cap(side * x1, y1, z), t.cap(side * x2, y2, z)]);
+        t.rows(strip(0.081, 0.184, 0.1, 0.125), () => 'helmet', () => new THREE.Vector3(side, 0, 0));
     }
 }
 

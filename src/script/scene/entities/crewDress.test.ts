@@ -70,8 +70,9 @@ describe('the ship\'s company\'s dress', () => {
         }
     });
 
-    it('puts a cap over the hair, that follows the head', () => {
+    it('puts a cap over the hair, that follows the head (the deck ear protectors leave the head bare)', () => {
         for (const kind of KINDS) {
+            if (kind === 'overalls_helmet') continue;
             const box = new THREE.Box3();
             for (const { corners } of crewDressCut(kind, body)) for (const c of corners) if (c.face < 0) box.expandByPoint(c.p);
             assert.ok(box.max.y > hair.max.y && box.min.x < hair.min.x && box.max.x > hair.max.x && box.min.z < hair.min.z && box.max.z > hair.max.z, kind);
