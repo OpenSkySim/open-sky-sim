@@ -103,10 +103,10 @@ describe('pilot on stairs (pilotStairs.ts)', () => {
         assert.ok(Math.abs(stairStrideScale(1) * PILOT_WALK_STRIDE_M - STAIR_STRIDE_M) < 1e-9);
     });
 
-    for (const dir of [1, -1] as const) {
-        it(`climbs ${dir > 0 ? 'up' : 'down'} a ship's ladder (tread 0.18 m, riser 0.25 m) a tread a step`, async () => {
+    for (const dir of [1, -1] as const) for (const tread of [0.18, 0.125]) {
+        it(`climbs ${dir > 0 ? 'up' : 'down'} a ship's ladder (tread ${tread} m, riser 0.25 m) a tread a step`, async () => {
             const flat = await walkStair(dir, 1000, 0);
-            const r = await walkStair(dir, 0.18, 0.25);
+            const r = await walkStair(dir, tread, 0.25);
             assert.ok(r.falls.length >= 8, `${r.falls.length} footfalls`);
             for (const f of r.falls) assert.ok(f.off < 0.03, `footfall ${f.off.toFixed(3)} m off its tread's middle`);
             for (let k = 1; k < r.falls.length; k++) {

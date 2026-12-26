@@ -58,10 +58,10 @@ const BELOW: BelowDecks = perCarrier({
     ulyanovsk: {
         portX: -21, starboardX: 18, roomsX: 33, topY: 13.2,
         lifts: [box(17.7, 4, -32.5, 19.6, 12, -7.9), box(17.7, 4, 58.1, 19.6, 12, 83.1), box(-23, 4, 102.7, -20.7, 12, 125.5)],
-        hangarDoor: box(17.8, 4, 14.5, 18.4, 7.2, 16.5),
+        hangarDoor: box(17.8, 4, 32.35, 18.4, 7.2, 34.35),
         // The hatches of the first ladder and the last.
-        hangarVia: { applies: eye => eye.y > 8.1, opening: box(18, 7.6, 16.2, 20.1, 8.1, 20.6) },
-        wayOutVia: { applies: eye => eye.y < 13, opening: box(28.4, 13.1, 34.4, 30.3, 13.7, 39.5) },
+        hangarVia: { applies: eye => eye.y > 8.1, opening: box(28.4, 7.6, 35.2, 30.3, 8.1, 37) },
+        wayOutVia: { applies: eye => eye.y < 13, opening: box(28.4, 13.1, 34.9, 30.3, 13.7, 36.7) },
         wayOut: box(28.4, 13.3, 42, 30.3, 16.6, 43.2),
     },
 });

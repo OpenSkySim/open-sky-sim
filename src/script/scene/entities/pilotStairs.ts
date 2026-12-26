@@ -26,7 +26,7 @@ import { PILOT_WALK_STRIDE_M } from './pilotWalk';
 /** One cycle (two steps) on a stair before its treads are measured (m): a tread a step. */
 export const STAIR_STRIDE_M = 0.6;
 /** The stair stride, two treads, is kept within these (m). */
-const STAIR_STRIDE_MIN_M = 0.3;
+const STAIR_STRIDE_MIN_M = 0.2;
 const STAIR_STRIDE_MAX_M = 0.8;
 /** Grade (rise per metre along the heading) from which the floor counts as a stair, and by which it fully does. */
 const STAIR_GRADE_FROM = 0.15;
@@ -68,7 +68,7 @@ const RISER_MIN_M = 0.03;
 /** ... and a stair's riser is no higher than this (m): two footfalls further apart are not two treads on (a long frame's stride). */
 const RISER_MAX_M = 0.3;
 /** A tread is between these deep (m): otherwise it is no stair's, and the footfall stays where the stride puts it. */
-const TREAD_MIN_M = 0.15;
+const TREAD_MIN_M = 0.1;
 const TREAD_MAX_M = 0.5;
 /** A swing goes evenly, by time, but never this far behind the clip's (0..1). */
 const SWING_SLACK = 0.3;
@@ -120,6 +120,8 @@ const MAX_ROLL_RAD = THREE.MathUtils.degToRad(40);
 const BODY_TREAD_M = 0.27;
 /** Up or down a stair is told from the floor this far ahead and behind (m): more than a tread. */
 const STAIR_WAY_M = 0.4;
+/** ... and this far where that finds nothing: on a steep ladder the floor there is out of a foot's reach (FOOT_REACH_M). */
+const LADDER_WAY_M = 0.2;
 const BODY_SAMPLES = 5;
 /**
  * How fast the body's height follows its floor (per second): off a stair eased; on one a
@@ -367,9 +369,13 @@ export class PilotFootPlacer {
         this.lastZpos = position.z;
         // Up or down the stair along the heading: the floor ahead against the floor behind, far
         // enough apart never to be one tread; where they are level, the way it went before.
-        const before = this.floorAt(position, sin, cos, 0, STAIR_WAY_M, position.y, footGround);
-        const after = this.floorAt(position, sin, cos, 0, -STAIR_WAY_M, position.y, footGround);
-        if (before !== after) this.down = before < after;
+        for (const way of [STAIR_WAY_M, LADDER_WAY_M]) {
+            const before = this.floorAt(position, sin, cos, 0, way, position.y, footGround);
+            const after = this.floorAt(position, sin, cos, 0, -way, position.y, footGround);
+            if (before === after) continue;
+            this.down = before < after;
+            break;
+        }
         const stair = share > 0;
         const down = stair && this.down;
         if (!stair) this.measured = false;

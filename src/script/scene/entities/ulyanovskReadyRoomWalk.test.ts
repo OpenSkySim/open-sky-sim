@@ -44,7 +44,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         assert.ok(Math.abs(surface.floorAt(29.35, 41.5, 14) - 13.5) < 0.02, 'inside the island\'s stern door');
         assert.ok(Math.abs(surface.floorAt(29.35, 45, 14) - 13.5) < 0.02, 'the deck outside it');
         // The round doors' coamings, stepped over: 0.25 m up.
-        assert.ok(Math.abs(surface.floorAt(18.08, 15.5, 4.5) - 4.75) < 0.02, 'hangar door');
+        assert.ok(Math.abs(surface.floorAt(18.08, 33.35, 4.5) - 4.75) < 0.02, 'hangar door');
         assert.ok(Math.abs(surface.floorAt(22.75, 24.5, 8) - 8.25) < 0.02, 'ready room door');
         assert.ok(Math.abs(surface.floorAt(29.35, 31.58, 8) - 8.25) < 0.02, 'trunk door');
         assert.ok(Math.abs(surface.floorAt(29.35, 42.52, 13.5) - 13.75) < 0.02, 'island door');
@@ -93,37 +93,38 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         assert.ok(face >= 20, `${face} faces`);
     });
 
-    // Through the round door in the hangar's starboard wall, up the ladder in the
-    // niche aft of it, along the passage and into the room.
+    // Through the round door in the hangar's starboard wall, along the passage to the
+    // stack of ladders, up the first, round by the passage beside it and in at the
+    // ready room's aft door.
     const UP_FROM_HANGAR: [number, number][] = [
-        [16, 15.5], [19.05, 15.5],
-        [19.05, 22.1], [19.05, 24.5],
-        [23.45, 24.5], [24.35, 24.8],
-        [24.35, 28.5],
+        [16, 33.35], [29.35, 33.35],
+        [29.35, 37.7], [31.1, 38.6],
+        [31.1, 33.2], [29.35, 33.0],
+        [29.35, 30.3], [27.0, 30.1],
     ];
 
     it('walks from the hangar up the stair into the ready room', () => {
         const c = pilot();
-        c.place(12, 15.5, Math.PI / 2, 4.5);
+        c.place(12, 33.35, Math.PI / 2, 4.5);
         assert.ok(follow(c, UP_FROM_HANGAR, 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 8) < 0.01, `in the ready room: y ${c.y}`);
     });
 
     it('walks back down to the hangar', () => {
         const c = pilot();
-        c.place(24.35, 28.5, Math.PI, 8);
-        const route = [...UP_FROM_HANGAR].reverse().slice(1).concat([[12, 15.5]]) as [number, number][];
+        c.place(27.0, 30.1, Math.PI / 2, 8);
+        const route = [...UP_FROM_HANGAR].reverse().slice(1).concat([[12, 33.35]]) as [number, number][];
         assert.ok(follow(c, route, 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 4.5) < 0.01, `on the hangar floor: y ${c.y}`);
     });
 
-    // From the start, across behind the chairs to the aft door, along the passage
-    // to the niche and up its ladder forward, round to the next one and up that aft
-    // into the island, and straight on out of the door in its stern.
+    // From the start, across behind the chairs to the aft door and straight up the
+    // ladder aft of it; round by the gallery deck's passage to the foot of the next,
+    // right over it, up into the island, and straight on out of the door in its stern.
     const UP_TO_DECK: [number, number][] = [
-        [29.35, 30.0], [29.35, 32.3],
-        [29.35, 38.15], [31.35, 38.15],
-        [31.35, 34.2], [29.35, 34.2],
+        [29.35, 30.0], [29.35, 33.5],
+        [29.35, 37.6], [27.65, 37.6],
+        [27.65, 34.7], [29.35, 34.65],
         [29.35, 41.5], [29.35, 45.0],
     ];
 
@@ -145,10 +146,10 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
 
     // The rooms of tools/ulyanovsk_decks.py: into each from the passage of its deck, and what floor it is on.
     const ROOMS: { name: string; deck: 'hangar' | 'ready room' | 'gallery'; into: [number, number][] }[] = [
-        { name: 'workshop', deck: 'hangar', into: [[22.8, 15.5], [22.8, 13.2]] },
-        { name: 'stores', deck: 'hangar', into: [[29.6, 15.5], [29.6, 13.2]] },
-        { name: 'engine shop', deck: 'hangar', into: [[22.8, 15.5], [22.8, 17.8]] },
-        { name: 'pump room', deck: 'hangar', into: [[29.6, 15.5], [29.6, 17.8]] },
+        { name: 'workshop', deck: 'hangar', into: [[22.8, 33.35], [22.8, 31.05]] },
+        { name: 'stores', deck: 'hangar', into: [[29.6, 33.35], [29.6, 31.05]] },
+        { name: 'engine shop', deck: 'hangar', into: [[22.8, 33.35], [22.8, 35.65]] },
+        { name: 'pump room', deck: 'hangar', into: [[27.65, 33.35], [27.65, 39.7]] },
         { name: 'flight gear', deck: 'ready room', into: [[18.9, 28.4], [21.0, 28.4]] },
         { name: 'mess', deck: 'ready room', into: [[18.9, 35.8], [21.0, 35.8], [26.0, 36.0]] },
         { name: 'cabins', deck: 'ready room', into: [[18.9, 43.6], [21.3, 43.6], [25.0, 43.6]] },
@@ -160,11 +161,11 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
     ];
     const DECKS = {
         // From the hangar's side of its door, the foot of the stair, in the passage.
-        hangar: { y: 4.5, start: [16.5, 15.5], way: [[19.05, 15.5], [21, 15.5]] },
+        hangar: { y: 4.5, start: [16.5, 33.35], way: [[19.05, 33.35], [21, 33.35]] },
         // From the ready room's door in the corridor, to the passage aft off it.
         'ready room': { y: 8, start: [21.5, 24.5], way: [[19.05, 24.5], [19.05, 26.5]] },
         // From the ready room up the ladder in the niche aft of it, and out into the passage.
-        gallery: { y: 10.9, start: [29.35, 30], way: [[29.35, 32.2], [29.35, 38.15], [31.35, 38.15], [31.35, 34.2], [27.65, 34.2]] },
+        gallery: { y: 10.9, start: [29.35, 30], way: [[29.35, 33.5], [29.35, 37.6], [27.65, 37.6]] },
     } as const;
 
     for (const { name, deck, into } of ROOMS) {
@@ -184,9 +185,9 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
 
     it('goes from the hangar through every deck out onto the flight deck', () => {
         const c = pilot();
-        c.place(16.5, 15.5, 0, 4.5);
+        c.place(16.5, 33.35, 0, 4.5);
         const levels: number[] = [];
-        const route: [number, number][] = [...UP_FROM_HANGAR, [24.35, 30.1], ...UP_TO_DECK];
+        const route: [number, number][] = [...UP_FROM_HANGAR, ...UP_TO_DECK];
         assert.ok(follow(c, route, 200, p => {
             for (const y of [4.5, 8, 10.9, 13.5]) if (Math.abs(p.y - y) < 0.01 && !levels.includes(y)) levels.push(y);
         }), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
@@ -195,9 +196,9 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
 
     // The ladders (ulyanovsk_decks.py LADDERS): the middle, the foot and the top, and the decks they join.
     const LADDERS = [
-        { x: 19.05, z0: 17.1, z1: 19.62, y0: 4.5, y1: 8 },
-        { x: 31.35, z0: 37.5, z1: 35.34, y0: 8, y1: 10.9 },
-        { x: 29.35, z0: 35.3, z1: 37.28, y0: 10.9, y1: 13.5 },
+        { x: 29.35, z0: 35.2, z1: 36.95, y0: 4.5, y1: 8 },
+        { x: 29.35, z0: 35.2, z1: 36.7, y0: 8, y1: 10.9 },
+        { x: 29.35, z0: 35.2, z1: 36.575, y0: 10.9, y1: 13.5 },
     ];
 
     it('climbs each steep ladder up and down, a little off its middle too, no faster than a climb', () => {
@@ -214,7 +215,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
                 };
                 const at = () => `ladder ${l.x}, ${off} off: at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`;
                 assert.ok(follow(c, [[l.x + off, l.z1 + way * 0.5]], 30, seen) && Math.abs(c.y - l.y1) < 0.02, `up ${at()}`);
-                assert.ok(steepest > 1.1, `steep: ${steepest.toFixed(2)}`);
+                assert.ok(steepest > 1.7, `steep: ${steepest.toFixed(2)}`);
                 assert.ok(frames / 60 > 2, `${(frames / 60).toFixed(1)} s on it`);
                 assert.ok(follow(c, [[l.x + off, l.z0 - way * 0.5]], 30, seen) && Math.abs(c.y - l.y0) < 0.02, `down ${at()}`);
             }
@@ -222,17 +223,37 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
     });
 
     it('has no wall between a ladder niche and its passage', () => {
-        // Along each niche's open side, from the passage across it, clear of the ladder itself.
-        for (const x of [18.5, 19.0, 19.6]) assert.ok(!surface.blocked(x, 16.0, x, 16.5, 4.5), `hangar deck, x ${x}`);
-        for (let z = 34.8; z < 38.6; z += 0.4) assert.ok(!surface.blocked(29.9, z, 30.35, z, 8), `ready room deck, z ${z.toFixed(1)}`);
-        for (const z of [33.6, 34.2, 34.8, 37.8, 38.5]) assert.ok(!surface.blocked(28.2, z, 28.8, z, 10.9), `gallery deck, z ${z}`);
+        // Along each niche's open sides, from the passage across them, clear of the ladder itself.
+        for (const x of [28.9, 29.35, 29.8]) assert.ok(!surface.blocked(x, 34.0, x, 34.5, 4.5), `hangar deck, x ${x}`);
+        for (const x of [28.9, 29.35, 29.8]) for (const z of [34.0, 38.1]) assert.ok(!surface.blocked(x, z, x, z + 0.4, 8), `ready room deck, x ${x}, z ${z}`);
+        // No pillar left at the corners where two open sides meet: straight across each, either way.
+        for (const [x, z, y] of [[28.475, 34.225, 4.5], [30.225, 34.225, 8], [30.225, 38.275, 8]]) {
+            assert.ok(!surface.blocked(x - 0.3, z, x + 0.3, z, y) && !surface.blocked(x, z - 0.3, x, z + 0.3, y), `deck ${y}: a pillar at ${x}, ${z}`);
+            assert.ok(Math.abs(surface.floorAt(x, z, y + 0.3) - y) < 0.02, `deck ${y}: a floor at ${x}, ${z}`);
+        }
+        for (const z of [34.6, 34.9, 37.4, 37.9]) {
+            for (const y of [4.5, 10.9]) assert.ok(!surface.blocked(28.2, z, 28.8, z, y), `deck ${y}, z ${z}`);
+            assert.ok(!surface.blocked(30.0, z, 30.5, z, 8), `ready room deck, z ${z}`);
+        }
+    });
+
+    it('has ladders twice as wide as one of the crew, clear between the stringers all the way up', () => {
+        for (const l of LADDERS) for (const s of [-1, 1]) {
+            const x = l.x + s * (2 * CREW_HALF_WIDTH_M - 0.02);
+            for (const t of [0.2, 0.5, 0.8]) {
+                const z = l.z0 + t * (l.z1 - l.z0), y = l.y0 + t * (l.y1 - l.y0);
+                assert.ok(Math.abs(surface.floorAt(x, z, y + 0.4) - surface.floorAt(l.x, z, y + 0.4)) < 0.01, `ladder to ${l.y1}: a tread at x ${x.toFixed(2)}`);
+            }
+        }
     });
 
     it('keeps a pilot out of each hatch but at the top of its ladder', () => {
         for (const l of LADDERS) {
             const way = Math.sign(l.z1 - l.z0);
             const mid = l.z1 - way * 0.6;
-            assert.ok(surface.blocked(l.x, l.z0 - way * 0.6, l.x, l.z0 + way * 1.0, l.y1), `ladder ${l.x}: chained at the back`);
+            // Chained at the back too, or the next ladder stands there: nothing but up it.
+            if (LADDERS.some(o => o.y0 === l.y1)) assert.ok(surface.floorAt(l.x, l.z0 + 0.05, l.y1 + 0.3) > l.y1 + 0.2, `ladder to ${l.y1}: the next one over it`);
+            else assert.ok(surface.blocked(l.x, l.z0 - way * 0.6, l.x, l.z0 + way * 1.0, l.y1), `ladder to ${l.y1}: chained at the back`);
             for (const s of [-1, 1]) assert.ok(surface.blocked(l.x + s * 0.8, mid, l.x + s * 0.5, mid, l.y1), `ladder ${l.x}: chained at the side`);
         }
     });
@@ -241,17 +262,17 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         // Everywhere a pilot can get to from the hangar, a step at a time: on a deck, on a stair, or on a door's coaming.
         const STEP = 0.2;
         const seen = new Set<string>();
-        const todo: [number, number, number][] = [[18.8, 15.4, 4.5]];
+        const todo: [number, number, number][] = [[18.8, 33.3, 4.5]];
         const odd: string[] = [];
         while (todo.length) {
             const [x, z, y] = todo.pop()!;
             const key = `${Math.round(x / STEP)},${Math.round(z / STEP)},${Math.round(y / 0.5)}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            const stair = LADDERS.some(l => Math.abs(x - l.x) < 0.66 && z > Math.min(l.z0, l.z1) - 0.05 && z < Math.max(l.z0, l.z1) + 0.05);
+            const stair = LADDERS.some(l => Math.abs(x - l.x) < 0.75 && z > Math.min(l.z0, l.z1) - 0.05 && z < Math.max(l.z0, l.z1) + 0.05);
             const over = Math.min(...[4.5, 8, 10.9, 13.5].map(d => y - d).filter(d => d > -0.01));
             if (!stair && over > 0.4) odd.push(`${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`);
-            if (x < 18.1 || x > 33.05 || z < 4.95 || z > 47.05) { if (y < 13 && x > 18.1) odd.push(`out at ${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`); continue; }
+            if (x < 18.1 || x > 33.05 || z < 21.95 || z > 48.95) { if (y < 13 && x > 18.1) odd.push(`out at ${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`); continue; }
             for (const [dx, dz] of [[STEP, 0], [-STEP, 0], [0, STEP], [0, -STEP]]) {
                 const h = surface.floorAt(x + dx, z + dz, y);
                 if (!Number.isFinite(h) || h - y > 0.4 || surface.blocked(x, z, x + dx, z + dz, y)) continue;
@@ -344,7 +365,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
 
         it('shows them to someone on their own deck only', () => {
             const at = (x: number, y: number, z: number) => new Set(SHIP_CREW_POSTS.filter(p => crewPostInView(p, x, y, z)).map(p => p.y));
-            assert.deepEqual([...at(22, 4.5, 15.5)], [4.5]);
+            assert.deepEqual([...at(22, 4.5, 33.35)], [4.5]);
             assert.deepEqual([...at(19, 8, 30)], [8]);
             assert.deepEqual([...at(27.6, 10.9, 34)], [10.9]);
             assert.equal(at(0, 13.5, 0).size, 0);
@@ -354,18 +375,28 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
     it('walks back in from the deck and down to the ready room', () => {
         const c = pilot();
         c.place(29.35, 45, Math.PI, 13.5);
-        const route = [...UP_TO_DECK].reverse().slice(1).concat([[24.35, 30.1]]) as [number, number][];
+        const route = [...UP_TO_DECK].reverse().slice(1).concat([[27.0, 30.1]]) as [number, number][];
         assert.ok(follow(c, route, 120), `stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
         assert.ok(Math.abs(c.y - 8) < 0.01, `back in the ready room: y ${c.y}`);
     });
 
     it('goes through the round doors a little off their middle, as a player steers', () => {
         for (const off of [-0.3, 0.3]) {
-            for (const [from, to, y] of [[[15, 15.5 + off], [18.85, 15.5 + off], 4.5], [[29.35 + off, 45], [29.35 + off, 41], 13.5]] as const) {
+            for (const [from, to, y] of [[[15, 33.35 + off], [18.85, 33.35 + off], 4.5], [[29.35 + off, 45], [29.35 + off, 41], 13.5]] as const) {
                 const c = pilot();
                 c.place(from[0], from[1], Math.atan2(to[0] - from[0], to[1] - from[1]), y);
                 assert.ok(follow(c, [[to[0], to[1]]], 20), `off ${off}: stuck at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}`);
             }
+        }
+    });
+
+    it('has the stern door\'s leaf standing outside, beside the doorway', () => {
+        assert.ok(surface.blocked(30.48, 43.2, 30.48, 42.65, 13.5), 'against the stern, to starboard');
+        const inside = glbTriangles(GLB, n => n === 'ready_room');
+        // In the lobby nothing stands along its starboard wall any more (x 30.15), from the hatch to the door.
+        for (let i = 0; i < inside.length; i += 9) {
+            const [x, y, z] = [0, 1, 2].map(k => (inside[i + k] + inside[i + 3 + k] + inside[i + 6 + k]) / 3);
+            assert.ok(!(x > 29.9 && x < 30.12 && y > 13.8 && y < 15.5 && z > 41 && z < 42.4), `something at ${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}`);
         }
     });
 

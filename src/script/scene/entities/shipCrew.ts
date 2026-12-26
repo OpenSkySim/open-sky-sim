@@ -105,13 +105,16 @@ export const CREW_CLOTHES: Record<CrewDressKind, string> = {
     jacket_camo: '#4d5a37',
 };
 
-/** Ways about the Ulyanovsk (ulyanovsk_decks.py), each from the hangar's end up: the ladder to the ready room's deck, ... */
-const LADDER_UP: CrewWay = [[19.05, 15.45], [19.05, 16.6], [19.05, 20.3], [18.95, 21.5]];
-/** ... from the long passage there across and up the next ladder to the gallery deck's passage, ... */
-const TO_GALLERY: CrewWay = [[18.95, 40.15], [19.7, 40.13], [28.6, 40.13], [29.3, 40.15], [29.3, 38.3], [31.35, 38.3], [31.35, 34.2], [27.75, 34.2]];
+/**
+ * Ways about the Ulyanovsk (ulyanovsk_decks.py), each from the hangar's end up: from the hangar
+ * deck's passage up the first ladder of the stack and across to the long passage inboard, ...
+ */
+const LADDER_UP: CrewWay = [[29.35, 33.3], [29.35, 34.7], [29.35, 37.7], [29.35, 40.0], [28.6, 40.13], [19.7, 40.13], [18.95, 40.15]];
+/** ... from there back across, round the stack, up its next ladder and out into the gallery deck's passage, ... */
+const TO_GALLERY: CrewWay = [[18.95, 40.15], [19.7, 40.13], [28.6, 40.13], [31.1, 39.6], [31.1, 33.4], [29.35, 33.4], [29.35, 34.7], [29.35, 37.6], [27.65, 37.6]];
 /** ... and in at the doors: from the passage into the room. */
-const INTO_WORKSHOP: CrewWay = [[22.8, 15.45], [22.8, 13.0]];
-const INTO_STORES: CrewWay = [[29.6, 15.45], [29.6, 13.0], [28.9, 10.9]];
+const INTO_WORKSHOP: CrewWay = [[22.8, 33.3], [22.8, 30.85]];
+const INTO_STORES: CrewWay = [[29.6, 33.3], [29.6, 30.85], [28.9, 28.75]];
 const INTO_CABINS: CrewWay = [[18.95, 43.6], [21.3, 43.6]];
 const INTO_GEAR: CrewWay = [[18.95, 28.4], [21.1, 28.4], [21.2, 29.0]];
 
@@ -137,25 +140,25 @@ function post(room: string, y: number, dress: CrewDressKind, x: number, z: numbe
 /** A seat's hips are 0.1 m behind its middle (pilotSeats.ts SEAT_HIPS_BACK_M): the places given are the hips'. */
 const ULYANOVSK_POSTS = (): CrewPost[] => [
     // Hangar deck: at the bench and the table, along the shelves, on the engine, at the pumps' switchboard.
-    alone('work', post('workshop', HANGAR_DECK_Y, 'sailor', 20.6, 6.25, FORWARD)),
+    alone('work', post('workshop', HANGAR_DECK_Y, 'sailor', 20.6, 24.1, FORWARD)),
     // From the workshop's table to the stores, then up to the mess for a word at the tables.
-    ...tours('work', 24, post('workshop', HANGAR_DECK_Y, 'sailor', 22.7, 10.3, FORWARD), [
-        { way: [...back(INTO_WORKSHOP), ...INTO_STORES], to: { x: 28.35, z: 9.3, heading: STARBOARD, solo: 'work' }, stayS: 12 },
+    ...tours('work', 24, post('workshop', HANGAR_DECK_Y, 'sailor', 22.7, 28.15, FORWARD), [
+        { way: [...back(INTO_WORKSHOP), ...INTO_STORES], to: { x: 28.35, z: 27.15, heading: STARBOARD, solo: 'work' }, stayS: 12 },
         { way: [...back(INTO_STORES), ...LADDER_UP, [18.95, 35.8], [21.3, 35.8]], to: { x: 21.2, z: 38.6, heading: FORWARD, solo: 'watch' }, stayS: 14 },
     ], [[21.3, 35.8], [18.95, 35.8], ...back(LADDER_UP), ...INTO_WORKSHOP],
-        mate(post('workshop', HANGAR_DECK_Y, 'sailor', 23.75, 10.35, FORWARD), [27.35, 10.0, STARBOARD + 0.6], [21.2, 37.6, STARBOARD])),
-    alone('work', post('stores', HANGAR_DECK_Y, 'jumper', 27.25, 8.2, PORT)),
+        mate(post('workshop', HANGAR_DECK_Y, 'sailor', 23.75, 28.2, FORWARD), [27.35, 27.85, STARBOARD + 0.6], [21.2, 37.6, STARBOARD])),
+    alone('work', post('stores', HANGAR_DECK_Y, 'jumper', 27.25, 26.05, PORT)),
     // Three of them: at the engine, round aft of it to its other side, across to the pumps,
     // and out into the hangar for a look.
-    ...tours('work', 21, post('engine_shop', HANGAR_DECK_Y, 'sailor', 23.95, 23.9, PORT), [
-        { way: [[24.2, 24.9], [21.7, 24.9]], to: { x: 21.7, z: 21.4, heading: STARBOARD, solo: 'work' }, stayS: 17 },
-        { way: [[21.75, 20.6], [21.9, 19.0], [22.8, 17.9], [22.8, 15.45], [29.6, 15.45], [29.6, 17.9], [28.2, 19.2], [27.5, 20.2]], to: { x: 27.55, z: 22.5, heading: STARBOARD, solo: 'work' }, stayS: 14 },
-        { way: [[27.5, 20.2], [28.2, 19.2], [29.6, 17.9], [29.6, 15.45], [16.4, 15.45], [15.6, 18.5]], to: { x: 14.0, z: 19.4, heading: STARBOARD + 0.5, solo: 'watch' }, stayS: 12 },
-    ], [[15.6, 18.5], [16.4, 15.45], [22.8, 15.45], [22.8, 17.9], [24.2, 20.2]],
-        mate(post('engine_shop', HANGAR_DECK_Y, 'sailor', 23.9, 22.75, PORT), [21.7, 22.5, STARBOARD], [27.5, 21.4, STARBOARD], [15.7, 20.9, PORT]),
-        mate(post('engine_shop', HANGAR_DECK_Y, 'sailor', 23.85, 21.6, PORT), [21.7, 23.6, STARBOARD], [27.5, 20.35, STARBOARD], [14.2, 21.2, FORWARD])),
-    alone('work', post('engine_shop', HANGAR_DECK_Y, 'sailor', 21.5, 25.75, AFT)),
-    alone('work', post('pump_room', HANGAR_DECK_Y, 'jumper', 28.6, 26.1, AFT)),
+    ...tours('work', 21, post('engine_shop', HANGAR_DECK_Y, 'sailor', 23.95, 41.75, PORT), [
+        { way: [[24.2, 42.75], [21.7, 42.75]], to: { x: 21.7, z: 39.25, heading: STARBOARD, solo: 'work' }, stayS: 17 },
+        { way: [[21.75, 38.45], [21.9, 36.85], [22.8, 35.75], [22.8, 33.3], [27.65, 33.3], [27.65, 39.8], [27.5, 41.6]], to: { x: 27.55, z: 44.4, heading: STARBOARD, solo: 'work' }, stayS: 14 },
+        { way: [[27.5, 41.6], [27.65, 39.8], [27.65, 33.3], [16.6, 33.3], [16.2, 30.2]], to: { x: 15.0, z: 29.2, heading: STARBOARD - 0.5, solo: 'watch' }, stayS: 12 },
+    ], [[16.2, 30.2], [16.6, 33.3], [22.8, 33.3], [22.8, 35.75], [24.2, 38.05]],
+        mate(post('engine_shop', HANGAR_DECK_Y, 'sailor', 23.9, 40.6, PORT), [21.7, 40.35, STARBOARD], [27.5, 43.3, STARBOARD], [16.4, 28.4, PORT]),
+        mate(post('engine_shop', HANGAR_DECK_Y, 'sailor', 23.85, 39.45, PORT), [21.7, 41.45, STARBOARD], [27.5, 42.25, STARBOARD], [15.4, 27.8, AFT])),
+    alone('work', post('engine_shop', HANGAR_DECK_Y, 'sailor', 21.5, 43.6, AFT)),
+    alone('work', post('pump_room', HANGAR_DECK_Y, 'jumper', 28.6, 48.0, AFT)),
     // Ready room deck: the flight gear's keeper, the cook at the counter, three at the tables, one at a cabin's desk.
     // To the officer in the cabins, by the long passage, and up to those off watch in the bunk room.
     ...tours('watch', 16, post('gear', READY_ROOM_DECK_Y, 'sailor', 21.7, 29.9, STARBOARD), [
@@ -262,7 +265,7 @@ function deckPosts(): CrewPost[] {
 
 /** From the hangar, clear of those by the Yak-44, through the starboard door. */
 const KUZ_TO_READY_ROOM: CrewWay = [[15.3, 37.5], [15.3, 16], [13.9, 12], [13.9, 8], [16, 2], [19.1, 2], [19.1, 11], [24.5, 11], [25.4, 11.4]];
-const ULY_TO_ENGINE_SHOP: CrewWay = [[15.3, 37.5], [16.2, 22], [16.4, 15.45], [22.8, 15.45], [22.8, 17.9]];
+const ULY_TO_ENGINE_SHOP: CrewWay = [[15.3, 37.5], [16.4, 33.3], [22.8, 33.3], [22.8, 35.75]];
 
 /** In the hangar, round the helicopters' noses and the forward Yak-44 (KUZ_PARKED_AIRCRAFT). */
 const hangarPosts = (): CrewPost[] => [
@@ -285,10 +288,10 @@ const hangarPosts = (): CrewPost[] => [
         { way: [], to: { x: 13.7, z: 63.5, heading: PORT, solo: 'work' }, stayS: 15 },
         perCarrier<CrewLeg>({
             kuznetsov: { way: [[13.7, 39.5], ...KUZ_TO_READY_ROOM], to: { x: 25.4, z: 14.2, heading: STARBOARD, solo: 'watch' }, stayS: 14 },
-            ulyanovsk: { way: [[13.7, 39.5], ...ULY_TO_ENGINE_SHOP], to: { x: 25.2, z: 19.0, heading: AFT - 0.5, solo: 'watch' }, stayS: 14 },
+            ulyanovsk: { way: [[13.7, 39.5], ...ULY_TO_ENGINE_SHOP], to: { x: 25.2, z: 36.85, heading: AFT - 0.5, solo: 'watch' }, stayS: 14 },
         }),
     ], back(perCarrier({ kuznetsov: KUZ_TO_READY_ROOM, ulyanovsk: ULY_TO_ENGINE_SHOP })),
-        mate(inHangar('overalls_dark', 14.65, 40.1, PORT - 0.3), [14.65, 62.9, PORT], perCarrier({ kuznetsov: [24.6, 12.7, AFT + 0.6], ulyanovsk: [25.2, 17.9, AFT] }))),
+        mate(inHangar('overalls_dark', 14.65, 40.1, PORT - 0.3), [14.65, 62.9, PORT], perCarrier({ kuznetsov: [24.6, 12.7, AFT + 0.6], ulyanovsk: [25.2, 35.75, AFT] }))),
     ...walks('work', inHangar('overalls_dark', -3.4, 34, STARBOARD), [[-3.4, 36.5], [-3.4, 62]], { x: -3.4, z: 64.5, heading: STARBOARD, solo: 'watch' }, [16, 11],
         mate(inHangar('jacket_camo', -4.4, 35.1, STARBOARD), [-4.4, 63.6, STARBOARD - 0.8]),
         mate(inHangar('overalls', -4.8, 36.6, STARBOARD + 0.6), [-4.8, 62.1, STARBOARD - 0.9])),
