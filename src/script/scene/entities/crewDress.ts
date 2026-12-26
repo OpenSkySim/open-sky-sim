@@ -559,7 +559,7 @@ function deckHelmet(t: Tailor): void {
     }
     // The headband: over the hair from one cup to the other, a thin strip about 4 cm wide.
     // The crown's profile (m above the skull's middle) across the band, from the cup on one side to the other.
-    const RIDGE: [number, number][] = [[0.104, 0.125], [0.098, 0.17], [0.086, 0.21], [0.07, 0.24], [0.052, 0.257], [0.03, 0.267], [0, 0.27]];
+    const RIDGE: [number, number][] = [[0.104, 0.125], [0.098, 0.17], [0.086, 0.208], [0.07, 0.236], [0.052, 0.253], [0.03, 0.263], [0, 0.266]];
     const across = [...RIDGE.map(([x, y]) => [-x, y] as [number, number]), ...RIDGE.slice(0, -1).reverse().map(([x, y]) => [x, y] as [number, number])];
     const arc = (z: number) => across.map(([x, y]) => t.cap(x, y, z));
     const up = (at: THREE.Vector3) => at.clone().sub(new THREE.Vector3(SKULL[0], SKULL[1] + 0.1, SKULL[2]));
