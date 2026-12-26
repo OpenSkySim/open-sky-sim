@@ -12,7 +12,7 @@ import {
 } from './carrierDeckLayout';
 import { carrierDeckMarkings } from './carrierDeckMarkings';
 import { CarrierDeckSurface } from './carrierDeckSurface';
-import { LUNA_DEG_PER_CELL, lunaCell, lunaCellForEye } from './carrierLights';
+import { LUNA_CELLS, LUNA_OVERLAP_DEG, LUNA_SLICE_DEG, lunaAboveDeg, lunaCell, lunaCellLit } from './lunaSight';
 import * as THREE from 'three';
 import {
     CARRIER_CG_ABOVE_HOOK_M,
@@ -93,29 +93,47 @@ describe('carrier deck surface', () => {
 });
 
 describe('Luna landing sight', () => {
-    it('shows the middle cell on the path and steps one cell per band', () => {
-        assert.equal(lunaCell(0), 2);
-        assert.equal(lunaCell(LUNA_DEG_PER_CELL), 1);
-        assert.equal(lunaCell(5), 0);
-        assert.equal(lunaCell(-LUNA_DEG_PER_CELL), 3);
-        assert.equal(lunaCell(-5), 4);
+    const lit = (aboveDeg: number) => LUNA_CELLS.map((_, k) => k).filter(k => lunaCellLit(k, aboveDeg));
+
+    it('is green on the path, yellow above it, red below, flashing far off it', () => {
+        const at = (slices: number) => {
+            const cell = LUNA_CELLS[lunaCell(slices * LUNA_SLICE_DEG)];
+            return (cell.flashing ? 'flashing ' : '') + cell.colour;
+        };
+        assert.equal(at(0), 'green');
+        assert.equal(at(0.9), 'green');
+        assert.equal(at(-0.9), 'green');
+        assert.equal(at(2), 'yellow');
+        assert.equal(at(3.5), 'flashing yellow');
+        assert.equal(at(20), 'flashing yellow');
+        assert.equal(at(-1.5), 'red');
+        assert.equal(at(-2.5), 'flashing red');
+        assert.equal(at(-20), 'flashing red');
+    });
+
+    it('lights two boxes only where their bands meet, and always at least one', () => {
+        assert.deepEqual(lit(0), [2]);
+        assert.deepEqual(lit(LUNA_SLICE_DEG), [1, 2], 'yellow over green');
+        assert.deepEqual(lit(-LUNA_SLICE_DEG), [2, 3], 'green over red');
+        assert.deepEqual(lit(LUNA_SLICE_DEG + 2 * LUNA_OVERLAP_DEG), [1]);
+        for (let deg = -4; deg <= 4; deg += 0.01) {
+            const cells = lit(deg);
+            assert.ok(cells.includes(lunaCell(deg)) && cells.length <= 2, `${deg}: ${cells}`);
+        }
     });
 
     it('reads the eye against the glide path down the angled deck', () => {
-        const eyeAt = (short: number, aboveDeg: number) => {
-            const p = angledDeckPoint(HOOK_TOUCHDOWN_STATION_M - short);
+        for (const above of [0, 0.5, -1.2]) {
+            const p = angledDeckPoint(HOOK_TOUCHDOWN_STATION_M - 1500);
             const y = KUZ_DECK_Y + CARRIER_EYE_ABOVE_HOOK_M
-                + short * Math.tan((CARRIER_GLIDESLOPE_DEG + aboveDeg) * Math.PI / 180);
-            return lunaCellForEye(p.x, y, p.z);
-        };
-        assert.equal(eyeAt(1500, 0), 2, 'on the ball');
-        assert.equal(eyeAt(1500, 0.5), 1, 'a little high');
-        assert.equal(eyeAt(800, -1.2), 4, 'low: red');
+                + 1500 * Math.tan((CARRIER_GLIDESLOPE_DEG + above) * Math.PI / 180);
+            assert.ok(Math.abs(lunaAboveDeg(p.x, y, p.z)! - above) < 1e-6);
+        }
         // From ahead of the sight, or far off to the side, it shows nothing.
         const ahead = angledDeckPoint(HOOK_TOUCHDOWN_STATION_M + 50);
-        assert.equal(lunaCellForEye(ahead.x, 30, ahead.z), -1);
+        assert.equal(lunaAboveDeg(ahead.x, 30, ahead.z), undefined);
         const wide = angledDeckPoint(HOOK_TOUCHDOWN_STATION_M - 500, 600);
-        assert.equal(lunaCellForEye(wide.x, 40, wide.z), -1);
+        assert.equal(lunaAboveDeg(wide.x, 40, wide.z), undefined);
     });
 });
 

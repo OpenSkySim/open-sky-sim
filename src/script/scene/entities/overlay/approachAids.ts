@@ -107,6 +107,8 @@ export interface IlsDeviation {
     localizer: number;
     /** -1 = fly down (above path), +1 = fly up (below path). */
     glideslope: number;
+    /** Carrier only: degrees above the glide path, as the Luna measures it. */
+    aboveDeg?: number;
 }
 
 /**
@@ -186,6 +188,7 @@ function carrierIls(
     return {
         localizer: clamp1(g.offset / LOC_FULL_SCALE_M),
         glideslope: clamp1(-g.above / GS_FULL_SCALE_M),
+        aboveDeg: g.short > 0 ? g.angleDeg - CARRIER_GLIDESLOPE_DEG : undefined,
     };
 }
 

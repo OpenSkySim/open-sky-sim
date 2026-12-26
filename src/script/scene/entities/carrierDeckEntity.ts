@@ -20,10 +20,10 @@ import { updateUniforms } from '../utils';
 import { Entity } from '../entity';
 import { Scene, SceneLayers } from '../scene';
 import { ArrestorCarrierPose } from './arrestorCables';
-import { ANGLED_DECK_AXIS, KUZ_DECK_Y } from './carrierDeckLayout';
 import { DeckPaint, carrierDeckMarkings } from './carrierDeckMarkings';
 import { CarrierDeckSurface } from './carrierDeckSurface';
 import { buildCarrierLights } from './carrierLights';
+import { buildLuna } from './carrierLuna';
 import { ReadyRoomClockHands } from './carrierReadyRoomClock';
 import { SUN_STATE } from '../materials/shaders/sun';
 
@@ -59,8 +59,8 @@ export class CarrierDeckEntity implements Entity {
         hullTriangles: ArrayLike<number>,
     ) {
         const deck = new CarrierDeckSurface(hullTriangles);
-        // The Ulyanovsk shows her model as it is: no paint, deck lights or
-        // Luna drawn over it by the sim. Only the ready room clock's hands.
+        // The Ulyanovsk shows her model as it is: no paint or deck lights
+        // drawn over it by the sim, only the Luna and the ready room clock's hands.
         const drawn = !IS_ULYANOVSK;
         for (const [paint, xz] of drawn ? carrierDeckMarkings() : []) {
             const soup = deck.drape(xz, PAINT_LIFT_M);
@@ -87,51 +87,14 @@ export class CarrierDeckEntity implements Entity {
         }
 
         if (drawn) {
-            const { night, luna } = buildCarrierLights(deck, materials);
-            for (const o of night) this.night.add(o);
-            for (const o of luna) this.root.add(o);
-            this.root.add(this.lunaHousing(materials, luna));
+            for (const o of buildCarrierLights(deck, materials)) this.night.add(o);
         }
+        for (const o of buildLuna(materials)) this.root.add(o);
         this.root.add(this.night);
         this.clock = new ReadyRoomClockHands(materials);
         this.root.add(this.clock.object);
         this.anchor.set(0, 14, 0);
         this.syncRoot();
-    }
-
-    /** A dark panel behind the Luna's lights, so the unit reads by day. */
-    private lunaHousing(materials: SceneMaterialManager, luna: THREE.Object3D[]): THREE.Object3D {
-        const box = new THREE.Box3();
-        for (const o of luna) {
-            const g = (o as THREE.Points).geometry;
-            g.computeBoundingBox();
-            if (g.boundingBox) box.union(g.boundingBox);
-        }
-        const centre = box.getCenter(new THREE.Vector3());
-        const across = box.getSize(new THREE.Vector3());
-        const width = Math.hypot(across.x, across.z) + 1;
-        const height = across.y + 1;
-        const material = materials.build({
-            type: SceneMaterialPrimitiveType.MESH,
-            category: PaletteCategory.SCENERY_TREE_SHADOW,
-            rawColor: '#202226',
-            shaded: false,
-            depthWrite: true,
-        });
-        (material as THREE.ShaderMaterial).side = THREE.DoubleSide;
-        const panel = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
-        // Face aft down the angled deck, a little forward of the lights.
-        panel.position.copy(centre).addScaledVector(ANGLED_DECK_AXIS as THREE.Vector3, 0.15);
-        panel.lookAt(panel.position.clone().sub(ANGLED_DECK_AXIS as THREE.Vector3));
-        panel.name = 'lunaHousing';
-        panel.onBeforeRender = updateUniforms;
-        // Its post, down to the deck.
-        const postHeight = Math.max(0.5, centre.y - height / 2 - KUZ_DECK_Y);
-        const post = new THREE.Mesh(new THREE.PlaneGeometry(0.4, postHeight), material);
-        post.position.set(0, -(height + postHeight) / 2, 0.01);
-        post.onBeforeRender = updateUniforms;
-        panel.add(post);
-        return panel;
     }
 
     private syncRoot(): void {

@@ -27,6 +27,7 @@ import {
     isIlsApproachTarget,
 } from './approachAids';
 import { CARRIER_GLIDESLOPE_DEG } from '../carrierDeckLayout';
+import { LUNA_CELLS, LUNA_LIGHT_CATEGORY, lunaCell } from '../lunaSight';
 
 
 const ALTITUDE_HEIGHT = 32;
@@ -831,7 +832,10 @@ export class HUDEntity implements Entity {
         const tick = Math.max(2, Math.round(3 * geomScale));
         const needleTravel = arm - 2 * u;
         const datumColor = PaletteColor(palette, PaletteCategory.LIGHT_GREEN);
-        const ballColor = PaletteColor(palette, PaletteCategory.LIGHT_YELLOW);
+        // On the carrier the ball has the colour the Luna shows from this height.
+        const ballColor = PaletteColor(palette, dev.aboveDeg === undefined
+            ? PaletteCategory.LIGHT_YELLOW
+            : LUNA_LIGHT_CATEGORY[LUNA_CELLS[lunaCell(dev.aboveDeg)].colour]);
 
         // Reference box + center cross.
         painter.setColor(hudSecondaryColor);
@@ -859,7 +863,7 @@ export class HUDEntity implements Entity {
             .vLine(locX, cy - arm + u, cy + arm - u)
             .commit();
 
-        // Meatball: yellow ball rides the 3° glideslope relative to the datums.
+        // Meatball: the ball rides the 3° glideslope relative to the datums.
         const ballY = Math.round(cy - dev.glideslope * needleTravel);
         const ballR = Math.max(2, Math.round(3 * geomScale));
         painter.setColor(ballColor);
