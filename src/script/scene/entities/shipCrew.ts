@@ -174,6 +174,21 @@ const ULYANOVSK_POSTS = (): CrewPost[] => [
     ]),
     alone('eat', post('mess', READY_ROOM_DECK_Y, 'jumper', 25.2, 36.875, AFT, true)),
     alone('console', post('cabins', READY_ROOM_DECK_Y, 'officer', 27.1, 43.5, STARBOARD, true)),
+    // The command room, on the ready room's deck: a man at every radar console and two at the white one, ...
+    ...([[26.825, 'console'], [28.375, 'radio'], [29.925, 'console'], [31.475, 'console'], [33.025, 'work'], [34.575, 'console'], [36.125, 'radio'],
+        [37.89, 'console'], [40.49, 'work']] as const).map(([z, solo], i) =>
+        alone(solo, post('command_room', READY_ROOM_DECK_Y, i % 2 ? 'sailor' : 'jumper', 36.77, z, STARBOARD, true))),
+    // ... three at the forward tables, one at the plotting table, one writing at the last, ...
+    ...talking([
+        post('command_room', READY_ROOM_DECK_Y, 'officer', 33.85, 27.8, STARBOARD, true),
+        post('command_room', READY_ROOM_DECK_Y, 'officer', 33.85, 29.15, STARBOARD, true),
+        post('command_room', READY_ROOM_DECK_Y, 'officer', 35.0, 26.5, AFT - 0.5),
+    ]),
+    alone('work', post('command_room', READY_ROOM_DECK_Y, 'sailor', 33.95, 32.9, STARBOARD)),
+    alone('work', post('command_room', READY_ROOM_DECK_Y, 'officer', 33.85, 34.55, STARBOARD, true)),
+    // ... and the watch officer, along the consoles and back.
+    ...walks('work', post('command_room', READY_ROOM_DECK_Y, 'officer', 35.0, 37.35, FORWARD),
+        [[36.01, 38.0], [36.01, 26.9]], { x: 36.0, z: 26.2, heading: FORWARD, solo: 'watch' }, [17, 12]),
     // Gallery deck. Flight operations: two at the consoles, one at the plot, one at the board.
     alone('console', post('flight_ops', GALLERY_DECK_Y, 'jumper', 20.5, 24.25, PORT, true)),
     alone('radio', post('flight_ops', GALLERY_DECK_Y, 'sailor', 20.5, 27.55, PORT, true)),

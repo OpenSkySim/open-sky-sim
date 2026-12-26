@@ -153,6 +153,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         { name: 'flight gear', deck: 'ready room', into: [[18.9, 28.4], [21.0, 28.4]] },
         { name: 'mess', deck: 'ready room', into: [[18.9, 35.8], [21.0, 35.8], [26.0, 36.0]] },
         { name: 'cabins', deck: 'ready room', into: [[18.9, 43.6], [21.3, 43.6], [25.0, 43.6]] },
+        { name: 'command room', deck: 'ready room', into: [[18.95, 40.15], [28.6, 40.1], [34.3, 40.0], [36.05, 38.8], [36.05, 26.6]] },
         { name: 'flight operations', deck: 'gallery', into: [[27.65, 26.0], [25.4, 26.0]] },
         { name: 'bunk room', deck: 'gallery', into: [[27.65, 34.0], [25.0, 34.0]] },
         { name: 'wardroom', deck: 'gallery', into: [[27.65, 42.5], [25.2, 42.5]] },
@@ -272,7 +273,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
             const stair = LADDERS.some(l => Math.abs(x - l.x) < 0.75 && z > Math.min(l.z0, l.z1) - 0.05 && z < Math.max(l.z0, l.z1) + 0.05);
             const over = Math.min(...[4.5, 8, 10.9, 13.5].map(d => y - d).filter(d => d > -0.01));
             if (!stair && over > 0.4) odd.push(`${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`);
-            if (x < 18.1 || x > 33.05 || z < 21.95 || z > 48.95) { if (y < 13 && x > 18.1) odd.push(`out at ${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`); continue; }
+            if (x < 18.1 || x > 39.25 || z < 21.95 || z > 48.95) { if (y < 13 && x > 18.1) odd.push(`out at ${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)}`); continue; }
             for (const [dx, dz] of [[STEP, 0], [-STEP, 0], [0, STEP], [0, -STEP]]) {
                 const h = surface.floorAt(x + dx, z + dz, y);
                 if (!Number.isFinite(h) || h - y > 0.4 || surface.blocked(x, z, x + dx, z + dz, y)) continue;
@@ -319,7 +320,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
     describe('the ship\'s company in the new rooms', () => {
         const rooms: Record<string, string> = {
             workshop: 'workshop', stores: 'stores', engine_shop: 'engine shop', pump_room: 'pump room', gear: 'flight gear', mess: 'mess',
-            cabins: 'cabins', flight_ops: 'flight operations', bunk_room: 'bunk room', wardroom: 'wardroom', chart_room: 'chart room', radio_room: 'radio room',
+            cabins: 'cabins', command_room: 'command room', flight_ops: 'flight operations', bunk_room: 'bunk room', wardroom: 'wardroom', chart_room: 'chart room', radio_room: 'radio room',
         };
 
         it('has someone in every room, on its deck, and nobody in a pilot\'s suit', () => {
