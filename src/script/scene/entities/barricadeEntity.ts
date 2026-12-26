@@ -9,8 +9,8 @@
  *
  * Straps are flat ribbons (double-sided: they bend every which way on the
  * airframe), each engaging strap two plies, a loop slung over the upper
- * belt; the purchase cables black ribbons, the stanchions boxes hinged at
- * their feet. Far off, everything drops to 1 px lines like the wires do.
+ * belt; the purchase cables black ribbons, the stanchions dark flat
+ * tapering masts hinged at their feet. Far off, everything drops to 1 px lines like the wires do.
  */
 import * as THREE from 'three';
 import { Palette, PaletteCategory } from '../../config/palettes/palette';
@@ -24,7 +24,6 @@ import { ArrestorCarrierPose } from './arrestorCables';
 import {
     BARRICADE_DECK_Y,
     BARRICADE_HALF_SPAN_M,
-    BARRICADE_HEIGHT_M,
     BARRICADE_LOCAL_Z,
     BARRICADE_MID_X,
     BARRICADE_RAISE_S,
@@ -39,14 +38,24 @@ const CABLE_W_M = 0.05;
 const PLY_GAP_M = 0.025;
 /** Swung flat, the webbing lies this far above the deck (m). */
 const DECK_CLEARANCE_M = 0.02;
-/** Stanchion cross-section (m): stout enough to read against the deck from the groove. */
-const STANCHION_SIDE_M = 0.7;
+/**
+ * The stanchions as on the Kuznetsov's deck (a photograph of the net rigged,
+ * measured against the men by it): masts some four men tall, higher than the
+ * net, tapering from about a metre at the deck to a narrow head. Their
+ * outboard edge is all but upright, the inboard one leans away from the net.
+ */
+export const STANCHION_HEIGHT_M = 7;
+/** Across the deck from the hinge, inboard positive: outboard and inboard edge at the foot and at the head (m). */
+const STANCHION_FOOT_X_M = [-0.35, 0.6] as const;
+const STANCHION_HEAD_X_M = [-0.25, -0.05] as const;
+/** Fore and aft, half (m): a flat blade, as thin at the foot as at the head. */
+const STANCHION_HALF_Z_M = 0.075;
 /** A stanchion foot further than this (m) from the net's deck height has no deck under it in the map. */
 const STANCHION_FOOT_TOLERANCE_M = 2;
-/** Nylon webbing, black wire rope, light-grey stanchions (deck grey vanished into the deck). */
+/** Nylon webbing, black wire rope, dark grey stanchions, lit by the sun so their taper shows against the deck. */
 const WEBBING_COLOR = '#d6d0bf';
 const CABLE_COLOR = '#000000';
-const STANCHION_COLOR = '#c4c9ce';
+const STANCHION_COLOR = '#4a4e52';
 /** Camera distance at which ribbons give way to lines, with hysteresis (m). */
 const LOD_LINE_M = 350;
 const LOD_HYSTERESIS_M = 25;
@@ -99,7 +108,7 @@ function stanchionPoses(raise: number, deck: BarricadeDeck): [StanchionPose, Sta
         const h = deck.heightAt(x, BARRICADE_LOCAL_Z);
         const footY = Math.abs(h - deck.reference) > STANCHION_FOOT_TOLERANCE_M ? deck.reference : h;
         const base = new THREE.Vector3(x, footY, BARRICADE_LOCAL_Z);
-        const top = base.clone().add(new THREE.Vector3(0, BARRICADE_HEIGHT_M * Math.sin(theta), BARRICADE_HEIGHT_M * Math.cos(theta)));
+        const top = base.clone().add(new THREE.Vector3(0, STANCHION_HEIGHT_M * Math.sin(theta), STANCHION_HEIGHT_M * Math.cos(theta)));
         return { base, top };
     };
     return [make(BARRICADE_MID_X - BARRICADE_HALF_SPAN_M), make(BARRICADE_MID_X + BARRICADE_HALF_SPAN_M)];
@@ -117,6 +126,30 @@ function swing(out: THREE.Vector3, x: number, y: number, z: number, raise: numbe
     const s = Math.sin(theta), c = Math.cos(theta);
     const nz = BARRICADE_LOCAL_Z + a * c + b * s;
     return out.set(x, Math.max(deck.heightAt(x, nz) + DECK_CLEARANCE_M, hinge + a * s - b * c), nz);
+}
+
+/** A stanchion standing on its hinge (the origin), `inboard` +1 or -1: which way along X the net is. */
+export function stanchionGeometry(inboard: 1 | -1): THREE.BufferGeometry {
+    const ring = (y: number, [out, into]: readonly [number, number]) =>
+        [[out, -STANCHION_HALF_Z_M], [into, -STANCHION_HALF_Z_M], [into, STANCHION_HALF_Z_M], [out, STANCHION_HALF_Z_M]].map(([x, z]) => new THREE.Vector3(inboard * x, y, z));
+    const foot = ring(0, STANCHION_FOOT_X_M);
+    const head = ring(STANCHION_HEIGHT_M, STANCHION_HEAD_X_M);
+    const pos: number[] = [];
+    const tri = (...pts: THREE.Vector3[]) => (inboard > 0 ? pts : pts.reverse()).forEach(p => pos.push(p.x, p.y, p.z));
+    for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4;
+        tri(foot[i], head[i], head[j]);
+        tri(foot[i], head[j], foot[j]);
+    }
+    tri(head[0], head[3], head[2]);
+    tri(head[0], head[2], head[1]);
+    // The foot shows while it swings up out of the deck.
+    tri(foot[0], foot[1], foot[2]);
+    tri(foot[0], foot[2], foot[3]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    return g;
 }
 
 export class BarricadeEntity implements Entity {
@@ -186,12 +219,16 @@ export class BarricadeEntity implements Entity {
         this.lines.onBeforeRender = updateUniforms;
         this.root.add(this.lines);
 
-        // Hinged at the foot: the box hangs off its pivot along +Y.
-        const box = new THREE.BoxGeometry(STANCHION_SIDE_M, BARRICADE_HEIGHT_M, STANCHION_SIDE_M)
-            .translate(0, BARRICADE_HEIGHT_M * 0.5, 0);
-        const stanchionMat = flat(STANCHION_COLOR);
-        for (let i = 0; i < 2; i++) {
-            const m = new THREE.Mesh(box, stanchionMat);
+        // Hinged at the foot: each mast hangs off its pivot along +Y, port then starboard.
+        const stanchionMat = materials.build({
+            type: SceneMaterialPrimitiveType.MESH,
+            category: PaletteCategory.VEHICLE_PLANE_GREY,
+            shaded: true,
+            depthWrite: true,
+            rawColor: STANCHION_COLOR,
+        });
+        for (const inboard of [1, -1] as const) {
+            const m = new THREE.Mesh(stanchionGeometry(inboard), stanchionMat);
             m.frustumCulled = false;
             m.onBeforeRender = updateUniforms;
             this.stanchions.push(m);
@@ -464,7 +501,9 @@ export class BarricadeEntity implements Entity {
         // and stanchion base to the lower belt's end (the shackle).
         layout.upperHeads.forEach((corner, k) => {
             const i = 3 * corner;
+            // The mast's head, not over its hinge: a little outboard.
             this.webPendants[k][0].copy(stanchions[k].top);
+            this.webPendants[k][0].x += (k === 0 ? 1 : -1) * STANCHION_HEAD_X_M[1];
             this.webPendants[k][1].set(positions[i], positions[i + 1], positions[i + 2]);
         });
         layout.shackles.forEach((shackle, k) => {
