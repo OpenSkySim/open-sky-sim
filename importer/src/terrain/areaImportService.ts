@@ -81,9 +81,10 @@ export class AreaImportService {
 
     /**
      * The bake satellites' share of the log (tools/bake/tilePool.ts prints
-     * them into the same stream): every line about a satellite, in order.
+     * them into the same stream): every line about a satellite, in order, up
+     * to the timing report that ends the log (tools/areaImport.ts finishJob).
      */
-    readonly satelliteLog = computed(() => this.log().split('\n')
+    readonly satelliteLog = computed(() => this.log().split('\nWhere the time went\n')[0].split('\n')
         .map(l => l.trim())
         .filter(l => /\bsatellites?\b/i.test(l))
         .join('\n'));

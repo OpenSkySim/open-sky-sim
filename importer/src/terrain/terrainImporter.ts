@@ -55,7 +55,7 @@ import { TerrainMap } from './terrainMap';
                             class="min-h-0 min-w-0 flex-1 [&_.mat-mdc-form-field-flex]:h-full [&_.mat-mdc-form-field-infix]:h-full [&_.mat-mdc-text-field-wrapper]:h-full">
                             <mat-label>Log</mat-label>
                             <textarea #log matInput readonly aria-label="Import log"
-                                style="height: 100%; resize: none; font: 12px/1.4 ui-monospace, Consolas, monospace"
+                                style="height: 100%; resize: none; white-space: pre; font: 12px/1.4 ui-monospace, Consolas, monospace"
                                 [value]="service.log()" (scroll)="onLogScroll($event)"></textarea>
                         </mat-form-field>
                     }
