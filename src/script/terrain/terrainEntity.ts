@@ -2219,7 +2219,9 @@ export class TerrainEntity implements Entity {
                 continue;
             }
             this.landBatch.offer(meshes.land, !view || !meshes.land || !offScreen(meshes.land, meshes.group, view));
-            if (meshes.treeFarPoints?.visible) {
+            // Not under a hidden group (a tile drawn under its children): nothing
+            // moves it there (listShownUnder), and it stood round the camera.
+            if (meshes.treesGroup?.visible && meshes.treeFarPoints?.visible) {
                 this.farTreeBatch ??= this.makeFarTreeBatch(
                     (meshes.treeFarPoints.material as THREE.ShaderMaterial).uniforms.uMap.value as THREE.Texture);
                 this.farTreeBatch.offer(meshes.treeFarPoints);
