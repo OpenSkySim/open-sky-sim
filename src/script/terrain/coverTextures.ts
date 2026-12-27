@@ -26,12 +26,15 @@
 import * as THREE from 'three';
 import { EnuBasis, ecefToEnu, geodeticToEcef } from './geodesy';
 import { TerrainManifest, TextureStreamManifest, textureTileUrl } from './manifest';
-import { PTX_FLAG_WATER, PTX_NO_DATA, PtxTile, decodePtx } from './ptx';
+import { PTX_FLAG_WATER, PTX_NO_DATA, PTX_WATER, PtxTile, decodePtx } from './ptx';
 import { decodePtx2, isPtx2 } from './ptxFilter';
+import { CoverMipper, buildCoverMips } from './coverMips';
 import { TileIndex } from './tileIndex';
 import { TileMeshes } from './tileMesh';
+import { CoverPlacement } from './coverScatter';
 import { LAND_TONE_BASE, TerrainTone } from './tones';
 import { TileStore } from './tileStore';
+import { PRIORITY_IN_FRUSTUM } from './tileStreamer';
 import { TileKey, tileBounds } from './tiling';
 import { LeafZoomOf, leafZoomOf } from './leafZoom';
 
@@ -40,7 +43,7 @@ import { LeafZoomOf, leafZoomOf } from './leafZoom';
  * lives with the tile, so this only has to hold what is in flight or about
  * to be attached; an eviction here costs a re-fetch, nothing more.
  */
-const COVER_TEXTURE_CACHE_BYTES = 48 * 1024 * 1024;
+const COVER_TEXTURE_CACHE_BYTES = 64 * 1024 * 1024;
 
 /** What the land material's per-draw refresh reads off a tile's land mesh. */
 export interface CoverBinding {
@@ -58,6 +61,12 @@ export interface CoverBinding {
     /** Ground metres per texel, north-south. */
     texelM: number;
 }
+
+/**
+ * CoverBinding.fromM of a height-only tile: the texture is read everywhere,
+ * whatever the player's far-texture switch says, and no data is open sea.
+ */
+export const HEIGHT_ONLY_FROM_M = -2;
 
 /** Metres per degree of latitude, near enough for a texel's size. */
 const M_PER_DEG_LAT = 111_320;
@@ -155,65 +164,13 @@ export function coverFrame(id: TileKey, basis: EnuBasis, quantScale: number): Co
     };
 }
 
-/**
- * Mip chain for a cover raster, level 0 included, down to 1x1.
- *
- * Built here rather than by the GPU: a class byte averaged is garbage, and
- * three's generateMipmaps averages every channel. Colour is the mean of the
- * block's data texels; the class is the first data texel's in row order -
- * nearest, not majority, since by the time a block is minified this far its
- * class is one texel of hundreds on screen. A block with no data stays
- * no-data. 64 K texels take well under a millisecond.
- */
-export function buildCoverMips(texels: Uint8Array, size: number): Array<{ data: Uint8Array; width: number; height: number }> {
-    const levels = [{ data: texels, width: size, height: size }];
-    let src = texels;
-    let n = size;
-    while (n > 1) {
-        const half = n >> 1;
-        const dst = new Uint8Array(half * half * 4);
-        for (let y = 0; y < half; y++) {
-            for (let x = 0; x < half; x++) {
-                let count = 0, r = 0, g = 0, bl = 0, cls = PTX_NO_DATA;
-                for (let dy = 0; dy < 2; dy++) {
-                    for (let dx = 0; dx < 2; dx++) {
-                        const o = ((y * 2 + dy) * n + (x * 2 + dx)) * 4;
-                        const c = src[o + 3];
-                        if (c === PTX_NO_DATA) {
-                            continue;
-                        }
-                        if (count === 0) {
-                            cls = c;
-                        }
-                        r += src[o];
-                        g += src[o + 1];
-                        bl += src[o + 2];
-                        count++;
-                    }
-                }
-                const o = (y * half + x) * 4;
-                if (count > 0) {
-                    dst[o] = Math.round(r / count);
-                    dst[o + 1] = Math.round(g / count);
-                    dst[o + 2] = Math.round(bl / count);
-                }
-                dst[o + 3] = cls;
-            }
-        }
-        levels.push({ data: dst, width: half, height: half });
-        src = dst;
-        n = half;
-    }
-    return levels;
-}
-
 /** GPU bytes a cover texture of `size` costs, mips included. */
 export function coverTextureBytes(size: number): number {
     return Math.ceil(size * size * 4 * 4 / 3);
 }
 
 function buildCoverTexture(tile: PtxTile): THREE.DataTexture {
-    const mips = buildCoverMips(tile.texels, tile.size);
+    const mips = tile.mips ?? buildCoverMips(tile.texels, tile.size);
     const texture = new THREE.DataTexture(tile.texels, tile.size, tile.size, THREE.RGBAFormat, THREE.UnsignedByteType);
     texture.mipmaps = mips;
     texture.generateMipmaps = false;
@@ -258,6 +215,7 @@ export interface CoverTexturesStats {
 }
 
 export class CoverTextures {
+    private readonly mipper = new CoverMipper();
     private readonly store: TileStore<PtxTile> | undefined;
     private readonly bakeBasis: EnuBasis;
     private readonly minZoom: number;
@@ -280,8 +238,8 @@ export class CoverTextures {
             baseUrl: opts.baseUrl,
             url: (id) => textureTileUrl(opts.manifest, id.z, id.x, id.y, opts.baseUrl),
             // The hosted copy ships PTX2 (ptxFilter.ts): a WebP to decode first.
-            decode: (buf) => (isPtx2(buf) ? decodePtx2(new Uint8Array(buf)).then(decodePtx) : decodePtx(buf)),
-            sizeOf: (t) => t.texels.byteLength,
+            decode: async (buf) => this.mipper.withMips(isPtx2(buf) ? await decodePtx2(new Uint8Array(buf)).then(decodePtx) : decodePtx(buf)),
+            sizeOf: (t) => coverTextureBytes(t.size),
             maxBytes: COVER_TEXTURE_CACHE_BYTES,
             exists: (id) => this.has(id),
         });
@@ -331,7 +289,7 @@ export class CoverTextures {
             this.syncUnderlay(id, meshes);
             return;
         }
-        if (meshes.cover !== undefined || !this.store || !this.wanted || !meshes.land) {
+        if (meshes.cover !== undefined || !this.store || !(this.wanted || meshes.heightOnly) || !meshes.land) {
             return;
         }
         if (this.store.isAbsent(id)) {
@@ -357,6 +315,62 @@ export class CoverTextures {
         });
     }
 
+    /**
+     * Ask for the textures of coarse tiles whose meshes are asked for too, so
+     * that a height-only tile is ready when its mesh is. Asked for only then,
+     * the texture cost every level on the way down a second round trip.
+     */
+    prefetch(wants: ReadonlyArray<{ id: TileKey }>): void {
+        for (const { id } of wants) {
+            if (this.store && !this.isLeaf(id) && !this.store.has(id) && !this.store.isAbsent(id)) {
+                void this.store.request(id, PRIORITY_IN_FRUSTUM);
+            }
+        }
+    }
+
+    /**
+     * Whether an uploaded tile can be drawn as it should look. A height-only
+     * tile has nothing to show without its texture, so it waits for that (or
+     * for the news that there is none), its parent drawn meanwhile. Asking
+     * requests the texture: attach is only called for tiles already drawn.
+     */
+    ready(id: TileKey, meshes: TileMeshes, priority: number): boolean {
+        if (!meshes.heightOnly) {
+            return true;
+        }
+        if (meshes.cover === undefined) {
+            this.attach(id, meshes, priority);
+        }
+        return meshes.cover !== 'pending';
+    }
+
+    /** The texel of a bound texture under a lon/lat, or undefined over water, no data and off the tile. */
+    landTexelAt(id: TileKey, meshes: TileMeshes, lon: number, lat: number): { cls: number; rgb: number } | undefined {
+        if (!(meshes.cover instanceof THREE.DataTexture)) {
+            return undefined;
+        }
+        const { data, width } = meshes.cover.image as { data: Uint8Array; width: number };
+        const b = tileBounds(id);
+        const x = Math.floor((lon - b.west) / (b.east - b.west) * width);
+        const y = Math.floor((b.north - lat) / (b.north - b.south) * width);
+        if (x < 0 || y < 0 || x >= width || y >= width) {
+            return undefined;
+        }
+        const o = (y * width + x) * 4;
+        return data[o + 3] >= PTX_WATER ? undefined
+            : { cls: data[o + 3], rgb: (data[o] << 16) | (data[o + 1] << 8) | data[o + 2] };
+    }
+
+    /** A bound texture and where it lies on its tile, for the scatter of a height-only one. */
+    placement(meshes: TileMeshes): CoverPlacement | undefined {
+        const binding = meshes.land?.userData.cover as CoverBinding | undefined;
+        if (!binding) {
+            return undefined;
+        }
+        const { data, width } = binding.texture.image as { data: Uint8Array; width: number };
+        return { east: binding.east, north: binding.north, k: binding.k, texels: data, size: width };
+    }
+
     private bind(id: TileKey, meshes: TileMeshes, tile: PtxTile): void {
         const land = meshes.land;
         if (!land) {
@@ -377,6 +391,9 @@ export class CoverTextures {
                 if (leaf) {
                     return leafCoverOverrideM ?? coverFromM;
                 }
+                if (meshes.heightOnly) {
+                    return HEIGHT_ONLY_FROM_M;
+                }
                 return meshes.coverUnderlay?.[0].visible ? -1 : underlay ? 0 : coverFromM;
             },
         };
@@ -389,7 +406,8 @@ export class CoverTextures {
 
     /** Show or hide a bound coarse tile's sheets as setCoverUnderlay says, building them the first time. */
     private syncUnderlay(id: TileKey, meshes: TileMeshes): void {
-        const want = underlay && !this.isLeaf(id);
+        // A height-only tile draws its water from the texture already.
+        const want = underlay && !this.isLeaf(id) && !meshes.heightOnly;
         const sheets = meshes.coverUnderlay;
         if (!sheets) {
             const binding = meshes.land?.userData.cover as CoverBinding | undefined;

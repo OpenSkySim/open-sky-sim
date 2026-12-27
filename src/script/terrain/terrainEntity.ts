@@ -31,7 +31,7 @@ import {
 } from './treeBillboards';
 import { CLUTTER_ELIGIBLE_CLASSES } from './stones';
 import {
-    ROCK_SIZE_M, ScatterCell, closeScatter, disposeScatterMesh, mergedTreePoints, planScatter, scatterCellsPerSide,
+    ScatterCell, closeScatter, disposeScatterMesh, mergedTreePoints, planScatter, scatterCellsPerSide,
     treePointMaterial, treePointsOf,
 } from './treeScatter';
 import { behindHorizon, sphereInFrustum } from './culling';
@@ -74,7 +74,10 @@ import { coverInPtmTile } from './finestCover';
 import { Airfield } from './airfields';
 import { clipWaterToBoxes } from './fillWaterClip';
 import { OceanPatch, buildOceanPatch, disposeOceanPatch, mergeOceanPatches } from './oceanPatch';
+import { scatterTileFromCover } from './coverScatter';
 import { PtmTile } from './ptm';
+import { PatchLayout, ROCK_SIZE_M } from './scatterPatches';
+import { RIVER_TEXTURE_MIN_TEXELS } from './ptx';
 import { QuadNode, Quadtree } from './quadtree';
 import { restoreBakedBorder, seamFillVisibleAt, stitchSeams } from './seamStitch';
 import { canCarryFill, fillVersionOf, showFill, writeFill } from './seamFillTail';
@@ -687,10 +690,23 @@ export class TerrainEntity implements Entity {
         }
         let tests: ScatterTests | undefined;
         const worker = this.scatterWorker;
-        const plan = densityScale > 0
-            ? planScatter(tile, densityScale, materials, { tree, stone }, onManMade,
-                scatterCellsPerSide(this.maxZoom - tile.id.z), undefined,
-                { worker, tileId: worker.openTile(keepOff), local: () => tests ??= scatterTests(keepOff) })
+        const cellsPerSide = scatterCellsPerSide(this.maxZoom - tile.id.z);
+        let source: PtmTile | undefined = densityScale > 0 ? tile : undefined;
+        let layout: PatchLayout | undefined;
+        if (source && meshes.heightOnly) {
+            // The mesh does not know what grows on it; its texture does.
+            const cover = this.cover.placement(meshes);
+            const planned = cover && await worker.planCover(tile, cover, densityScale, cellsPerSide);
+            if (meshes.disposed) {
+                return;
+            }
+            source = cover && { ...tile, ...(planned?.ground ?? scatterTileFromCover(tile, cover)) };
+            layout = planned?.layout;
+        }
+        const plan = source
+            ? planScatter(source, densityScale, materials, { tree, stone }, onManMade,
+                cellsPerSide, undefined,
+                { worker, tileId: worker.openTile(keepOff), still: layout !== undefined, local: () => tests ??= scatterTests(keepOff) }, layout)
             : { cells: [] };
         closeScatter(meshes.treeCells);
         if (meshes.treesGroup) {
@@ -1349,7 +1365,11 @@ export class TerrainEntity implements Entity {
             // the island stays flat water for the rest of the session. Nodes
             // the index says are ocean are covered by isOcean everywhere
             // readiness is tested, so nothing needs this clause.
-            isResident: (id) => this.streamer.has(id),
+            // A height-only tile is not ready before its texture is.
+            isResident: (id) => {
+                const meshes = this.streamer.get(id);
+                return meshes !== undefined && this.cover.ready(id, meshes, PRIORITY_IN_FRUSTUM);
+            },
             tileErrorM: (id) => this.streamer.get(id)?.geometricErrorM,
             tileSagM: (id) => this.streamer.get(id)?.sagM,
             isOcean: (id) => this.meshStore.isAbsent(id),
@@ -1834,6 +1854,13 @@ export class TerrainEntity implements Entity {
      * word.
      */
     drawnCoverAtWorld(x: number, z: number): TileCover | undefined {
+        const node = this.drawnNodeAt(x, z);
+        const meshes = node && this.streamer.get(node.id);
+        if (node && meshes?.heightOnly) {
+            const g = geodeticOnSurfaceAtEnu(this.basis, x, northFromSceneZ(z));
+            const texel = this.cover.landTexelAt(node.id, meshes, g.lon, g.lat);
+            return texel && { ...texel, zoom: node.id.z };
+        }
         return this.drawnIndexAt(x, z)?.coverAtWorld(x, z);
     }
 
@@ -2590,6 +2617,9 @@ export class TerrainEntity implements Entity {
         this.coarsenedTiles = fit.merged;
         r.wants.push(...fit.wants);
         this.streamer.setWants(r.wants, this.speculativeWants(camera, r.wants));
+        if (this.manifest.mesh.heightOnly) {
+            this.cover.prefetch(r.wants);
+        }
         this.drawList = fit.draw;
         // Land-use regions by size, see LANDUSE_REVEAL_MIN_PX: the pixel
         // threshold in metres of distance per metre of width, for this view.
@@ -3361,13 +3391,6 @@ const FAR_LAND_MAX_PIXELS = 0.5;
 
 /** A watercourse stroke narrower than this many pixels at its tile's near edge is not drawn. */
 const RIVER_MIN_PIXELS = 0.5;
-
-/**
- * A watercourse at least this many texels wide is in a water-baked far
- * texture (paintWater: a texel is water where its centre is, and the 2x2
- * fold votes), so a tile reading that texture all over draws no stroke for it.
- */
-const RIVER_TEXTURE_MIN_TEXELS = 2;
 
 /** Main-thread time a frame may spend simplifying far road levels; see RoadStrokes.buildPendingLevels. */
 const ROAD_LEVEL_BUILD_MS = 2;

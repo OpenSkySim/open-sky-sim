@@ -8,10 +8,16 @@ import { RoofForm, decodePbh, encodePbh } from './pbh';
 import { PtmTile } from './ptm';
 import { ScatterKeepOff, ScatterWorkerClient, scatterTests } from './scatterClient';
 import { LEAF_CELLS, planScatter } from './treeScatter';
+import { CoverMipper, buildCoverMips } from './coverMips';
+import { scatterTileFromCover } from './coverScatter';
+import { layPatches } from './scatterPatches';
+import { PtxTile } from './ptx';
 
 /** A Worker that runs its script in this process, messages cloned as a real one's are. */
 class InProcessWorker {
     onmessage: ((e: { data: unknown }) => void) | undefined;
+    /** By URL: a module runs once, however many workers are made of it. */
+    private static readonly scripts = new Map<string, Promise<(e: { data: unknown }) => void>>();
     private readonly script: Promise<(e: { data: unknown }) => void>;
 
     constructor(url: URL) {
@@ -22,7 +28,8 @@ class InProcessWorker {
             },
         };
         (globalThis as Record<string, unknown>).self = scope;
-        this.script = import(url.href).then(() => scope.onmessage);
+        this.script = InProcessWorker.scripts.get(url.href) ?? import(url.href).then(() => scope.onmessage);
+        InProcessWorker.scripts.set(url.href, this.script);
         this.scope = scope;
     }
 
@@ -42,7 +49,7 @@ class InProcessWorker {
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 
 describe('terrain workers', () => {
-    it('scatters what the main thread would, off roads and man-made ground', async () => {
+    for (const still of [false, true]) it(`scatters what the main thread would, off roads and man-made ground${still ? ', on still land' : ''}`, async () => {
         (globalThis as Record<string, unknown>).Worker = InProcessWorker;
         const positions: number[] = [], attrs: number[] = [];
         for (let k = 0; k < 40; k++) {
@@ -68,7 +75,7 @@ describe('terrain workers', () => {
         const here = planScatter(tile, 30, materials, textures, (x, z, y) => tests.excluded!(x, z, y) || manMade(x, z));
         const worker = new ScatterWorkerClient();
         const there = planScatter(tile, 30, materials, textures, manMade, LEAF_CELLS, undefined,
-            { worker, tileId: worker.openTile(keepOff), local: () => tests });
+            { worker, tileId: worker.openTile(keepOff), still, local: () => tests });
         assert.equal(there.cells.length, here.cells.length);
         for (let k = 0; k < here.cells.length; k++) {
             const a = here.cells[k], b = there.cells[k];
@@ -91,6 +98,37 @@ describe('terrain workers', () => {
         }
         assert.ok(here.cells.some(c => c.meshes().some(m => m.count > 0) && c.generated > c.meshes().reduce((s, m) => s + m.count, 0)),
             'something was kept off');
+    });
+
+    it('plans a height-only tile as the main thread would, and leaves its arrays alone', async () => {
+        (globalThis as Record<string, unknown>).Worker = InProcessWorker;
+        const size = 32;
+        const texels = new Uint8Array(size * size * 4);
+        for (let i = 0; i < size * size; i++) {
+            texels.set([90 + i % 50, 120, 60, [1, 2, 6, 254][(i >> 3) % 4]], i * 4);
+        }
+        const ground = {
+            landPositions: Int16Array.from([-1000, 0, -1000, -1000, 5, 1000, 1000, 9, 1000, -1000, 0, -1000, 1000, 9, 1000, 1000, 3, -1000]),
+            landAttrs: new Uint8Array(24), quantScale: 1,
+        };
+        const cover = { east: { x: 1 / 2000, y: 0, z: 0 }, north: { x: 0, y: 0, z: -1 / 2000 }, k: 0, size, texels };
+        const here = scatterTileFromCover(ground, cover);
+        const plan = await new ScatterWorkerClient().planCover(ground, cover, 30, 2);
+        assert.ok(plan && plan.layout.patches.length > 1);
+        assert.deepEqual(plan.ground.landPositions, here.landPositions);
+        assert.deepEqual(plan.ground.landAttrs, here.landAttrs);
+        assert.deepEqual(plan.layout, layPatches(here, 30, 2));
+        assert.equal(ground.landPositions.length, 18);
+        assert.equal(texels.length, size * size * 4);
+    });
+
+    it('builds the mips the main thread would', async () => {
+        (globalThis as Record<string, unknown>).Worker = InProcessWorker;
+        const texels = Uint8Array.from({ length: 16 * 16 * 4 }, (_, i) => (i * 37) % 256);
+        const tile: PtxTile = { id: { z: 10, x: 1, y: 2 }, size: 16, texels, flags: 0 };
+        const made = await new CoverMipper().withMips(tile);
+        assert.deepEqual(made.mips, buildCoverMips(texels, 16));
+        assert.equal(made.mips![0].data, texels);
     });
 
     it('extrudes the buildings the main thread would', async () => {

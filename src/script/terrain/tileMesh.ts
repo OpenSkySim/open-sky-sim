@@ -26,7 +26,7 @@
 import * as THREE from 'three';
 import { TerrainShading } from '../state/gameDefs';
 import { EnuBasis, WGS84_A, ecefToEnu, geodeticToEcef, sceneFromEnu } from './geodesy';
-import { PTM_STROKE_KIND_OUTLINE, PTM_STROKE_KIND_WATER, PtmBorder, PtmTile } from './ptm';
+import { PTM_FLAG_HEIGHT_ONLY, PTM_STROKE_KIND_OUTLINE, PTM_STROKE_KIND_WATER, PtmBorder, PtmTile } from './ptm';
 import { flagLakes } from './lakeLevel';
 import type { SeamState } from './seamStitch';
 import type { SeamFillData } from './seamFillTail';
@@ -114,6 +114,8 @@ export interface TileMeshes {
      * when it has none or was released.
      */
     buildings?: BuildingMeshSet | 'pending' | 'none';
+    /** The mesh carries heights only: its cover texture is all there is to show (PTM_FLAG_HEIGHT_ONLY). */
+    heightOnly?: boolean;
     /** The leaf's pylons, poles and wires (see PowerMeshes); same states as `bridges`. */
     power?: PowerMeshSet | 'pending' | 'none';
     /**
@@ -550,6 +552,7 @@ export function buildTileMeshes(
     const meshes: TileMeshes = {
         group, bytes: 0, geometricErrorM: tile.geometricErrorM, sagM: triangleSagM(tile), border: tile.border,
         centerHeightM: tile.centerHeightM,
+        heightOnly: (tile.flags & PTM_FLAG_HEIGHT_ONLY) !== 0,
     };
 
     const lg = landGeometry(tile);

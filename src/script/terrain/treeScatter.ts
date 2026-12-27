@@ -33,15 +33,12 @@ import { TreeBillboardPointVertProgram } from '../scene/materials/shaders/treeBi
 import { TREE_LEAF_GAIN } from '../scene/vegetation/treeSprites';
 import { PtmTile } from './ptm';
 import { INSTANCE_FLOATS, ScatterBatch, ScatterTests, ScatterWorkerClient } from './scatterClient';
+import { PatchLayout, ROCK_SIZE_M, layPatches } from './scatterPatches';
 import { EmitInstance, PatchSpec, generateInstances } from './treeGenerate';
+import { buildStoneQuadGeometry } from './stones';
 import {
-    CLUTTER_SPACING_M2, GREEN_DENSITY_BOOST, OPEN_GROUND_CLASSES, STONE_HEIGHT_M, STONE_SCALE_JITTER, STONE_SCALE_MIN,
-    TOTAL_CLUTTER_SAFETY_CAP, buildStoneQuadGeometry, greenSplit,
-} from './stones';
-import {
-    TOTAL_TREE_SAFETY_CAP, TREE_HEIGHT_M,
-    TREE_MIN_SIZE_PX, TREE_RANGE_UNIFORM, buildTreeQuadGeometry, grownSizeM, hash01, instancedMeshOver,
-    spacingOf, tileTropicality, treeKeepAt, treeSpacingM, writeScaleTranslate,
+    TREE_MIN_SIZE_PX, TREE_RANGE_UNIFORM, buildTreeQuadGeometry, instancedMeshOver, tileTropicality, treeKeepAt,
+    writeScaleTranslate,
 } from './treeBillboards';
 
 /**
@@ -64,8 +61,6 @@ export function scatterCellsPerSide(levelsAboveLeaf: number): number {
 const GROW_REACH = 0.6;
 /** A patch never builds fewer instances than this (or all it has): growing a handful at a time is all overhead. */
 const MIN_BUILD = 64;
-/** The tallest tree instance scale: jitter up to 1.15. */
-const TREE_MAX_SCALE = 1.15;
 
 export interface ScatterTextures {
     /** The species atlas; without it no vegetation is built. */
@@ -82,6 +77,8 @@ export interface RemoteScatter {
     worker: ScatterWorkerClient;
     /** What keepsOff was opened as. */
     tileId: number;
+    /** The land never moves (a height-only tile's scatter has its own copy): the worker is sent it once. */
+    still?: boolean;
     /** The worker's own exclusions, for the main thread to do without it. */
     local: () => ScatterTests;
 }
@@ -283,12 +280,14 @@ export class ScatterCell {
         };
         const spec = this.spec();
         if (this.remoteId === 0) {
-            this.remoteId = remote.worker.open(remote.tileId, { ...spec, positions: [], attrs: of(spec.attrs, 12), tris: undefined });
+            this.remoteId = remote.worker.open(remote.tileId, {
+                ...spec, positions: remote.still ? of(spec.positions as Int16Array, 9) : [], attrs: of(spec.attrs, 12), tris: undefined,
+            });
         }
         this.asked = true;
-        // The land as it is now, each time: stitching a seam moves the tile's
+        // The land as it is now, each time, unless it is still: stitching a seam moves the tile's
         // edge in place, and a tree stands on the ground that is drawn.
-        remote.worker.generate(this.remoteId, from, to, of(spec.positions as Int16Array, 9)).then(
+        remote.worker.generate(this.remoteId, from, to, remote.still ? undefined : of(spec.positions as Int16Array, 9)).then(
             batch => { this.fromWorker = batch; }, () => { /* the main thread takes over */ },
         ).finally(() => { this.asked = false; });
     }
@@ -453,9 +452,6 @@ export function disposeScatterMesh(mesh: THREE.InstancedMesh, keepMaterials = fa
     mesh.dispose();
 }
 
-/** The tallest a rock is drawn, grown included: under TREE_MIN_SIZE_PX none of a patch's are. */
-export const ROCK_SIZE_M = grownSizeM(STONE_HEIGHT_M, STONE_SCALE_MIN + STONE_SCALE_JITTER);
-
 /** Instance attributes and the floats each holds per instance. */
 const INSTANCE_ATTRIBUTES: ReadonlyArray<[string, number]> = [
     ['instanceMatrix', 16], ['instanceShade', 4], ['instanceNormal', 3], ['instanceSpecies', 1], ['instanceHash', 1],
@@ -576,11 +572,8 @@ export interface ScatterPlan {
 
 /**
  * Plan a tile's scatter at `densityScale` (the user's density setting):
- * which triangles grow what and how many, split into `cellsPerSide` squared patches
- * by triangle centroid. Builds nothing; see ScatterCell.materialize. Forest
- * and scrub classes scatter at their spacingOf, open ground at
- * CLUTTER_SPACING_M2 boosted by how green it is (see stones.ts), each family
- * capped at its safety cap by thinning every triangle alike.
+ * its patches (layPatches), each ready to grow. Builds nothing; see
+ * ScatterCell.materialize. `layout` is the tile's, where a worker laid it.
  */
 export function planScatter(
     tile: PtmTile,
@@ -591,139 +584,20 @@ export function planScatter(
     cellsPerSide = LEAF_CELLS,
     onLowOnly?: (x: number, z: number) => boolean,
     remote?: RemoteScatter,
+    layout: PatchLayout = layPatches(tile, densityScale, cellsPerSide),
 ): ScatterPlan {
-    const CELLS = cellsPerSide;
-    const triCount = tile.landAttrs.length / 12;
-    const weight = new Float64Array(triCount);
-    const rockWeight = new Float64Array(triCount);
-    const area = new Float64Array(triCount);
-    const forest = new Uint8Array(triCount);
-    let forestSum = 0, clutterSum = 0;
-    const pos = tile.landPositions;
-    const q = tile.quantScale;
-    for (let t = 0; t < triCount; t++) {
-        const a = t * 12;
-        const cls = tile.landAttrs[a + 3];
-        const spacing = spacingOf(cls);
-        const open = OPEN_GROUND_CLASSES.has(cls);
-        if (spacing === 0 && !open) {
-            continue;
-        }
-        const v = t * 9;
-        const abx = (pos[v + 3] - pos[v]) * q, aby = (pos[v + 4] - pos[v + 1]) * q, abz = (pos[v + 5] - pos[v + 2]) * q;
-        const acx = (pos[v + 6] - pos[v]) * q, acy = (pos[v + 7] - pos[v + 1]) * q, acz = (pos[v + 8] - pos[v + 2]) * q;
-        const crx = aby * acz - abz * acy, cry = abz * acx - abx * acz, crz = abx * acy - aby * acx;
-        area[t] = 0.5 * Math.sqrt(crx * crx + cry * cry + crz * crz);
-        if (spacing > 0) {
-            weight[t] = area[t] / spacing * densityScale;
-            forest[t] = 1;
-            forestSum += weight[t];
-        } else {
-            const { pGreen } = greenSplit(tile.landAttrs[a] / 255, tile.landAttrs[a + 1] / 255, tile.landAttrs[a + 2] / 255);
-            weight[t] = area[t] / CLUTTER_SPACING_M2 * densityScale * (1 + pGreen * GREEN_DENSITY_BOOST);
-            rockWeight[t] = weight[t] * (1 - pGreen);
-            clutterSum += weight[t];
-        }
-    }
-    // The caps grow with the user's density so the slider still changes
-    // dense tiles instead of all clamping to the same count.
-    const forestCap = TOTAL_TREE_SAFETY_CAP * Math.max(1, densityScale);
-    const clutterCap = TOTAL_CLUTTER_SAFETY_CAP * Math.max(1, densityScale);
-    const forestScale = forestSum > forestCap ? forestCap / forestSum : 1;
-    const clutterScale = clutterSum > clutterCap ? clutterCap / clutterSum : 1;
-
-    // Patches over the bounding box of the scattering triangles' centroids.
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    const centroidX = new Float64Array(triCount);
-    const centroidZ = new Float64Array(triCount);
-    for (let t = 0; t < triCount; t++) {
-        if (weight[t] <= 0) {
-            continue;
-        }
-        const scale = forest[t] ? forestScale : clutterScale;
-        weight[t] *= scale;
-        rockWeight[t] *= scale;
-        const v = t * 9;
-        centroidX[t] = (pos[v] + pos[v + 3] + pos[v + 6]) * q / 3;
-        centroidZ[t] = (pos[v + 2] + pos[v + 5] + pos[v + 8]) * q / 3;
-        minX = Math.min(minX, centroidX[t]);
-        maxX = Math.max(maxX, centroidX[t]);
-        minZ = Math.min(minZ, centroidZ[t]);
-        maxZ = Math.max(maxZ, centroidZ[t]);
-    }
-    if (minX > maxX) {
+    if (layout.empty) {
         remote?.worker.close(remote.tileId);
         return { cells: [] };
     }
-    const sx = CELLS / Math.max(maxX - minX, 1e-6), sz = CELLS / Math.max(maxZ - minZ, 1e-6);
-    const cellOf = new Int32Array(triCount).fill(-1);
-    const sizes = new Uint32Array(CELLS * CELLS);
-    for (let t = 0; t < triCount; t++) {
-        if (weight[t] <= 0) {
-            continue;
-        }
-        const c = Math.min(CELLS - 1, Math.floor((centroidX[t] - minX) * sx))
-            + CELLS * Math.min(CELLS - 1, Math.floor((centroidZ[t] - minZ) * sz));
-        cellOf[t] = c;
-        sizes[c]++;
-    }
     const source: ScatterSource = {
-        // The safety cap thins a dense forest out: the screen-space thinning
-        // has to know the spacing it left, or it thins the far trees out
-        // again for spacing they no longer have.
-        tile, materials, textures, onExcluded, onLowOnly, remote, vegSpacingM: treeSpacingM(densityScale) / Math.sqrt(forestScale),
+        tile, materials, textures, onExcluded, onLowOnly, remote, vegSpacingM: layout.vegSpacingM,
         tropicality: tileTropicality(tile.id),
     };
-    const vegHeightM = grownSizeM(TREE_HEIGHT_M, TREE_MAX_SCALE);
-    const cells: ScatterCell[] = [];
-    const box = new THREE.Box3();
-    const p = new THREE.Vector3();
-    // Each patch's triangles, in mesh order: a counting sort by patch.
-    const start = new Uint32Array(CELLS * CELLS + 1);
-    for (let c = 0; c < CELLS * CELLS; c++) {
-        start[c + 1] = start[c] + sizes[c];
-    }
-    const byCell = new Uint32Array(start[CELLS * CELLS]);
-    const cursor = start.slice(0, CELLS * CELLS);
-    for (let t = 0; t < triCount; t++) {
-        if (cellOf[t] >= 0) {
-            byCell[cursor[cellOf[t]]++] = t;
-        }
-    }
-    for (let c = 0; c < CELLS * CELLS; c++) {
-        if (sizes[c] === 0) {
-            continue;
-        }
-        const tris = new Uint32Array(sizes[c]);
-        const cdf = new Float64Array(sizes[c]);
-        let n = 0, sum = 0, rockSum = 0, openArea = 0, vegSum = 0;
-        box.makeEmpty();
-        for (let j = start[c]; j < start[c + 1]; j++) {
-            const t = byCell[j];
-            sum += weight[t];
-            rockSum += rockWeight[t];
-            vegSum += weight[t] - rockWeight[t];
-            if (!forest[t]) {
-                openArea += area[t];
-            }
-            tris[n] = t;
-            cdf[n++] = sum;
-            for (let k = 0; k < 3; k++) {
-                box.expandByPoint(p.set(pos[t * 9 + k * 3] * q, pos[t * 9 + k * 3 + 1] * q, pos[t * 9 + k * 3 + 2] * q));
-            }
-        }
-        const seed = c * 97.13 + 13.7;
-        const whole = Math.floor(sum);
-        const count = whole + (hash01(seed) < sum - whole ? 1 : 0);
-        if (count === 0) {
-            continue;
-        }
-        box.max.y += vegSum > 0 ? vegHeightM : ROCK_SIZE_M;
-        cells.push(new ScatterCell(
-            source, tris, cdf, count, hash01(seed + 0.37), Math.floor(hash01(seed + 0.71) * 0x7fffffff),
-            box.getBoundingSphere(new THREE.Sphere()),
-            rockSum > 0 ? Math.sqrt(openArea / rockSum) : 0, vegSum > 0,
-        ));
-    }
-    return { cells };
+    return {
+        cells: layout.patches.map(p => new ScatterCell(
+            source, p.tris, p.cdf, p.count, p.offset, p.seed, new THREE.Sphere(new THREE.Vector3(...p.centre), p.radius),
+            p.rockSpacingM, p.hasVeg,
+        )),
+    };
 }

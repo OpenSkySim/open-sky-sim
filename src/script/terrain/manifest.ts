@@ -13,6 +13,11 @@ interface MeshStreamManifest {
     transport?: string;
     triangleBudget: number;
     /**
+     * Coarse tiles carry heights only (PTM_FLAG_HEIGHT_ONLY) and cannot be
+     * drawn before their texture is in: ask for both at once.
+     */
+    heightOnly?: boolean;
+    /**
      * Per level, the largest header error of any tile on it. A node refines
      * on this until its tile is resident and can answer for itself - see
      * QuadtreeOptions.tileErrorM.

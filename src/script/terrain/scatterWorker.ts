@@ -1,4 +1,6 @@
-import { INSTANCE_FLOATS, ScatterReply, ScatterRequest, ScatterTests, scatterTests } from './scatterClient';
+import { scatterTileFromCover } from './coverScatter';
+import { CoverPlanReply, INSTANCE_FLOATS, ScatterReply, ScatterRequest, ScatterTests, scatterTests } from './scatterClient';
+import { layPatches } from './scatterPatches';
 import { PatchSpec, generateInstances } from './treeGenerate';
 
 interface Tile {
@@ -25,18 +27,26 @@ self.onmessage = (event: MessageEvent<ScatterRequest>) => {
             patches.delete(p);
         }
         tiles.delete(m.tile);
+    } else if (m.kind === 'cover') {
+        const { landPositions, landAttrs, quantScale } = scatterTileFromCover(m.ground, m.cover);
+        const ground = { landPositions, landAttrs, quantScale };
+        const layout = layPatches(ground, m.densityScale, m.cellsPerSide);
+        const reply: CoverPlanReply = { job: m.job, plan: { ground, layout } };
+        self.postMessage(reply, {
+            transfer: [landPositions.buffer, landAttrs.buffer, ...layout.patches.flatMap(p => [p.tris.buffer, p.cdf.buffer])] as ArrayBuffer[],
+        });
     } else {
         const reply = generate(m.patch, m.from, m.to, m.positions);
         self.postMessage(reply, { transfer: [reply.batch!.data.buffer] });
     }
 };
 
-function generate(id: number, from: number, to: number, positions: Int16Array): ScatterReply {
+function generate(id: number, from: number, to: number, positions?: Int16Array): ScatterReply {
     const patch = patches.get(id);
     const data = new Float64Array(patch ? (to - from) * INSTANCE_FLOATS : 0);
     let at = 0;
     if (patch) {
-        generateInstances({ ...patch.spec, positions }, from, to, (rock, ...instance) => {
+        generateInstances(positions ? { ...patch.spec, positions } : patch.spec, from, to, (rock, ...instance) => {
             data[at] = rock ? 1 : 0;
             data.set(instance, at + 1);
             at += INSTANCE_FLOATS;

@@ -44,6 +44,13 @@ export const PTX_WATER = 254;
  * stroke over the tile (riverStrokeRange).
  */
 export const PTX_FLAG_WATER = 1;
+/**
+ * A watercourse at least this many texels wide is in a water-baked far
+ * texture (paintWater: a texel is water where its centre is, and the 2x2
+ * fold votes), so a tile reading that texture all over draws no
+ * stroke for it, and a height-only tile's mesh holds none (tools/bake/heightOnly.ts).
+ */
+export const RIVER_TEXTURE_MIN_TEXELS = 2;
 
 export interface PtxTile {
     id: TileKey;
@@ -52,6 +59,8 @@ export interface PtxTile {
     texels: Uint8Array;
     /** PTX_FLAG_* bits. */
     flags: number;
+    /** Every mip level, `texels` first, where they were built on arrival (coverMips.ts). */
+    mips?: Array<{ data: Uint8Array; width: number; height: number }>;
 }
 
 export function encodePtx(id: TileKey, size: number, texels: Uint8Array, flags = 0): Uint8Array {

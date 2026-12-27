@@ -171,6 +171,43 @@ ${SHARED_CORNERS_SNOW}
     return water >= 5;
   }
 
+  /**
+   * Whether water on a height-only tile is more than a river: a ribbon through
+   * the middle of these 25 samples, six texels each way, meets five of them,
+   * a straight coast over half, a narrow bay still a third. No data is open sea.
+   */
+  bool broadWater(vec2 uv) {
+    ivec2 size = COVER_SIZE;
+    ivec2 at = ivec2(uv * vec2(size));
+    int water = 0;
+    for (int k = 0; k < 25; k++) {
+      ivec2 o = (ivec2(k % 5, k / 5) - 2) * 3;
+      water += coverFetch(clamp(at + o, ivec2(0), size - 1)).a * 255.0 > 253.5 ? 1 : 0;
+    }
+    return water >= 8;
+  }
+
+  /**
+   * The nearest land beside a water texel, for a steep facet of a height-only
+   * tile, which has no colour of its own to fall back on. False: none near.
+   */
+  bool landBeside(vec2 uv, out vec3 land) {
+    ivec2 size = COVER_SIZE;
+    ivec2 at = ivec2(uv * vec2(size));
+    for (int r = 1; r <= 4; r++) {
+      for (int k = 0; k < 9; k++) {
+        ivec2 o = (ivec2(k % 3, k / 3) - 1) * r;
+        float kind;
+        vec3 c = coverTexelColour(coverFetch(clamp(at + o, ivec2(0), size - 1)), kind);
+        if (kind == 0.0) {
+          land = c;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   void main() {
     // Texels per pixel of the cover texture, taken here in uniform control
     // flow: past one the mips and nearest sampling do the job, under it the
@@ -200,17 +237,29 @@ ${SHARED_CORNERS_SNOW}
 ${SHARED_CORNERS_LIGHT}
     vec3 light = facetLight;
     vec2 take = vSnowTake;
-    if (uHasCoverTex > 0.5 && uCoverEnabled > 0.5 && vDist > uCoverFromM) {
+    // A height-only tile (HEIGHT_ONLY_FROM_M) has its texture and nothing else.
+    bool heightOnly = uCoverFromM < -1.5;
+    if (uHasCoverTex > 0.5 && (heightOnly || (uCoverEnabled > 0.5 && vDist > uCoverFromM))) {
       float kind;
       vec3 land = coverTexelsPerPx < 1.0
           ? coverMagnified(vCoverUv, kind)
           : coverTexelColour(coverSample(vCoverUv), kind);
+      if (heightOnly && kind == 2.0) {
+        kind = 1.0; // no leaf there: open sea
+      }
       // Water lies level. The texture puts a river where it is, but a far
       // tile's coarse mesh smooths the valley wall over that footprint, so
       // on a steep facet the water texel is the slope, not the river: keep
       // the facet's own colour there (Skardu, the Indus at the cliff foot).
-      if (kind == 1.0 && vFacetUp < ${COVER_WATER_MIN_FACET_UP.toFixed(4)}) {
+      // A height-only tile's shore is in the texture alone: a cliff's facet runs
+      // from its top out into the sea, and coloured whole it is a spike of
+      // land on the water. There only a river gives way to the slope.
+      if (kind == 1.0 && vFacetUp < ${COVER_WATER_MIN_FACET_UP.toFixed(4)}
+          && !(heightOnly && broadWater(vCoverUv))) {
         kind = 3.0; // neither water nor no data: the facet colour, never discarded
+        if (heightOnly && landBeside(vCoverUv, land)) {
+          kind = 0.0;
+        }
       }
       if (kind == 1.0) {
         base = uCoverWater;

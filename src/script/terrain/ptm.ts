@@ -75,7 +75,7 @@
  */
 
 import { decodePtm2, isPtm2 } from './meshFilter';
-import { CLASS_COUNT, TerrainTone } from './tones';
+import { CLASS_COUNT, TerrainClass, TerrainTone } from './tones';
 
 export const PTM_MAGIC = 0x314d5450; // 'PTM1' little-endian
 export const PTM_VERSION = 6;
@@ -93,6 +93,13 @@ export const PTM_FLAG_HAS_RIVERS = 1 << 2;
  * refuses such a tile: it is no longer that ground.
  */
 export const PTM_FLAG_GRADED = 1 << 3;
+/**
+ * The land carries heights only: no water, no strokes, and one mean colour on
+ * every facet. What the ground is comes from the tile's cover texture alone,
+ * which must exist and must hold data over all of the tile's land; a texel
+ * without data is open sea. See tools/bake_height_only.ts.
+ */
+export const PTM_FLAG_HEIGHT_ONLY = 1 << 4;
 
 /** Water indices are u16, so a tile may not exceed this many water vertices. */
 const PTM_MAX_WATER_VERTS = 65536;
@@ -625,6 +632,25 @@ export function writePtmGeometricError(bytes: Uint8Array, geometricErrorM: numbe
     }
     new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
         .setFloat32(PTM_GEOMETRIC_ERROR_OFFSET, geometricErrorM, true);
+}
+
+/**
+ * Turn an encoded tile into a height-only one, in place: every facet unmapped
+ * ground of colour `rgb`, and the flag set. It may keep the strokes of rivers
+ * too narrow for its texture. Throws for a tile that still has water sheets.
+ */
+export function markPtmHeightOnly(bytes: Uint8Array, rgb: readonly [number, number, number]): void {
+    checkPtmHeader(bytes);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (view.getUint32(40, true) !== 0) {
+        throw new Error('PTM1: a height-only tile may hold no water sheets');
+    }
+    const n = view.getUint32(32, true);
+    const at = PTM_HEADER_BYTES + align4(n * 6) + align4(n * 4);
+    for (let v = 0; v < n; v++) {
+        bytes.set([rgb[0], rgb[1], rgb[2], TerrainClass.Ground], at + v * 4);
+    }
+    view.setUint16(6, view.getUint16(6, true) | PTM_FLAG_HEIGHT_ONLY, true);
 }
 
 function checkPtmHeader(bytes: Uint8Array): void {

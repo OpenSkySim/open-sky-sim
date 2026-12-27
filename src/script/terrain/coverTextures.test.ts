@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
-import { CoverTextures, buildCoverMips, coverFrame, coverTextureBytes } from './coverTextures';
+import { buildCoverMips } from './coverMips';
+import { CoverTextures, coverFrame, coverTextureBytes } from './coverTextures';
 import { ecefToEnu, geodeticToEcef, makeEnuBasis } from './geodesy';
 import { TerrainManifest } from './manifest';
-import { PTX_NO_DATA } from './ptx';
+import { PTX_NO_DATA, PTX_WATER } from './ptx';
 import { TileMeshes } from './tileMesh';
 import { TileKey, tileBounds } from './tiling';
 
@@ -51,6 +52,39 @@ describe('CoverTextures.attach', () => {
         group: new THREE.Group(), land: new THREE.Mesh(), bytes: 0, geometricErrorM: 0,
     });
     const coarse: TileKey = { z: 9, x: 467, y: 176 };
+
+    it('holds a height-only tile back until its texture is settled, whatever the switch', () => {
+        const cover = new CoverTextures({ manifest, baseUrl: '.', bakeBasis: basis });
+        cover.setEnabled(false);
+        const plain = meshes();
+        assert.equal(cover.ready(coarse, plain, 1), true);
+        assert.equal(plain.cover, undefined);
+        const tile = { ...meshes(), heightOnly: true };
+        assert.equal(cover.ready(coarse, tile, 1), false);
+        assert.equal(tile.cover, 'pending');
+        tile.cover = 'none';
+        assert.equal(cover.ready(coarse, tile, 1), true);
+    });
+
+    it('asks for the textures of wanted coarse tiles before their meshes are in, and no leaf', () => {
+        const cover = new CoverTextures({ manifest, baseUrl: '.', bakeBasis: basis });
+        cover.prefetch([{ id: coarse }, { id: coarse }, { id: { z: 12, x: 3740, y: 1412 } }]);
+        assert.equal(cover.stats.inflight + cover.stats.queued, 1);
+    });
+
+    it('reads the land texel under a point, and nothing over water or off the tile', () => {
+        const cover = new CoverTextures({ manifest, baseUrl: '.', bakeBasis: basis });
+        const b = tileBounds(coarse);
+        const texels = new Uint8Array([1, 2, 3, 5, 0, 0, 0, PTX_WATER, 0, 0, 0, PTX_NO_DATA, 9, 9, 9, 7]);
+        const tile = { ...meshes(), cover: new THREE.DataTexture(texels, 2, 2) };
+        const at = (u: number, v: number) =>
+            cover.landTexelAt(coarse, tile, b.west + (b.east - b.west) * u, b.north - (b.north - b.south) * v);
+        assert.deepEqual(at(0.25, 0.25), { cls: 5, rgb: 0x010203 });
+        assert.equal(at(0.75, 0.25), undefined);
+        assert.equal(at(0.25, 0.75), undefined);
+        assert.deepEqual(at(0.75, 0.75), { cls: 7, rgb: 0x090909 });
+        assert.equal(at(1.5, 0.5), undefined);
+    });
 
     it('marks a leaf, and anything outside the baked zoom range, as having no texture', () => {
         const cover = new CoverTextures({ manifest, baseUrl: '.', bakeBasis: basis });

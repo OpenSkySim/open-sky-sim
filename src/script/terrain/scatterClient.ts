@@ -1,9 +1,12 @@
 import { buildBuildingExclusion } from './buildingExclusion';
 import { decodePbh } from './pbh';
+import { CoverPlacement } from './coverScatter';
 import { buildPowerClearance } from './powerClearance';
 import { PplTile } from './ppl';
 import { buildRailBedExclusion } from './railBed';
 import { RoadStrokeSource, buildRoadExclusion } from './roadExclusion';
+import type { PtmTile } from './ptm';
+import type { PatchLayout } from './scatterPatches';
 import type { PatchSpec } from './treeGenerate';
 
 /** What a tile's scatter keeps off, as plain data a worker can be sent. */
@@ -47,8 +50,24 @@ export interface ScatterBatch {
 export type ScatterRequest =
     | { kind: 'tile'; tile: number; keepOff: ScatterKeepOff }
     | { kind: 'patch'; tile: number; patch: number; spec: PatchSpec }
-    | { kind: 'generate'; patch: number; from: number; to: number; positions: Int16Array }
-    | { kind: 'close'; tile: number };
+    | { kind: 'generate'; patch: number; from: number; to: number; positions?: Int16Array }
+    | { kind: 'close'; tile: number }
+    | { kind: 'cover'; job: number; ground: CoverGround; cover: CoverPlacement; densityScale: number; cellsPerSide: number };
+
+/** The part of a height-only tile its scatter is planned from. */
+export type CoverGround = Pick<PtmTile, 'landPositions' | 'landAttrs' | 'quantScale'>;
+
+/** A height-only tile's ground, split and classed by its texture (scatterTileFromCover), and its patches. */
+export interface CoverPlan {
+    ground: CoverGround;
+    layout: PatchLayout;
+}
+
+/** Answers a `cover` request; the others are answered by a ScatterReply. */
+export interface CoverPlanReply {
+    job: number;
+    plan: CoverPlan;
+}
 
 export interface ScatterReply {
     patch: number;
@@ -68,6 +87,7 @@ const RUNS_IN_FLIGHT = 8;
 export class ScatterWorkerClient {
     private worker: Worker | undefined;
     private readonly pending = new Map<number, { resolve: (b: ScatterBatch) => void; reject: (e: Error) => void }>();
+    private readonly plans = new Map<number, (p: CoverPlan | undefined) => void>();
     private nextId = 1;
 
     constructor() {
@@ -76,7 +96,7 @@ export class ScatterWorkerClient {
         }
         try {
             this.worker = new Worker(new URL('./scatterWorker.ts', import.meta.url));
-            this.worker.onmessage = (event: MessageEvent<ScatterReply>) => this.finish(event.data);
+            this.worker.onmessage = (event: MessageEvent<ScatterReply | CoverPlanReply>) => this.finish(event.data);
             this.worker.onerror = () => this.fail('scatter worker failed');
         } catch {
             this.worker = undefined;
@@ -98,18 +118,42 @@ export class ScatterWorkerClient {
         return tile;
     }
 
-    /** A patch of an open tile, its positions to come with each run; its attributes are given up. */
+    /** A patch of an open tile; its attributes are given up, and its positions unless they come with each run. */
     open(tile: number, spec: PatchSpec): number {
         const patch = this.nextId++;
-        this.post({ kind: 'patch', tile, patch, spec }, [spec.attrs.buffer as ArrayBuffer]);
+        this.post({ kind: 'patch', tile, patch, spec }, [spec.attrs, spec.positions].flatMap(
+            a => ArrayBuffer.isView(a) ? [a.buffer as ArrayBuffer] : []));
         return patch;
     }
 
-    /** Instances [from, to) of a patch, on land at `positions` (given up); one run of a patch at a time. */
-    generate(patch: number, from: number, to: number, positions: Int16Array): Promise<ScatterBatch> {
+    /** Instances [from, to) of a patch, on land at `positions` (given up) if not where it was opened; one run of a patch at a time. */
+    generate(patch: number, from: number, to: number, positions?: Int16Array): Promise<ScatterBatch> {
         return new Promise((resolve, reject) => {
             this.pending.set(patch, { resolve, reject });
-            this.post({ kind: 'generate', patch, from, to, positions }, [positions.buffer as ArrayBuffer]);
+            this.post({ kind: 'generate', patch, from, to, positions }, positions ? [positions.buffer as ArrayBuffer] : []);
+        });
+    }
+
+    /**
+     * Plan a height-only tile: split its ground by its texture and lay out the
+     * patches, 10 ms and more a tile. Undefined: do it in place.
+     */
+    planCover(ground: CoverGround, cover: CoverPlacement, densityScale: number, cellsPerSide: number): Promise<CoverPlan | undefined> {
+        if (!this.worker) {
+            return Promise.resolve(undefined);
+        }
+        const job = this.nextId++;
+        const xyz = ({ x, y, z }: { x: number; y: number; z: number }) => ({ x, y, z });
+        // Copies: the tile and its texture are drawn from the originals. The attributes are the texture's.
+        const landPositions = ground.landPositions.slice();
+        const texels = cover.texels.slice();
+        return new Promise(resolve => {
+            this.plans.set(job, resolve);
+            this.post({
+                kind: 'cover', job, densityScale, cellsPerSide,
+                ground: { landPositions, landAttrs: new Uint8Array(0), quantScale: ground.quantScale },
+                cover: { east: xyz(cover.east), north: xyz(cover.north), k: cover.k, size: cover.size, texels },
+            }, [landPositions.buffer as ArrayBuffer, texels.buffer as ArrayBuffer]);
         });
     }
 
@@ -121,7 +165,12 @@ export class ScatterWorkerClient {
         this.worker?.postMessage(request, transfer);
     }
 
-    private finish(reply: ScatterReply): void {
+    private finish(reply: ScatterReply | CoverPlanReply): void {
+        if ('job' in reply) {
+            this.plans.get(reply.job)?.(reply.plan);
+            this.plans.delete(reply.job);
+            return;
+        }
         const run = this.pending.get(reply.patch);
         this.pending.delete(reply.patch);
         if (reply.batch) {
@@ -139,5 +188,9 @@ export class ScatterWorkerClient {
             run.reject(new Error(why));
         }
         this.pending.clear();
+        for (const giveUp of this.plans.values()) {
+            giveUp(undefined);
+        }
+        this.plans.clear();
     }
 }
