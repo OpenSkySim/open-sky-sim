@@ -45,6 +45,9 @@ export interface ReplayCamera {
     yaw: number;
     pitch: number;
     zoom: number;
+    /** Where the free camera stood and its unit view direction (scene frame); only the free view uses them. */
+    eye: THREE.Vector3;
+    look: THREE.Vector3;
 }
 
 /**
@@ -56,8 +59,8 @@ export interface ReplayCamera {
  * samples would sit where the world used to be.
  */
 export class FlightRecorder {
-    // px py pz  qx qy qz qw  vx vy vz  throttle flags  t  (spare)  surfaces  camera: view subject yaw pitch zoom
-    private static readonly STRIDE = 14 + SURFACE_INPUT_FLOATS + 5;
+    // px py pz  qx qy qz qw  vx vy vz  throttle flags  t  (spare)  surfaces  camera: view subject yaw pitch zoom, eye xyz, look xyz
+    private static readonly STRIDE = 14 + SURFACE_INPUT_FLOATS + 11;
     private static readonly CAMERA = 14 + SURFACE_INPUT_FLOATS;
     private readonly capacity: number;
     private readonly data: Float64Array;
@@ -130,9 +133,7 @@ export class FlightRecorder {
             | (pose.devices.airbrakes ? 4 : 0) | (pose.devices.hook ? 8 : 0) | (pose.crashed ? 16 : 0) | (pose.alive ? 0 : 32);
         d[o + 12] = this.clock;
         writeSurfaceInputs(pose.surfaces, d, o + 14);
-        const c = o + FlightRecorder.CAMERA;
-        d[c] = pose.camera.view; d[c + 1] = pose.camera.subject;
-        d[c + 2] = pose.camera.yaw; d[c + 3] = pose.camera.pitch; d[c + 4] = pose.camera.zoom;
+        this.storeCamera(o + FlightRecorder.CAMERA, pose.camera);
         this.head = (this.head + 1) % this.capacity;
         this.count = Math.min(this.count + 1, this.capacity);
         return true;
@@ -151,6 +152,11 @@ export class FlightRecorder {
             d[o + 3] = q.x; d[o + 4] = q.y; d[o + 5] = q.z; d[o + 6] = q.w;
             shift.vector(p.set(d[o + 7], d[o + 8], d[o + 9]));
             d[o + 7] = p.x; d[o + 8] = p.y; d[o + 9] = p.z;
+            const c = o + FlightRecorder.CAMERA;
+            shift.point(p.set(d[c + 5], d[c + 6], d[c + 7]));
+            d[c + 5] = p.x; d[c + 6] = p.y; d[c + 7] = p.z;
+            shift.vector(p.set(d[c + 8], d[c + 9], d[c + 10]));
+            d[c + 8] = p.x; d[c + 9] = p.y; d[c + 10] = p.z;
         }
     }
 
@@ -208,6 +214,10 @@ export class FlightRecorder {
         out.camera.yaw = d[ca + 2] + (d[cb + 2] - d[ca + 2]) * k;
         out.camera.pitch = d[ca + 3] + (d[cb + 3] - d[ca + 3]) * k;
         out.camera.zoom = d[ca + 4] + (d[cb + 4] - d[ca + 4]) * k;
+        // The free camera's own path; held still up to a cut to or from another view.
+        const kc = d[ca] === d[cb] ? k : 0;
+        out.camera.eye.fromArray(d, ca + 5).lerp(_v.fromArray(d, cb + 5), kc);
+        out.camera.look.fromArray(d, ca + 8).lerp(_v.fromArray(d, cb + 8), kc).normalize();
         return true;
     }
 
@@ -223,12 +233,17 @@ export class FlightRecorder {
             const mid = (lo + hi) >> 1;
             if (this.time(mid) <= from) lo = mid + 1; else hi = mid;
         }
-        const d = this.data;
         for (let i = lo; i < this.count && this.time(i) <= to; i++) {
-            const c = this.slot(i) * FlightRecorder.STRIDE + FlightRecorder.CAMERA;
-            d[c] = cam.view; d[c + 1] = cam.subject;
-            d[c + 2] = cam.yaw; d[c + 3] = cam.pitch; d[c + 4] = cam.zoom;
+            this.storeCamera(this.slot(i) * FlightRecorder.STRIDE + FlightRecorder.CAMERA, cam);
         }
+    }
+
+    private storeCamera(c: number, cam: ReplayCamera): void {
+        const d = this.data;
+        d[c] = cam.view; d[c + 1] = cam.subject;
+        d[c + 2] = cam.yaw; d[c + 3] = cam.pitch; d[c + 4] = cam.zoom;
+        cam.eye.toArray(d, c + 5);
+        cam.look.toArray(d, c + 8);
     }
 
     /** Slot in the ring of the i-th oldest sample. */
@@ -243,6 +258,7 @@ export class FlightRecorder {
 
 const _qa = new THREE.Quaternion();
 const _qb = new THREE.Quaternion();
+const _v = new THREE.Vector3();
 
 type Floats = Float64Array | Float32Array;
 
@@ -297,7 +313,14 @@ export function newReplayPose(): ReplayPose {
         crashed: false,
         alive: true,
         surfaces: newSurfaceInputs(),
-        camera: { view: -1, subject: -1, yaw: 0, pitch: 0, zoom: 1 },
+        camera: newReplayCamera(),
+    };
+}
+
+export function newReplayCamera(): ReplayCamera {
+    return {
+        view: -1, subject: -1, yaw: 0, pitch: 0, zoom: 1,
+        eye: new THREE.Vector3(), look: new THREE.Vector3(0, 0, -1),
     };
 }
 

@@ -45,8 +45,9 @@ export const ConstantFragProgram: string = `
     bool brick = z >= 16384.0;
     float s = brick ? z - 16384.0 : z;
     float h = facadeHash(s + 21.0);
-    // Seven in ten brick houses painted like the rest; the others a pastel brown.
-    if (brick && facadeHash(s + 23.0) >= 0.7) return vec3(0.68, 0.52, 0.40) * mix(0.92, 1.06, h);
+    // Brick: 60 in a hundred white as well, 30 pastel brown, the other 10 share green, pink and yellow.
+    if (brick) h = h < 0.10 ? h * 3.0 : h + 0.20;
+    if (brick && h >= 0.90) return vec3(0.68, 0.52, 0.40) * mix(0.92, 1.06, facadeHash(s + 23.0));
     // Muted shades, per hundred buildings: 2 light green, 5 pink, 23 yellow, 60 white, 10 pastel brown.
     vec3 c = h < 0.02 ? vec3(0.62, 0.76, 0.55)
       : h < 0.07 ? vec3(0.85, 0.62, 0.62)

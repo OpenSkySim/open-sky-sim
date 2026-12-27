@@ -194,7 +194,7 @@ import { pavementColliders } from '../scene/airfield/pavementColliders';
 import { SkiJumpModelLibBuilder } from '../scene/models/lib/skiJumpModelBuilder';
 import { HeightFieldSender, MirrorFocus, SerializedHeightField } from '../terrain/heightMirror';
 import { rebaseMeshCollider, rebaseRunway, rebaseSkiJump, rebaseSurfacePad } from './worldRebase';
-import { FlightRecorder, ReplayPlayer, newReplayPose } from './flightRecorder';
+import { FlightRecorder, ReplayCamera, ReplayPlayer, newReplayCamera, newReplayPose } from './flightRecorder';
 import { downloadBlob, Mp4VideoWriter, videoExportSupported } from './videoWriter';
 import { ActorState, newActorState, WorldRecorder } from './worldRecorder';
 import { copyEffectEvent, EffectEvent, EffectEventLog } from './effectEventLog';
@@ -1362,13 +1362,13 @@ export class Game {
     private replayRecordCamera = false;
     /** Replay time the camera was last written up to (NaN: start at the next frame). */
     private recordCameraFrom = NaN;
-    private readonly recordCameraScratch = { view: -1, subject: -1, yaw: 0, pitch: 0, zoom: 1 };
+    private readonly recordCameraScratch = newReplayCamera();
     /** Replay time the recorded camera was last applied at (NaN: not yet). */
     private followedAt = NaN;
     /** The orbit last set from the recording: any other value means the user turned it. */
     private followedOrbit: { yaw: number; pitch: number; zoom: number } | undefined;
     /** The view the flight had when the replay began, put back when it ends. */
-    private replayLiveView: { view: PlayerViewState; subject: ExteriorSubject | undefined; yaw: number; pitch: number; zoom: number } | undefined;
+    private replayLiveView: { view: PlayerViewState; subject: ExteriorSubject | undefined; yaw: number; pitch: number; zoom: number; eye: THREE.Vector3; look: THREE.Vector3 } | undefined;
     /** The rest of the world for the replay: other aircraft, gun rounds, the carrier. */
     private readonly worldRecorder = new WorldRecorder();
     /** Recording id per AI aircraft, stable for the entity's life. */
@@ -1654,6 +1654,8 @@ export class Game {
             : pending !== undefined && pending.kind !== 'airfield' ? pending : undefined);
         this.urlCameraPending = false;
         if (urlCameraRoute) {
+            // The boot spawn's few frames are not part of the camera's recording.
+            this.clearRecording();
             this.enterFixedCamera(urlCameraRoute);
             if (this.mapMode) {
                 this.enterMapView();
@@ -3066,6 +3068,8 @@ export class Game {
                     }
                 } else {
                     this.moveFixedCamera(delta);
+                    // No flight, but the camera's own path can be replayed and exported too.
+                    this.recordFlightFrame(delta);
                 }
                 this.streamAirfields();
                 this.maybeRebase();
@@ -3089,7 +3093,7 @@ export class Game {
     private postCrashRecorded = 0;
 
     private recordFlightFrame(delta: number): void {
-        if (this.player.isCrashed) {
+        if (this.player.isCrashed && this.state === GameState.PLAYER) {
             this.postCrashRecorded += delta;
             if (this.postCrashRecorded > Game.REPLAY_POST_CRASH_S) {
                 return;
@@ -3105,14 +3109,27 @@ export class Game {
         pose.crashed = this.player.isCrashed;
         pose.alive = this.player.isAlive();
         this.player.captureSurfaceInputs(pose.surfaces);
-        pose.camera.view = this.view;
-        pose.camera.subject = this.recordedCameraSubject();
-        pose.camera.yaw = this.viewYaw;
-        pose.camera.pitch = this.viewPitch;
-        pose.camera.zoom = this.viewZoom;
+        this.captureReplayCamera(pose.camera);
         if (this.recorder.record(delta, pose)) {
             this.recordWorldFrame();
         }
+    }
+
+    /** The camera in use, as the recording keeps it. */
+    private captureReplayCamera(out: ReplayCamera): void {
+        out.view = this.view;
+        out.subject = this.recordedCameraSubject();
+        out.yaw = this.viewYaw;
+        out.pitch = this.viewPitch;
+        out.zoom = this.viewZoom;
+        this.fixedCameraUpdater.getPosition(out.eye);
+        this.fixedCameraUpdater.getDirection(out.look);
+    }
+
+    private clearRecording(): void {
+        this.recorder.clear();
+        this.worldRecorder.clear();
+        this.effectLog.clear();
     }
 
     /** Every aircraft that is not the player, once each. */
@@ -3332,13 +3349,17 @@ export class Game {
         }
     }
 
-    /** Shift+F4: watch the flight so far (up to the last ten minutes) from the replay camera. */
+    /**
+     * Shift+F4: watch the flight so far (up to the last ten minutes) from the
+     * replay camera; from the free camera with no flight, the camera's own path.
+     */
     private toggleReplay(): void {
         if (this.replaying) {
             this.stopReplay();
             return;
         }
-        if (this.state !== GameState.PLAYER || this.menuPaused || this.recorder.length < 2) {
+        const free = this.state === GameState.FIXED_CAMERA && !this.mapView;
+        if (!(this.state === GameState.PLAYER || free) || this.menuPaused || this.recorder.length < 2) {
             return;
         }
         // Leave the showcase first: it pauses the sim, which the replay would
@@ -3352,7 +3373,12 @@ export class Game {
         this.replayLiveView = {
             view: this.view, subject: this.exteriorSubject,
             yaw: this.viewYaw, pitch: this.viewPitch, zoom: this.viewZoom,
+            eye: this.fixedCameraUpdater.getPosition(new THREE.Vector3()),
+            look: this.fixedCameraUpdater.getDirection(new THREE.Vector3()),
         };
+        // A key held or a glide still running must not push the played-back camera.
+        this.heldFixedCameraKeys.clear();
+        this.fixedCameraRates = zeroFixedCameraRates();
         this.replayFollowCamera = true;
         this.replayRecordCamera = false;
         this.followedAt = NaN;
@@ -3389,6 +3415,7 @@ export class Game {
             this.applyRecordedView(live.view, live.subject);
         }
         if (live) {
+            this.fixedCameraUpdater.setLook(live.eye, live.look);
             this.viewYaw = live.yaw;
             this.viewPitch = live.pitch;
             this.viewZoom = live.zoom;
@@ -3424,7 +3451,8 @@ export class Game {
             case 'Numpad4': case 'Numpad6': case 'Numpad8': case 'Numpad2':
                 // The arrows move the camera in the free view only; elsewhere
                 // they seek (left/right) and change speed (up/down).
-                if (this.view === PlayerViewState.FIXED) {
+                // Not while it follows its recorded path: there they seek too.
+                if (this.view === PlayerViewState.FIXED && !this.replayFollowCamera) {
                     this.heldFixedCameraKeys.add(event.code);
                 } else if (event.code === 'ArrowLeft') {
                     this.replayPlayer.seek(-5);
@@ -3434,7 +3462,7 @@ export class Game {
                     this.replayPlayer.changeSpeed(1);
                 } else if (event.code === 'ArrowDown') {
                     this.replayPlayer.changeSpeed(-1);
-                } else {
+                } else if (this.view !== PlayerViewState.FIXED) {
                     return false;
                 }
                 break;
@@ -3548,8 +3576,7 @@ export class Game {
                 cam.position.clone(),
                 (Math.atan2(d.x, -d.z) * 180 / Math.PI + 360) % 360,
                 Math.asin(Math.max(-1, Math.min(1, d.y))) * 180 / Math.PI);
-            restoreMainCameraParameters(cam);
-            this.setExteriorView(v);
+            this.applyRecordedView(v, undefined);
             return;
         }
         if (v === PlayerViewState.COCKPIT_FRONT) {
@@ -6619,7 +6646,7 @@ export class Game {
      */
     private applyViewLayers(cockpit: boolean) {
         this.player.exteriorView = !cockpit;
-        const exterior = !cockpit && !this.exportHidesOverlays
+        const exterior = !cockpit && !this.exportHidesOverlays && this.state !== GameState.FIXED_CAMERA
             && this.view !== PlayerViewState.SHOWCASE && this.view !== PlayerViewState.CRASHED;
         for (let i = 0; i < this.cockpitEntities.length; i++) {
             this.cockpitEntities[i].enabled = cockpit;
@@ -7056,8 +7083,15 @@ export class Game {
     private applyRecordedView(view: PlayerViewState, subject: ExteriorSubject | undefined): void {
         switch (view) {
             case PlayerViewState.FIXED:
+                // Its pose is set apart (fixedCameraUpdater.setLook).
+                restoreMainCameraParameters(this.playerCamera.main);
+                if (this.state === GameState.FIXED_CAMERA) {
+                    this.setFixedCameraNear();
+                }
+                this.setExteriorView(view);
+                return;
             case PlayerViewState.SHOWCASE:
-                return; // not presets: the camera stays where it is
+                return; // not a preset: the camera stays where it is
             case PlayerViewState.COCKPIT_FRONT:
                 this.setCockpitFrontView();
                 return;
@@ -7101,11 +7135,7 @@ export class Game {
             return;
         }
         const c = this.recordCameraScratch;
-        c.view = this.view;
-        c.subject = this.recordedCameraSubject();
-        c.yaw = this.viewYaw;
-        c.pitch = this.viewPitch;
-        c.zoom = this.viewZoom;
+        this.captureReplayCamera(c);
         this.recorder.writeCamera(from, t, c);
     }
 
@@ -7146,6 +7176,9 @@ export class Game {
                 // A seek lands on the view straight away; only played-through changes glide.
                 this.endCameraBlend();
             }
+        }
+        if (view === PlayerViewState.FIXED) {
+            this.fixedCameraUpdater.setLook(c.eye, c.look);
         }
         this.viewYaw = c.yaw;
         this.viewPitch = c.pitch;
@@ -7416,11 +7449,7 @@ export class Game {
         this.resetOrbit();
         this.setCockpitPadlock(false);
         restoreMainCameraParameters(this.playerCamera.main);
-        // A URL can put it anywhere, a ready room among the chairs included: the
-        // flight views' 2 m near plane would slice off whatever stands closer
-        // (a chair drawn as its own inside, the floor gone). The on-foot one.
-        this.playerCamera.main.near = ON_FOOT_NEAR_M;
-        this.playerCamera.main.updateProjectionMatrix();
+        this.setFixedCameraNear();
         this.fixedCameraUpdater.setPose(this.cameraRouteWorld(route), route.headingDeg, route.pitchDeg);
         this.view = PlayerViewState.FIXED;
         this.player.exteriorView = true;
@@ -7433,6 +7462,17 @@ export class Game {
         }
         console.log(`fixed camera at (${route.lat}, ${route.lon}) ${route.altM} m, `
             + `heading ${route.headingDeg}, pitch ${route.pitchDeg}`);
+    }
+
+    /**
+     * A URL can put the camera anywhere, a ready room among the chairs
+     * included: the flight views' 2 m near plane would slice off whatever
+     * stands closer (a chair drawn as its own inside, the floor gone). The
+     * on-foot one.
+     */
+    private setFixedCameraNear(): void {
+        this.playerCamera.main.near = ON_FOOT_NEAR_M;
+        this.playerCamera.main.updateProjectionMatrix();
     }
 
     /** Begin a flight using the aircraft + livery chosen in the spawn menu. */
@@ -7466,9 +7506,7 @@ export class Game {
         this.state = GameState.PLAYER;
         this.stopReplay();
         this.clearExteriorEnemyLock();
-        this.recorder.clear();
-        this.worldRecorder.clear();
-        this.effectLog.clear();
+        this.clearRecording();
         const seedMode: SpawnMode = at !== undefined ? 'approach' : spawn;
         const spawnCenter = () => at !== undefined ? this.locationSpawnPosition(at) : this.spawnCenterEnu(spawn);
         let center = spawnCenter();
