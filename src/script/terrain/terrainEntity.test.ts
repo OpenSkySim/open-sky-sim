@@ -291,6 +291,37 @@ describe('a sea stand-in must not count as a loaded tile (regression)', () => {
     });
 });
 
+describe('far trees of a tile drawn under its children (regression)', () => {
+    it('are batched only while their group shows', () => {
+        // Hidden, their matrix is not kept up (listShownUnder): the batch
+        // drew them in a tilted line through the sky round the camera.
+        const entity = makeEntity();
+        const offered: unknown[] = [];
+        const inside = entity as unknown as {
+            group: THREE.Group; drawList: unknown[]; farTreeBatch: unknown;
+            streamer: { get: (id: unknown) => TileMeshes | undefined };
+            collectBatches: (camera: THREE.Camera) => void;
+        };
+        const treesGroup = new THREE.Group();
+        const treeFarPoints = new THREE.Points();
+        treesGroup.add(treeFarPoints);
+        const group = new THREE.Group();
+        group.add(treesGroup);
+        inside.group.add(group);
+        inside.streamer.get = () => ({ group, treesGroup, treeFarPoints, geometricErrorM: 0, bytes: 0 }) as unknown as TileMeshes;
+        inside.drawList = [{ id: { z: 5, x: 0, y: 0 }, key: '5/0/0' }];
+        inside.farTreeBatch = { begin() {}, end() {}, use() {}, offer: (m: unknown) => { offered.push(m); } };
+
+        inside.collectBatches(camera());
+        assert.deepEqual(offered, [treeFarPoints]);
+
+        offered.length = 0;
+        treesGroup.visible = false;
+        inside.collectBatches(camera());
+        assert.deepEqual(offered, []);
+    });
+});
+
 describe('terrain triangle budget (safety valve)', () => {
     /** A fake resident tile with an exact, controllable triangle count. */
     function fakeMeshes(triangles: number, name: string): TileMeshes {
