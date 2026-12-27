@@ -155,7 +155,8 @@ bpy.ops.export_scene.gltf(
     export_yup=True,
     export_apply=True,
     export_texcoords=False,
-    export_normals=False,
+    # The skin of the head is shaded smooth (build_walker.py smooth_skin).
+    export_normals=True,
     export_materials='EXPORT',
     # The Body's skin (_SKIN_BONES, _SKIN_WEIGHTS: see build_walker.py).
     export_attributes=True,

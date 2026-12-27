@@ -400,12 +400,17 @@ describe('assets/pilot.glb', () => {
         const middle = new THREE.Box3();
         for (const m of shell) middle.expandByObject(m);
         const centre = middle.getCenter(new THREE.Vector3());
-        const scalp = gltf.scene.getObjectByName('Scalp') as THREE.Mesh;
-        const pos = scalp.geometry.getAttribute('position');
-        assert.ok(pos.count > 0, 'a scalp');
+        // One mesh per colour (the ears' hollows are darker).
+        const corners: THREE.Vector3[] = [];
+        gltf.scene.getObjectByName('Scalp')!.traverse(o => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh) return;
+            const pos = m.geometry.getAttribute('position');
+            for (let i = 0; i < pos.count; i++) corners.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld));
+        });
+        assert.ok(corners.length > 0, 'a scalp');
         const ray = new THREE.Raycaster();
-        for (let i = 0; i < pos.count; i++) {
-            const v = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(scalp.matrixWorld);
+        for (const v of corners) {
             const out = v.clone().sub(centre);
             ray.set(centre, out.clone().normalize());
             const hit = ray.intersectObjects(shell, false)[0];
@@ -535,7 +540,7 @@ describe('PilotFigure', () => {
         const figure = new PilotFigure(await fakeModels(), undefined, false);
         const model = figure.model!;
         const shown = (nodes: readonly string[]) => model.lod[0].volumes.filter(o => nodes.includes(partBone(o))).map(o => o.visible);
-        assert.ok(shown(PILOT_HELMET_NODES).length > 0 && shown(PILOT_BARE_HEAD_NODES).length === 2);
+        for (const node of [...PILOT_HELMET_NODES, ...PILOT_BARE_HEAD_NODES]) assert.ok(shown([node]).length > 0, node);
         assert.ok(shown(PILOT_HELMET_NODES).every(v => !v) && shown(PILOT_BARE_HEAD_NODES).every(v => v), 'bare-headed');
         figure.helmet = true;
         assert.equal(figure.model, model);

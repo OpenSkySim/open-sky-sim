@@ -325,14 +325,22 @@ class Tailor {
     }
 }
 
-/** A sailor's hair, cropped short: its colour, the scalp showing through, and how much smaller than a pilot's. */
+/** A sailor's hair, cropped short: its colour, the scalp showing through, and how much of its height over the temples (m) a pilot's keeps. */
 export const CROPPED_HAIR_COLOUR = '#6a503f';
-const CROPPED: P3 = [0.97, 0.93, 0.97];
+const CROPPED = 0.86, CROPPED_FROM_M = 0.17;
 
 /** The pilot figure's hair (its own frame, the head's pivot at the origin) cropped short. */
 export function croppedHair(hair: THREE.BufferGeometry): THREE.BufferGeometry {
-    const mid = [0, 0.16, -0.007];
-    return hair.clone().translate(-mid[0], -mid[1], -mid[2]).scale(...CROPPED).translate(mid[0], mid[1], mid[2]);
+    const cropped = hair.clone(), pos = cropped.getAttribute('position');
+    // The hair on the sides is clipped already, close to the skin: only the top comes down.
+    for (let i = 0; i < pos.count; i++) {
+        const over = pos.getY(i) - CROPPED_FROM_M;
+        if (over > 0) pos.setY(i, CROPPED_FROM_M + over * CROPPED);
+    }
+    cropped.computeVertexNormals();
+    cropped.computeBoundingBox();
+    cropped.computeBoundingSphere();
+    return cropped;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
