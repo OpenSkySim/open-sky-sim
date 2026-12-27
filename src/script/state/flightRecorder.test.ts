@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FlightRecorder, ReplayPlayer, newReplayPose } from './flightRecorder';
+import { FlightRecorder, ReplayPlayer, newReplayCamera, newReplayPose } from './flightRecorder';
 
 function pose(x: number, yaw = 0) {
     const p = newReplayPose();
@@ -17,11 +17,11 @@ describe('FlightRecorder', () => {
         const r = new FlightRecorder(10, 60);
         for (let i = 0; i < 5; i++) {
             const p = pose(i);
-            p.camera = { view: 1, subject: -1, yaw: 0, pitch: 0, zoom: 1 };
+            p.camera = { ...newReplayCamera(), view: 1, subject: -1, yaw: 0, pitch: 0, zoom: 1 };
             r.record(0.1, p);
         }
         const t = (i: number) => r.startTime + i * 0.1;
-        r.writeCamera(t(1), t(3) + 1e-9, { view: 7, subject: 2, yaw: 0.5, pitch: 0, zoom: 1 });
+        r.writeCamera(t(1), t(3) + 1e-9, { ...newReplayCamera(), view: 7, subject: 2, yaw: 0.5, pitch: 0, zoom: 1 });
         const out = newReplayPose();
         const views = [0, 1, 2, 3, 4].map(i => (r.sample(t(i) + 1e-9, out), out.camera.view));
         assert.deepEqual(views, [1, 1, 7, 7, 1]);
@@ -33,9 +33,9 @@ describe('FlightRecorder', () => {
     it('records the camera: view and subject switch, the orbit glides', () => {
         const r = new FlightRecorder(10, 60);
         const a = pose(0);
-        a.camera = { view: 12, subject: -1, yaw: 0, pitch: 0.2, zoom: 1 };
+        a.camera = { ...newReplayCamera(), view: 12, subject: -1, yaw: 0, pitch: 0.2, zoom: 1 };
         const b = pose(10);
-        b.camera = { view: 13, subject: 4, yaw: 1, pitch: 0.4, zoom: 2 };
+        b.camera = { ...newReplayCamera(), view: 13, subject: 4, yaw: 1, pitch: 0.4, zoom: 2 };
         r.record(0.1, a);
         r.record(0.1, b);
         const out = newReplayPose();
@@ -48,6 +48,32 @@ describe('FlightRecorder', () => {
         r.sample(r.endTime, out);
         assert.equal(out.camera.view, 13);
         assert.equal(out.camera.subject, 4);
+    });
+
+    it('records the free camera\'s path, cuts to another view, and carries a rebase', () => {
+        const r = new FlightRecorder(10, 60);
+        const cam = (view: number, x: number, look: THREE.Vector3) => {
+            const p = pose(0);
+            p.camera = { ...newReplayCamera(), view, eye: new THREE.Vector3(x, 5, 0), look };
+            r.record(0.1, p);
+        };
+        cam(3, 0, new THREE.Vector3(0, 0, -1));
+        cam(3, 10, new THREE.Vector3(1, 0, 0));
+        cam(7, 99, new THREE.Vector3(1, 0, 0));
+        const out = newReplayPose();
+        r.sample(r.startTime + 0.05, out);
+        assert.ok(Math.abs(out.camera.eye.x - 5) < 1e-6);
+        assert.ok(Math.abs(out.camera.look.length() - 1) < 1e-9);
+        assert.ok(Math.abs(out.camera.look.x + out.camera.look.z) < 1e-6); // halfway round
+        r.sample(r.startTime + 0.15, out);
+        assert.ok(Math.abs(out.camera.eye.x - 10) < 1e-6); // no glide across a cut
+        r.rebase({
+            point: (p: THREE.Vector3) => p.set(p.x - 1000, p.y, p.z),
+            orientation: (q: THREE.Quaternion) => q,
+            vector: (v: THREE.Vector3) => v,
+        } as never);
+        r.sample(r.startTime, out);
+        assert.ok(Math.abs(out.camera.eye.x + 1000) < 1e-6);
     });
 
     it('records the control surface inputs', () => {
