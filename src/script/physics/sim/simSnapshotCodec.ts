@@ -13,7 +13,7 @@ import { SimHitEvent } from './simTypes';
  */
 
 /** Floats per aircraft row. Keep in sync with the AC_* offsets below. */
-export const AC_STRIDE = 55;
+export const AC_STRIDE = 58;
 
 export const AC = {
     posX: 0, posY: 1, posZ: 2,
@@ -62,6 +62,8 @@ export const AC = {
     wingFoldRefusals: 53,
     /** Why the last R was refused, a {@link WingFoldRefusal}. */
     wingFoldRefusal: 54,
+    /** Shock strut compression of each leg (m). */
+    strutNose: 55, strutLeft: 56, strutRight: 57,
 } as const;
 
 /** Why a wing fold was refused. */

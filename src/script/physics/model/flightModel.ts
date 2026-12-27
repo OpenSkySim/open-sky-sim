@@ -8,6 +8,12 @@ const SIM_FPS = 120;
 const SIM_DELTA = 1.0 / SIM_FPS;
 
 const EMPTY_GEAR_COMPRESSION: ReadonlyArray<number> = Object.freeze([]);
+const EMPTY_GEAR_POINTS: ReadonlyArray<ArrayLike<number>> = Object.freeze([]);
+/** A leg this close to the centreline is the nose (or tail) leg (m). */
+const CENTRE_LEG_M = 0.5;
+
+/** How far each leg's shock strut is pressed together (m). */
+export interface StrutCompression { strutNose: number; strutLeft: number; strutRight: number }
 
 /**
  * How fast the stick and pedals can move, in units of travel per second
@@ -533,6 +539,33 @@ export abstract class FlightModel {
      */
     getGearCompression(): ReadonlyArray<number> {
         return EMPTY_GEAR_COMPRESSION;
+    }
+
+    /** The gear contact points (body frame, m) the compressions belong to. */
+    getGearPoints(): ReadonlyArray<ArrayLike<number>> {
+        return EMPTY_GEAR_POINTS;
+    }
+
+    /** Compression (m) of the nose, left and right struts: the most of any wheel standing there. */
+    getStrutCompression(out: StrutCompression): StrutCompression {
+        const c = this.getGearCompression();
+        const points = this.getGearPoints();
+        out.strutNose = out.strutLeft = out.strutRight = 0;
+        for (let i = 0; i < c.length && i < points.length; i++) {
+            const x = points[i][0];
+            const leg = Math.abs(x) < CENTRE_LEG_M ? 'strutNose' : x > 0 ? 'strutLeft' : 'strutRight';
+            out[leg] = Math.max(out[leg], c[i]);
+        }
+        return out;
+    }
+
+    /**
+     * Let an aircraft standing on its wheels down onto its struts at once, for
+     * one that is locked in place before its springs have taken the weight.
+     * Nothing to do for the stiff default legs. The caller snaps the physics state.
+     */
+    settleOnStruts(): void {
+        // Only models with sprung legs settle.
     }
 
     /** Mean oleo compression across contact points (m). */

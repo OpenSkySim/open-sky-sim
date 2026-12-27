@@ -124,12 +124,12 @@ Work in this order; each step has a check that must pass before the next.
 ### 5. Control surfaces, canopy, airbrakes
 - `lpj.make_surface(obj, hinge_a, hinge_b, role, kind=..., side='L'|'R')`: pivot on the hinge
   line, moved to `Surfaces`, `lpa_*` properties in the body frame.
-  Kinds: aileron, flap, elevator, stabilator, rudder, airbrake, spoiler, slat, canard, canopy.
+  Kinds: aileron, flap, elevator, stabilator, rudder, airbrake, spoiler, slat, canard, canopy, door.
 - **Check every surface**: `lpj.preview(obj, 1.0)` then `0.0` — elevator +1 raises the
   trailing edge, left aileron +1 lowers it, flap +1 lowers it, rudder +1 swings it to -X.
   A wrong way round is a sign flip, not a different axis.
-- The canopy has no sim channel of its own: kind `canopy` drives it with `fold` (opens when
-  parked). Say so to the user; keep it static in `Body` if they prefer.
+- Canopies and doors (cabin, crew, cargo) share the sim channel `doors`: kinds `canopy` and `door`.
+  Shift+C opens them all together, standing still; they shut by themselves for the take-off.
 - Rules, sign table, slotted flaps, all-moving tails, sliding canopies:
   [references/animation.md](references/animation.md).
 
@@ -156,7 +156,7 @@ Work in this order; each step has a check that must pass before the next.
   3/4 view render (`render_viewport_to_path`) for the look.
 
 ### 8. Export and hand over
-- `lpj.finish(id, name, cockpit=eye_point, pilot_seats=[...])`, then `lpj.export(out_dir)`
+- `lpj.finish(id, name, cockpit=eye_point, pilot_seats=[...], rest_height=metres from z = 0 to the ground, gear_sag=metres the struts sink parked)`, then `lpj.export(out_dir)`
   (gear down, surfaces at rest, `lpa/export.py`).
 - `python blender/lowpoly_aircraft/check_pack.py <out>/<id>.aircraft.pack` must print ok.
 - `python blender/lowpoly_aircraft/viewer/add_model.py <out> --name ...` to look at it in the

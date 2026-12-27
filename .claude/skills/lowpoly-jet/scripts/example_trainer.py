@@ -61,7 +61,7 @@ stations = lpj.auto_stations(0.0, L, [top, bot, hw], tol=0.03, forced=(2.5, 5.3)
 fus = lpj.loft('Fuselage', lpj.body_rings(stations, shapes, top, bot, hw))
 print(f'[ex] fuselage: {len(stations)} stations {[round(s, 2) for s in stations]}')
 
-# ---- 4. canopy (glass), hinged at its rear sill: opens with 'fold' (parked)
+# ---- 4. canopy (glass), hinged at its rear sill: opens with 'doors'
 ctop, csill = lpj.chains(lpj.outline('Side_Canopy'), 'y', 'z')
 cshape = [(0.0, 1.0), (0.8, 1.0), (1.0, 0.0), (0.0, 0.0)]
 crings = [lpj.ring(s, cshape, 0.35 if 2.6 < s < 5.2 else 0.2, lpj.interp(csill, lpj.Y(s)) - 0.05,

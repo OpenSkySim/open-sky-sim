@@ -45,7 +45,8 @@ import {
 } from './arrestorCables';
 import { bodyBounds } from '../models/modelBounds';
 import { LAND_WIRE_ID_BASE, LandArrestorWire } from './landArrestorWires';
-import { copySurfaceInputs, newSurfaceInputs, slatDeployment, spinAngle, SurfaceInputs, surfaceValue } from './surfaceInputs';
+import { GearStruts } from './gearStruts';
+import { copySurfaceInputs, curvedValue, newSurfaceInputs, slatDeployment, spinAngle, SurfaceInputs, surfaceValue } from './surfaceInputs';
 
 const ENGINE_LOWEST_VOLUME = 0.05; // [0,1]
 
@@ -55,6 +56,9 @@ const FLAPS_ANIM_DURATION = 2; // Seconds
 const AIRBRAKE_ANIM_DURATION = 1.5; // Seconds
 const TAILHOOK_ANIM_DURATION = 1.5; // Seconds
 const WING_FOLD_SECONDS = 8; // Full fold or spread (R key)
+const DOORS_SECONDS = 4; // Canopy / doors fully open or shut (Shift+C)
+/** The doors shut by themselves above this throttle, as the wings spread. */
+const DOORS_MAX_THROTTLE = 0.5;
 /** How long the HUD says why R did not fold the wings. */
 const WING_FOLD_NOTICE_SECONDS = 3;
 
@@ -163,6 +167,7 @@ export class PlayerEntity implements Entity {
     private landingGearProgress = LANDING_GEAR_ANIM_DURATION;
     /** True when the gear model carries a retract clip (doors stay visible when up). */
     private gearAnimated = false;
+    private gearStruts: GearStruts | undefined;
 
     private flapsState: AircraftDeviceState = AircraftDeviceState.EXTENDED;
     private flapsProgress = FLAPS_ANIM_DURATION;
@@ -177,6 +182,11 @@ export class PlayerEntity implements Entity {
     /** Visible wing fold [0,1] (0 spread, 1 folded) and the sim's commanded state (R key). */
     private wingFoldUnit = 0;
     private wingFoldTarget = false;
+    /** Visible canopy / door opening [0,1] and the pilot's selection (Shift+C, render-only). */
+    private doorsUnit = 0;
+    private doorsOpen = false;
+    /** The aircraft has a 'doors' surface: an opening canopy, a cabin or cargo door. */
+    hasDoors = false;
     /** The aircraft has folding panels (a 'fold' surface); others never show a fold notice. */
     private hasWingFold = false;
     /** The sim's refused-fold count last seen; null until the first snapshot. */
@@ -356,6 +366,7 @@ export class PlayerEntity implements Entity {
         }
 
         this.modelLandingGear = undefined;
+        this.gearStruts = undefined;
         this.gearAnimated = false;
         if (def.gear) {
             const animated = def.gearAnimated ?? true;
@@ -367,6 +378,7 @@ export class PlayerEntity implements Entity {
                     this.modelLandingGear.setHideStaticAtClipStart(true);
                     this.modelLandingGear.setPlaybackPosition(1);
                 }
+                this.gearStruts = def.gearStruts && new GearStruts(this.modelLandingGear, def.gearStruts);
                 this.trackAircraftModel(model);
             });
         }
@@ -393,7 +405,7 @@ export class PlayerEntity implements Entity {
                 model: new LODHelper(surfaceModel),
                 pivot: new THREE.Vector3().fromArray(s.pivot),
                 axis: new THREE.Vector3().fromArray(s.axis),
-                value: () => surfaceValue(this.surfaceInputs, s.control, s.sign),
+                value: () => curvedValue(surfaceValue(this.surfaceInputs, s.control, s.sign), s.curve),
                 range: s.rangeRad,
                 spin: s.control === 'spin' ? s.sign * s.rangeRad : 0,
                 slide: s.slide ? new THREE.Vector3().fromArray(s.slide) : undefined,
@@ -403,6 +415,7 @@ export class PlayerEntity implements Entity {
         });
         this.swingWings = def.swingWings;
         this.hasWingFold = def.surfaces.some(s => s.control === 'fold');
+        this.hasDoors = def.surfaces.some(s => s.control === 'doors');
         this.fx.setWingSweepSource(() => this.replayPose?.surfaces?.sweep ?? this.wingSweepUnit);
     }
 
@@ -490,6 +503,8 @@ export class PlayerEntity implements Entity {
         out.airbrake = this.airbrakesProgressUnit;
         out.sweep = this.wingSweepUnit;
         out.fold = this.wingFoldUnit;
+        out.doors = this.doorsUnit;
+        this.flightModel.getStrutCompression(out);
         return out;
     }
 
@@ -585,6 +600,7 @@ export class PlayerEntity implements Entity {
             this.updateTailhook(delta);
             this.updateWingSweep(delta);
             this.updateWingFold(delta);
+            this.updateDoors(delta);
         }
     }
 
@@ -619,6 +635,26 @@ export class PlayerEntity implements Entity {
         this.wingFoldUnit = this.wingFoldTarget
             ? Math.min(1, this.wingFoldUnit + step)
             : Math.max(0, this.wingFoldUnit - step);
+    }
+
+    /** Open or shut the canopy and doors (Shift+C). The caller checks that the aircraft stands still. */
+    toggleDoors(): void {
+        this.doorsOpen = !this.doorsOpen;
+    }
+
+    get areDoorsOpen(): boolean {
+        return this.doorsOpen;
+    }
+
+    /** Move the canopy and doors toward the selection; they shut by themselves for the take-off. */
+    private updateDoors(delta: number) {
+        if (!this.isLanded || this.throttleUnit > DOORS_MAX_THROTTLE) {
+            this.doorsOpen = false;
+        }
+        const step = delta / DOORS_SECONDS;
+        this.doorsUnit = this.doorsOpen
+            ? Math.min(1, this.doorsUnit + step)
+            : Math.max(0, this.doorsUnit - step);
     }
 
     private updateWingSweep(delta: number) {
@@ -743,6 +779,9 @@ export class PlayerEntity implements Entity {
                 this.obj.position.z - pose.position.z,
             );
             this.carrierRideActive = true;
+        } else {
+            // It settles onto its struts after the spawn, and a lift takes it along.
+            this.carrierRideLocal.y = this.obj.position.y - pose.position.y;
         }
     }
 
@@ -796,6 +835,8 @@ export class PlayerEntity implements Entity {
         this.wingSweepMode = WingSweepMode.AUTO;
         this.wingFoldUnit = 0;
         this.wingFoldTarget = false;
+        this.doorsUnit = 0;
+        this.doorsOpen = false;
         this.wingFoldNoticeTimeLeft = 0;
         this.hookState = AircraftDeviceState.RETRACTED;
         this.hookProgress = 0;
@@ -1096,6 +1137,12 @@ export class PlayerEntity implements Entity {
                 const showLandingGear = this._showcaseMode
                     || this.gearAnimated
                     || this.landingGearState !== AircraftDeviceState.RETRACTED;
+                if (replay?.surfaces) {
+                    copySurfaceInputs(replay.surfaces, this.surfaceInputs);
+                } else {
+                    this.captureSurfaceInputs(this.surfaceInputs);
+                }
+                this.gearStruts?.apply(this.surfaceInputs);
                 if (showLandingGear && !this.damage.gearInRoot && !this.damage.isPartRipped(0)) {
                     this._dmgPos.copy(this.displayPosition);
                     this._dmgQuat.copy(this.displayQuaternion);
@@ -1127,11 +1174,6 @@ export class PlayerEntity implements Entity {
                 }
 
                 const still = this._showcaseMode || crashed;
-                if (replay?.surfaces) {
-                    copySurfaceInputs(replay.surfaces, this.surfaceInputs);
-                } else {
-                    this.captureSurfaceInputs(this.surfaceInputs);
-                }
                 for (const d of this.controlSurfaceDescriptors) {
                     d.deflection = still ? 0 : d.spin !== 0 ? spinAngle(d.spin) : d.value() * d.range;
                 }

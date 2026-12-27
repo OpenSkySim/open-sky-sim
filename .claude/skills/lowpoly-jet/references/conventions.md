@@ -35,7 +35,7 @@ legs before doors; not required).
 | property | manifest | meaning |
 |---|---|---|
 | `lpa_role` | `role` | unique name: `aileronLeft`, `flapRight`, `rudder`, `canopy` ... |
-| `lpa_control` | `control` | `pitch roll yaw flaps slats airbrake sweep fold flaperonLeft/Right stabilatorLeft/Right spin` |
+| `lpa_control` | `control` | `pitch roll yaw flaps slats airbrake sweep fold doors flaperonLeft/Right stabilatorLeft/Right spin` |
 | `lpa_sign` | `sign` | multiplies the control value |
 | `lpa_range_deg` | `rangeRad` | deflection at control value 1 |
 | `lpa_axis` | `axis` | hinge axis, **body frame**, unit |

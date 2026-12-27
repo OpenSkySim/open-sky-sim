@@ -27,7 +27,7 @@ import {
 } from '../f16Engine';
 import { AeroSurface } from '../fm2/aeroSurface';
 import { Fm2Fcs } from '../fm2/fcs';
-import { Fm2AircraftConfig, defaultFm2Config, fm2GroundRestHeight } from '../fm2/fm2AircraftConfig';
+import { Fm2AircraftConfig, defaultFm2Config, fm2GroundRestHeight, legSprings } from '../fm2/fm2AircraftConfig';
 import { forebodyAsymmetryCy } from '../fm2/forebodyAsymmetry';
 import { RigidBody } from '../fm2/rigidBody';
 import { FlightModel, ForceVectorSample } from './flightModel';
@@ -107,6 +107,7 @@ export class Fm2FlightModel extends FlightModel {
 
     /** Per-leg oleo compression from the last gear-force step (m). */
     private readonly gearCompression: number[];
+    private readonly legSprings: { stiffness: number[]; damping: number[] };
     /** Sink rate (m/s) as the step's contacts began, before the ground clamps zero it. */
     private stepSinkMps = 0;
 
@@ -185,6 +186,7 @@ export class Fm2FlightModel extends FlightModel {
         this.qRef = 0.5 * computeIsaAirDensity(config.envelope.cruiseAltitudeM)
             * config.envelope.cruiseSpeedMps ** 2;
         this.gearCompression = new Array(config.gear.points.length).fill(0);
+        this.legSprings = legSprings(config.gear, config.geometry.massKg);
         this.obj.up.copy(UP);
     }
 
@@ -750,7 +752,7 @@ export class Fm2FlightModel extends FlightModel {
             const vIntoSurface = this._contactVel.dot(this._groundNormal);
 
             // Spring-damper along the local heightfield normal (not always +Y).
-            let normalMag = gear.stiffness * penetration - gear.damping * vIntoSurface;
+            let normalMag = this.legSprings.stiffness[i] * penetration - this.legSprings.damping[i] * vIntoSurface;
             if (normalMag < 0) normalMag = 0;
 
             this._friction.copy(this._groundNormal).multiplyScalar(normalMag);
@@ -922,6 +924,21 @@ export class Fm2FlightModel extends FlightModel {
     }
 
     getStallStatus(): number { return this.stall; }
+
+    getGearPoints(): ReadonlyArray<ArrayLike<number>> {
+        return this.config.gear.points;
+    }
+
+    settleOnStruts(): void {
+        const sag = this.config.gear.sagM;
+        if (!sag) return;
+        const p = this.obj.position;
+        const settled = this.groundHeightAt(p.x, p.z) + fm2GroundRestHeight(this.config) - sag;
+        // Further off than the struts reach, it stands on something else (a lift on its way).
+        if (Math.abs(p.y - settled) > (this.config.gear.maxStrokeM ?? 0.35)) return;
+        p.y = settled;
+        this.gearCompression.fill(sag);
+    }
 
     getGearCompression(): ReadonlyArray<number> {
         return this.gearCompression;

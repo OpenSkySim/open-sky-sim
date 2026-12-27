@@ -178,6 +178,15 @@ def export_pack(out_dir: str, pack: bool = True) -> dict:
         _export_glb(os.path.join(out_dir, f'{aid}_gear.glb'), gear, True)
         files.append(f'{aid}_gear.glb')
 
+    # Shock struts: pieces of the gear that carry an 'lpa_strut' (leg, stroke, travel, pin, axis, angles; body frame).
+    struts: dict[str, dict] = {}
+    for obj in gear:
+        if obj.get('lpa_strut'):
+            part = json.loads(obj['lpa_strut'])
+            leg = struts.setdefault(part.pop('leg'), {'stroke': part['stroke'], 'parts': []})
+            part.pop('stroke')
+            leg['parts'].append({'node': obj.name, **part})
+
     surfaces = []
     for obj in _objects('Surfaces'):
         role = obj.get('lpa_role') or obj.name
@@ -197,6 +206,8 @@ def export_pack(out_dir: str, pack: bool = True) -> dict:
             surface['sweepParent'] = obj['lpa_sweep_parent']
         if obj.get('lpa_slide') is not None:
             surface['slide'] = _vec(obj['lpa_slide'])
+        if obj.get('lpa_curve') is not None:
+            surface['curve'] = _vec(obj['lpa_curve'])
         surfaces.append(surface)
 
     tailhook = None
@@ -224,6 +235,12 @@ def export_pack(out_dir: str, pack: bool = True) -> dict:
     }
     if scene.get('lpa_pilot_seats'):
         manifest['pilotSeats'] = [_vec(s) for s in json.loads(scene['lpa_pilot_seats'])]
+    if scene.get('lpa_rest_height'):
+        manifest['groundRestHeightM'] = round(float(scene['lpa_rest_height']), 4)
+    if scene.get('lpa_gear_sag'):
+        manifest['gearSagM'] = round(float(scene['lpa_gear_sag']), 4)
+    if struts:
+        manifest['gearStruts'] = [{'leg': leg, **s} for leg, s in struts.items()]
     if tailhook:
         manifest['tailhook'] = tailhook
     if liveries:

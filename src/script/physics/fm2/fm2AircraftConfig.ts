@@ -87,6 +87,47 @@ export interface Fm2GearConfig {
     sideFriction: number;
     /** Max oleo compression before hard stop (m). Defaults to 0.35 in the FM. */
     maxStrokeM?: number;
+    /**
+     * How far every leg sinks under the parked aircraft (m). Springs and dampers
+     * then follow from the weight each leg carries (see {@link legSprings})
+     * instead of `stiffness` and `damping`.
+     */
+    sagM?: number;
+}
+
+/** Share of critical damping of a leg sprung by its sag: it gives at touchdown and comes to rest within a bounce. */
+const LEG_DAMPING_RATIO = 0.45;
+
+/** Spring (N/m) and damper (N·s/m) of each leg. */
+export function legSprings(gear: Fm2GearConfig, massKg: number): { stiffness: number[]; damping: number[] } {
+    const { points, sagM } = gear;
+    if (!sagM) return { stiffness: points.map(() => gear.stiffness), damping: points.map(() => gear.damping) };
+    // The mass each leg holds up with the aircraft level: linear along the body, balanced about the CG.
+    const n = points.length;
+    const s1 = points.reduce((a, p) => a + p[2], 0);
+    const s2 = points.reduce((a, p) => a + p[2] * p[2], 0);
+    const det = n * s2 - s1 * s1;
+    const mass = points.map(p => massKg * Math.max(0.05, det > 1e-6 ? (s2 - s1 * p[2]) / det : 1 / n));
+    const rate = Math.sqrt(9.81 / sagM);
+    return { stiffness: mass.map(m => m * rate * rate), damping: mass.map(m => 2 * LEG_DAMPING_RATIO * m * rate) };
+}
+
+/**
+ * The default aircraft on legs of its own: its origin stands `restHeightM` above
+ * a flat runway on unloaded struts, which sink `sagM` under its weight and
+ * `strokeM` at most.
+ */
+export function configOnLegs(restHeightM: number, sagM?: number, strokeM?: number): Fm2AircraftConfig {
+    const gear = defaultFm2Config.gear;
+    return {
+        ...defaultFm2Config,
+        gear: {
+            ...gear,
+            points: gear.points.map(([x, , z]): [number, number, number] => [x, -restHeightM, z]),
+            ...(sagM ? { sagM } : {}),
+            ...(strokeM ? { maxStrokeM: strokeM } : {}),
+        },
+    };
 }
 
 /** Body-frame altitude (m) when level on a flat runway: -min(gear Y). */

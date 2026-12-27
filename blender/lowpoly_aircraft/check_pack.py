@@ -15,7 +15,7 @@ import sys
 import zipfile
 
 PALETTE_HINT = re.compile(r'^(#[0-9a-fA-F]{6}|[A-Z][A-Z0-9_]+)$')
-CONTROLS = {'pitch', 'roll', 'yaw', 'flaps', 'slats', 'airbrake', 'sweep', 'fold',
+CONTROLS = {'pitch', 'roll', 'yaw', 'flaps', 'slats', 'airbrake', 'louvres', 'sweep', 'fold', 'doors',
             'flaperonLeft', 'flaperonRight', 'stabilatorLeft', 'stabilatorRight', 'spin'}
 
 
@@ -100,6 +100,14 @@ def check(path: str) -> list[str]:
                     if 'mesh' not in node or len(g['meshes'][node['mesh']]['primitives']) != 1:
                         errors.append(f'gear node "{node.get("name")}" must be one mesh with one material')
 
+            node_names = {n.get('name') for n in nodes}
+            for s in m.get('gearStruts') or []:
+                if s.get('leg') not in ('nose', 'left', 'right') or not s.get('stroke', 0) > 0:
+                    errors.append(f'gear strut {s.get("leg")}: needs a leg (nose, left, right) and a stroke')
+                for p in s.get('parts', []):
+                    if p['node'] not in node_names:
+                        errors.append(f'gear strut {s.get("leg")}: no gear node "{p["node"]}"')
+
     for s in m['surfaces']:
         if s['control'] not in CONTROLS:
             errors.append(f'{s["role"]}: unknown control "{s["control"]}"')
@@ -107,6 +115,9 @@ def check(path: str) -> list[str]:
         n = sum(c * c for c in ax) ** 0.5
         if abs(n - 1) > 1e-3:
             errors.append(f'{s["role"]}: axis is not a unit vector ({n:.3f})')
+        curve = s.get('curve')
+        if curve is not None and (len(curve) < 2 or abs(curve[0]) > 1e-3 or abs(curve[-1] - 1) > 1e-3):
+            errors.append(f'{s["role"]}: curve must run from 0 to 1 over at least two samples')
         g = glb(s['path'], s['role'])
         if g is not None:
             lo, hi = position_bounds(g)

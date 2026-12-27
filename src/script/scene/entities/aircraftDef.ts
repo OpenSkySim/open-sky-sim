@@ -8,6 +8,7 @@ import { Fm2AircraftConfig } from '../../physics/fm2/fm2AircraftConfig';
  *   airbrake       : speedbrake / airbrake deployment progress [0,1].
  *   sweep          : variable-geometry wing sweep [0,1] (0 spread, 1 swept).
  *   fold           : carrier wing / stabilator fold for parking [0,1] (R key).
+ *   doors          : canopy and cabin / cargo doors [0,1] (Shift+C, standing still).
  *   flaperonLeft/Right : the F-22's combined flap + roll blend (kept so the
  *                        default aircraft animates exactly as before).
  *   stabilatorLeft/Right : an all-moving tail that combines pitch with a
@@ -17,7 +18,7 @@ import { Fm2AircraftConfig } from '../../physics/fm2/fm2AircraftConfig';
  *                    flies; sign is the turn direction, rangeRad the rate
  *                    (rad/s). Visual only.
  */
-export type ControlAxis = 'pitch' | 'roll' | 'yaw' | 'flaps' | 'slats' | 'airbrake' | 'sweep' | 'fold'
+export type ControlAxis = 'pitch' | 'roll' | 'yaw' | 'flaps' | 'slats' | 'airbrake' | 'sweep' | 'fold' | 'doors'
     | 'flaperonLeft' | 'flaperonRight' | 'stabilatorLeft' | 'stabilatorRight' | 'spin';
 
 /**
@@ -55,10 +56,33 @@ export interface ControlSurfaceConfig {
     /** Maximum deflection scale (rad) applied to the control value. */
     rangeRad: number;
     /**
+     * How the part moves over its control's travel: the share of its full
+     * deflection at evenly spaced control values from 0 to 1 (a jack that turns
+     * unevenly while it pushes a panel open). Straight when absent.
+     */
+    curve?: number[];
+    /**
      * Body-frame offset (m) at full deflection for a part that slides instead of
      * turning (a rotodome lowered for parking); it moves by slide * deflection.
      */
     slide?: [number, number, number];
+}
+
+/** One shock strut of the landing gear, as the model shows it under load (body frame, gear down). */
+export interface GearStrutConfig {
+    leg: 'nose' | 'left' | 'right';
+    /** Compression (m) at which the parts have made their full travel. */
+    stroke: number;
+    parts: {
+        /** Node of the gear model. */
+        node: string;
+        /** Movement (m) at full stroke. */
+        travel: [number, number, number];
+        /** A scissor link also turns about its pin: angles (rad) at even steps of the stroke. */
+        pin?: [number, number, number];
+        axis?: [number, number, number];
+        angles?: number[];
+    }[];
 }
 
 /** When and how fast a variable-geometry wing sweeps (from the mod's SwingWings). */
@@ -123,6 +147,8 @@ export interface FlyableAircraftDef {
     gear?: string;
     /** True when the gear model carries a retract/extend animation clip. */
     gearAnimated?: boolean;
+    /** Shock struts the gear model can show pressed together. */
+    gearStruts?: GearStrutConfig[];
     surfaces: ControlSurfaceConfig[];
     /** Present on swing-wing aircraft that have `sweep` surfaces. */
     swingWings?: SwingWingsConfig;

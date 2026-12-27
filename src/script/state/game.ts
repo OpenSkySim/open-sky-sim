@@ -708,6 +708,8 @@ enum PlayerViewState {
 
 /** Climbing out (C) only from an aircraft standing still on the ground (m/s). */
 const ON_FOOT_EXIT_MAX_SPEED_MPS = 0.5;
+/** On foot, the canopy and doors answer Shift+C this close to the cockpit ladder (m). */
+const ON_FOOT_DOORS_RADIUS_M = 12;
 /** Boarding (C) from this close to the ladder point (m). */
 const ON_FOOT_BOARD_RADIUS_M = 3;
 /** A seat is taken (E, or a click on it) from at most this far from the spot in front of it (m). */
@@ -8847,15 +8849,18 @@ export class Game {
 
     /**
      * Keys while flying or on foot. C climbs out or back in. On foot the walk
-     * keys move the pilot, Esc and the numpad orbit work as ever, and nothing
-     * else reaches the parked aircraft or changes the view. True when handled.
+     * keys move the pilot, Shift+C works the canopy and doors, Esc and the
+     * numpad orbit work as ever, and nothing else reaches the parked aircraft
+     * or changes the view. True when handled.
      */
     private handleOnFootKey(event: KeyboardEvent): boolean {
         if (event.code === 'KeyC' && !event.ctrlKey && !event.metaKey && !event.altKey) {
             event.preventDefault();
             event.stopPropagation();
             if (!event.repeat && !this.replaying) {
-                if (this.onFoot) {
+                if (event.shiftKey && this.player.hasDoors) {
+                    this.toggleAircraftDoors();
+                } else if (this.onFoot) {
                     this.boardAircraft();
                 } else {
                     this.climbOut();
@@ -8952,6 +8957,37 @@ export class Game {
             p.z + Math.cos(h) * seatZ - Math.sin(h) * out_);
     }
 
+    /** The aircraft's speed over what it stands on: on the deck, standing still is moving with the ship. */
+    private playerGroundSpeed(): number {
+        const p = this.player.getDisplayPosition();
+        return this.carrierSurface.contains(p.x, p.y, p.z)
+            ? this._frameV.copy(this.player.velocityVector).sub(this.carrierVelocity).length()
+            : this.player.velocityVector.length();
+    }
+
+    /** Shift+C: open the canopy and doors where the aircraft stands still, or shut them. */
+    private toggleAircraftDoors(): void {
+        const player = this.player;
+        if (player.hiddenForSequence || player.isCrashed) {
+            return;
+        }
+        const onFoot = this.onFoot;
+        if (onFoot) {
+            const ladder = this.ladderPoint(this.aircraftFootprint(onFoot.obstacle, onFoot.frame), onFoot.frame, this._ladder);
+            const c = onFoot.controller;
+            if (onFoot.toHangarRun || Math.hypot(c.x - ladder.x, c.z - ladder.z) > ON_FOOT_DOORS_RADIUS_M) {
+                this.showOnFootHint('Walk to the aircraft to open the canopy', 2);
+                return;
+            }
+        }
+        if (!player.areDoorsOpen
+            && (!player.isLanded || this.playerGroundSpeed() > ON_FOOT_EXIT_MAX_SPEED_MPS)) {
+            this.showOnFootHint('Land and stop to open the canopy', 2);
+            return;
+        }
+        player.toggleDoors();
+    }
+
     /** C in flight: climb out, if the aircraft is standing still on the ground. */
     private climbOut(): void {
         if (this.view === PlayerViewState.SHOWCASE || this.view === PlayerViewState.FIXED) {
@@ -8968,11 +9004,7 @@ export class Game {
         }
         const walk = this.carrierWalk;
         const onCarrier = this.carrierSurface.contains(p.x, p.y, p.z);
-        // Standing still on the deck is moving with the ship.
-        const speed = onCarrier
-            ? this._frameV.copy(this.player.velocityVector).sub(this.carrierVelocity).length()
-            : this.player.velocityVector.length();
-        if (speed > ON_FOOT_EXIT_MAX_SPEED_MPS) {
+        if (this.playerGroundSpeed() > ON_FOOT_EXIT_MAX_SPEED_MPS) {
             this.showOnFootHint('Stop to climb out', 2);
             return;
         }

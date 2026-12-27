@@ -209,6 +209,7 @@ function windCapable(model: SimFlightModel): WindCapableModel | undefined {
  * (so a pilot can fly it) and {@link Combatant} (so it can be targeted/hit).
  */
 class SimAircraft implements PilotableAircraft, Combatant, SimPlayerInputSink {
+    private readonly struts = { strutNose: 0, strutLeft: 0, strutRight: 0 };
 
     readonly id: string;
     /** Changes only through {@link CombatSim.setFaction}, which also re-arms the gun. */
@@ -266,6 +267,8 @@ class SimAircraft implements PilotableAircraft, Combatant, SimPlayerInputSink {
     /** Ship-local XZ park offset valid while kinematically locked to the deck. */
     carrierParkLocalValid = false;
     carrierParkLocalX = 0;
+    /** The ship's height when it was last placed on the deck. */
+    carrierParkOriginY = 0;
     carrierParkLocalZ = 0;
     /** Below the flight deck: let down on a lift, or in the hangar from one. */
     belowDeck = false;
@@ -747,6 +750,8 @@ class SimAircraft implements PilotableAircraft, Combatant, SimPlayerInputSink {
         out[base + AC.wingsFolded] = this.isWingsFolded() ? 1 : 0;
         out[base + AC.wingFoldRefusals] = this.wingFoldRefusals;
         out[base + AC.wingFoldRefusal] = this.wingFoldRefusal;
+        const struts = this.model.getStrutCompression(this.struts);
+        out[base + AC.strutNose] = struts.strutNose; out[base + AC.strutLeft] = struts.strutLeft; out[base + AC.strutRight] = struts.strutRight;
     }
 }
 
@@ -2129,7 +2134,12 @@ export class CombatSim implements ProjectileSink {
             a.carrierParkLocalX = pos.x - origin.x;
             a.carrierParkLocalZ = pos.z - origin.z;
             a.carrierParkLocalValid = true;
+            a.model.settleOnStruts();
+        } else {
+            // The ship sails round the earth: its deck sinks slowly in this flat frame.
+            pos.y += origin.y - a.carrierParkOriginY;
         }
+        a.carrierParkOriginY = origin.y;
         pos.x = origin.x + a.carrierParkLocalX;
         pos.z = origin.z + a.carrierParkLocalZ;
         vel.x = this.carrierVel.x;

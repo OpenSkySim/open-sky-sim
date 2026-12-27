@@ -24,7 +24,7 @@ import {
     adjustF16ThrottleInput, f16ThrottleAudioLevel, formatF16ThrottleHud, getF16EngineNozzleColor,
     isF16AbDetentBand, stepF16ThrottleDetent,
 } from '../f16Engine';
-import { defaultFm2Config, Fm2AircraftConfig } from '../fm2/fm2AircraftConfig';
+import { defaultFm2Config, Fm2AircraftConfig, fm2GroundRestHeight } from '../fm2/fm2AircraftConfig';
 import { Fm3Actuators } from '../fm3/actuators';
 import { AeroEnvironment, Fm3Aero } from '../fm3/aeroModel';
 import { F16_FCS, Fm3Fcs, Fm3FcsConfig, Fm3FcsInput } from '../fm3/fcs';
@@ -112,7 +112,7 @@ export class Fm3FlightModel extends FlightModel {
         this.rb.rotorMomentum[1] = this.thrustAxis[1] * h;
         this.rb.rotorMomentum[2] = this.thrustAxis[2] * h;
 
-        this.gear = new Fm3GroundContact(config.gear);
+        this.gear = new Fm3GroundContact(config.gear, this.massKg);
         this.obj.up.set(0, 1, 0);
 
         this.wrench = (pos, vel, quat, omega, stage, force, moment) => {
@@ -498,6 +498,21 @@ export class Fm3FlightModel extends FlightModel {
     /** Sideslip angle (rad), NASA convention: positive with the wind from starboard. */
     getSideslip(): number {
         return this.sideslipRad;
+    }
+
+    getGearPoints(): ReadonlyArray<ArrayLike<number>> {
+        return this.gear.gearPoints;
+    }
+
+    settleOnStruts(): void {
+        const sag = this.config.gear.sagM;
+        if (!sag) return;
+        const p = this.obj.position;
+        const settled = this.gear.groundHeightAt(p.x, p.z) + fm2GroundRestHeight(this.config) - sag;
+        // Further off than the struts reach, it stands on something else (a lift on its way).
+        if (Math.abs(p.y - settled) > (this.config.gear.maxStrokeM ?? 0.35)) return;
+        p.y = settled;
+        this.gear.compression.fill(sag);
     }
 
     getGearCompression(): ReadonlyArray<number> {

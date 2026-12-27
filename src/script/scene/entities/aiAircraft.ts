@@ -27,7 +27,8 @@ import { WreckField, WreckPart, WreckTracker } from './wreckField';
 import { AirframeDamage } from './airframeDamage';
 import { attachToRenderList } from '../../render/renderList';
 import { ActorState } from '../../state/worldRecorder';
-import { newSurfaceInputs, slatDeployment, spinAngle, SurfaceInputs, surfaceValue } from './surfaceInputs';
+import { GearStruts } from './gearStruts';
+import { curvedValue, newSurfaceInputs, slatDeployment, spinAngle, SurfaceInputs, surfaceValue } from './surfaceInputs';
 
 /** Same hit sphere as the player — shared airframe, different input only. */
 const DEFAULT_HIT_RADIUS = 10;
@@ -45,6 +46,7 @@ interface AiControlSurface {
     control: ControlAxis;
     sign: number;
     range: number;
+    curve?: number[];
     /** Sliding part's offset at full travel (see ControlSurfaceConfig.slide). */
     slide?: THREE.Vector3;
     /** Index of the sweep surface this one rides on, or -1. */
@@ -91,6 +93,7 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
     private readonly _pilotPos = new THREE.Vector3();
     private gearAnimated = false;
     private gearAnimReady = false;
+    private gearStruts: GearStruts | undefined;
     private controlSurfaces: AiControlSurface[] = [];
     private swingWings: SwingWingsConfig | undefined;
 
@@ -239,11 +242,13 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
         this.modelLandingGear = undefined;
         this.gearAnimated = false;
         this.gearAnimReady = false;
+        this.gearStruts = undefined;
         if (def.gear) {
             const animated = def.gearAnimated ?? true;
             this.gearAnimated = animated;
             this.models.getModel(def.gear, (_, model) => {
                 this.modelLandingGear = new LODHelper(model);
+                this.gearStruts = def.gearStruts && new GearStruts(this.modelLandingGear, def.gearStruts);
                 if (animated) {
                     this.modelLandingGear.setPlaybackDuration(LANDING_GEAR_ANIM_DURATION);
                     this.modelLandingGear.setHideStaticAtClipStart(true);
@@ -260,6 +265,7 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
             control: s.control,
             sign: s.sign,
             range: s.rangeRad,
+            curve: s.curve,
             slide: s.slide ? new THREE.Vector3().fromArray(s.slide) : undefined,
             parentIndex: s.sweepParent ? def.surfaces.findIndex(o => o.role === s.sweepParent) : -1,
             deflection: 0,
@@ -406,6 +412,8 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
         out.airbrake = this.airbrakesProgressUnit;
         out.sweep = this.wingSweepUnit;
         out.fold = 0;
+        out.doors = 0;
+        this.flightModel.getStrutCompression(out);
         return out;
     }
 
@@ -606,6 +614,8 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
             // the clip to bind before drawing retracted gear (avoids open-door rest).
             const showLandingGear = this.gearDeployed
                 || (this.gearAnimated && this.gearAnimReady);
+            const inputs = replay ? replay.surfaces : this.captureSurfaceInputs(this.surfaceInputs);
+            this.gearStruts?.apply(inputs);
             if (showLandingGear && !this.damage.gearInRoot && !this.damage.isPartRipped(0)) {
                 this._dmgPos.copy(this.displayPosition);
                 this._dmgQuat.copy(this.displayQuaternion);
@@ -617,11 +627,10 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
                     SceneLayers.EntityFlats, SceneLayers.EntityVolumes, lists, 0);
             }
 
-            const inputs = replay ? replay.surfaces : this.captureSurfaceInputs(this.surfaceInputs);
             for (const d of this.controlSurfaces) {
                 d.deflection = crashed ? 0
                     : d.control === 'spin' ? spinAngle(d.sign * d.range)
-                    : surfaceValue(inputs, d.control, d.sign) * d.range;
+                    : curvedValue(surfaceValue(inputs, d.control, d.sign), d.curve) * d.range;
             }
             for (let i = 0; i < this.controlSurfaces.length; i++) {
                 const d = this.controlSurfaces[i];

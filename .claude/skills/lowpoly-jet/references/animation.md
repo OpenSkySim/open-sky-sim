@@ -16,7 +16,8 @@ toward +X, fin hinges toward +Z (up), fore-aft hinges toward -Y (nose). With tha
 | rudder | yaw | +1 | 25° | TE to -X (right) |
 | airbrake, spoiler | airbrake | +1 | 45° | opens; check direction, flip sign if it digs in |
 | slat | slats | +1 | 15° | LE droops; slats hinge at their *rear*, often below the chord |
-| canopy | fold | +1 | 40° | set sign so it opens (example: rear hinge, sign -1 lifts the front) |
+| canopy | doors | +1 | 40° | set sign so it opens (example: rear hinge, sign -1 lifts the front) |
+| door | doors | +1 | 90° | cabin, crew or cargo door; set sign so it swings outward |
 
 Always confirm with `lpj.preview(obj, 1.0)`; the table is a starting point, not proof.
 
@@ -36,6 +37,10 @@ Always confirm with `lpj.preview(obj, 1.0)`; the table is a starting point, not 
 - Sliding canopy: build it as a surface and set `obj['lpa_slide'] = [dx, dy, dz]` (body frame
   metres, at full travel) with `lpa_range_deg = degrees(1)`, as `lpa.build._sliding` does.
 
+A part linked to another surface (a jack's barrel and rod) does not turn in step with it: give it
+`obj['lpa_curve'] = [0, ..., 1]`, its share of the full angle at even steps of the control. Example:
+`airbrake()` in `build_su33_v4.py`.
+
 ## Landing gear
 
 Model the gear **down** and the doors **shut**; key the way up.
@@ -43,6 +48,9 @@ Model the gear **down** and the doors **shut**; key the way up.
 - A leg is several pieces (strut, tyre, hub, drag brace, leg door): each its own object with
   one material, all with the same pivot (the trunnion, at the top of the strut inside the
   bay) and the same keys, so they move as one. `gear_part(obj, pivot, keys)`.
+- Shock struts: make the piston, foot, wheel and each scissor link pieces of their own and mark them with
+  `strut_part(obj, 'nose'|'left'|'right', stroke, travel[, pin, axis, angles])`; `strut_pose(0..1)` shows them pressed.
+  The sim presses each leg by its own load, the Hangar has a slider per leg. Example: `oleo()` in `build_su33_v4.py`.
 - `leg_keys(axis, deg)`: rotation about `axis` (Blender, right-hand) by `deg` = folded.
   Left/right legs mirror: the sign of `deg` flips for rotations about Y or Z, not about X.
 
@@ -77,7 +85,7 @@ Model the gear **down** and the doors **shut**; key the way up.
 
 ## Things the sim does not animate
 
-No canopy channel (use `fold` or keep it static), no refuelling probe, no airbrake on the gear,
+Canopies and doors share the `doors` channel (Shift+C, standing still). No refuelling probe, no airbrake on the gear,
 no intake doors. If the user wants one, it needs sim work in `surfaceInputs.ts` /
 `aircraftDef.ts` first; say so rather than inventing a control name (`check_pack.py`
 rejects unknown controls).

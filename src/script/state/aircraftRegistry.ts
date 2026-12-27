@@ -7,8 +7,8 @@
  * tools/pack_aircraft_mods.py and loaded at runtime into the same
  * {@link FlyableAircraftDef} shape.
  */
-import { Fm2AircraftConfig, defaultFm2Config } from '../physics/fm2/fm2AircraftConfig';
-import { AircraftTailhookConfig, ControlSurfaceConfig, FlyableAircraftDef, AircraftCollisionMesh, SwingWingsConfig } from '../scene/entities/aircraftDef';
+import { Fm2AircraftConfig, configOnLegs, defaultFm2Config, fm2GroundRestHeight } from '../physics/fm2/fm2AircraftConfig';
+import { AircraftTailhookConfig, ControlSurfaceConfig, FlyableAircraftDef, GearStrutConfig, AircraftCollisionMesh, SwingWingsConfig } from '../scene/entities/aircraftDef';
 import { aircraftPackStore, toPackUrl } from './aircraftPack';
 
 const HINGE_RANGE = Math.PI / 6;
@@ -333,6 +333,7 @@ interface AircraftManifest {
     shadow: string;
     gear?: string | null;
     gearAnimated?: boolean;
+    gearStruts?: GearStrutConfig[] | null;
     static?: string | null;
     collision?: string | null;
     collisionMesh?: AircraftCollisionMesh | null;
@@ -340,7 +341,7 @@ interface AircraftManifest {
         role: string; path: string;
         pivot: [number, number, number]; axis: [number, number, number];
         control: string; sign: number; rangeRad: number; sweepParent?: string;
-        slide?: [number, number, number];
+        slide?: [number, number, number]; curve?: number[];
     }[];
     swingWings?: SwingWingsConfig | null;
     tailhook?: AircraftTailhookConfig | null;
@@ -350,7 +351,10 @@ interface AircraftManifest {
     pilotSeats?: [number, number, number][] | null;
     spawn?: { offset?: number; rotation?: number; dotColors?: [number, number, number] };
     groundOffsetY?: number;
+    /** Height (m) of the model's origin over the runway on its drawn wheels; the default legs' without it. */
     groundRestHeightM?: number;
+    /** How far the struts sink under the parked aircraft (m); the default stiff legs without it. */
+    gearSagM?: number;
     flight?: Fm2AircraftConfig | null;
     /**
      * Skins of a lowpoly-builder pack: the first is the pack's own body, every
@@ -472,6 +476,18 @@ export function groupAircraftByModel(defs: FlyableAircraftDef[]): AircraftModelG
     return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
+/** Flight config of a pack that says only how it stands on its legs; none when that is as the default does. */
+export function ownLegs(
+    restHeightM: number | undefined, sagM?: number, struts?: readonly GearStrutConfig[] | null,
+): Fm2AircraftConfig | undefined {
+    const usual = fm2GroundRestHeight(defaultFm2Config);
+    const height = restHeightM || usual;
+    if (Math.abs(height - usual) < 0.01 && !sagM) return undefined;
+    // No leg gives further than its strut is drawn to.
+    const stroke = struts?.length ? Math.min(...struts.map(s => s.stroke)) : undefined;
+    return configOnLegs(height, sagM, stroke);
+}
+
 function manifestToDef(id: string, m: AircraftManifest): FlyableAircraftDef {
     return {
         id: m.id ?? id,
@@ -483,6 +499,7 @@ function manifestToDef(id: string, m: AircraftManifest): FlyableAircraftDef {
         shadow: m.shadow,
         gear: m.gear ?? undefined,
         gearAnimated: m.gearAnimated ?? false,
+        gearStruts: m.gearStruts ?? undefined,
         collision: m.collision ?? undefined,
         collisionMesh: m.collisionMesh ?? undefined,
         cockpitOffset: m.cockpitOffset ?? [0, 1.0, 6.0],
@@ -490,7 +507,7 @@ function manifestToDef(id: string, m: AircraftManifest): FlyableAircraftDef {
         spawn: m.spawn ?? undefined,
         attachments: m.attachments ?? undefined,
         fx: { wingtips: m.fx?.wingtips ?? null, nozzles: m.fx?.nozzles ?? null, nozzleRadius: m.fx?.nozzleRadius ?? null },
-        flight: m.flight ?? undefined,
+        flight: m.flight ?? ownLegs(m.groundRestHeightM, m.gearSagM, m.gearStruts),
         swingWings: m.swingWings ?? undefined,
         tailhook: m.tailhook ?? undefined,
         surfaces: m.surfaces.map((s): ControlSurfaceConfig => {
@@ -509,6 +526,7 @@ function manifestToDef(id: string, m: AircraftManifest): FlyableAircraftDef {
                 rangeRad: s.rangeRad,
                 sweepParent: s.sweepParent,
                 slide: s.slide,
+                curve: s.curve,
             };
         }),
     };

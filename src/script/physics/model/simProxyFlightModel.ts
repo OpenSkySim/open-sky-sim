@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FlightModel } from './flightModel';
+import { FlightModel, StrutCompression } from './flightModel';
 import { Fm2AircraftConfig } from '../fm2/fm2AircraftConfig';
 import {
     formatF16ThrottleHud, stepF16ThrottleDetent, isF16AbDetentBand,
@@ -41,6 +41,7 @@ export class SimProxyFlightModel extends FlightModel implements SimAircraftProxy
     private simPitchLimiterMode = 0;
     private simArrestorLatch = -1;
     private simBarricade = 0;
+    private readonly simStruts: StrutCompression = { strutNose: 0, strutLeft: 0, strutRight: 0 };
 
     constructor(
         private readonly client: CombatSimClient,
@@ -120,6 +121,9 @@ export class SimProxyFlightModel extends FlightModel implements SimAircraftProxy
         this.limitersEnabled = this.simLimitersEnabled;
         this.simArrestorLatch = buf[base + AC.arrestorLatch] ?? -1;
         this.simBarricade = buf[base + AC.barricade] ?? 0;
+        this.simStruts.strutNose = buf[base + AC.strutNose];
+        this.simStruts.strutLeft = buf[base + AC.strutLeft];
+        this.simStruts.strutRight = buf[base + AC.strutRight];
 
         // The state is the model's last 120 Hz step, which ends `deltaRemainder`
         // before the snapshot's time. (Its previous step is left out: a parked
@@ -150,6 +154,10 @@ export class SimProxyFlightModel extends FlightModel implements SimAircraftProxy
 
     getSimFiring(): boolean {
         return this.simFiring;
+    }
+
+    getStrutCompression(out: StrutCompression): StrutCompression {
+        return Object.assign(out, this.simStruts);
     }
 
     getSimHealth(): number {

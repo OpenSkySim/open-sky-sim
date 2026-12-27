@@ -8,7 +8,7 @@
  * and side friction across it, capped by a friction circle, and regularised
  * near zero slip so a parked aircraft does not chatter.
  */
-import { Fm2GearConfig } from '../fm2/fm2AircraftConfig';
+import { Fm2GearConfig, legSprings } from '../fm2/fm2AircraftConfig';
 import { rotateBodyToWorld, rotateWorldToBody } from './rigidBody6';
 
 /** Half-extent (m) of the footprint samples around each leg (as FM2). */
@@ -46,7 +46,10 @@ export class Fm3GroundContact {
     private readonly scratch2 = new Float64Array(3);
     world: GroundQuery | undefined;
 
-    constructor(private readonly gear: Fm2GearConfig) {
+    private readonly springs: { stiffness: number[]; damping: number[] };
+
+    constructor(private readonly gear: Fm2GearConfig, massKg: number) {
+        this.springs = legSprings(gear, massKg);
         this.count = gear.points.length;
         this.compression = new Array(this.count).fill(0);
         this.points = Float64Array.from(gear.points.flat());
@@ -56,6 +59,11 @@ export class Fm3GroundContact {
         this.normalX = new Float64Array(this.count);
         this.normalY = new Float64Array(this.count).fill(1);
         this.normalZ = new Float64Array(this.count);
+    }
+
+    /** The contact points (body frame, m), in the order of {@link compression}. */
+    get gearPoints(): ReadonlyArray<ArrayLike<number>> {
+        return this.gear.points;
     }
 
     get maxStroke(): number {
@@ -140,7 +148,7 @@ export class Fm3GroundContact {
             const cvy = vel[1] + (b[2] * r[0] - b[0] * r[2]);
             const cvz = vel[2] + (b[0] * r[1] - b[1] * r[0]);
             const vn = cvx * nx + cvy * ny + cvz * nz;
-            let fn = g.stiffness * pen - g.damping * vn;
+            let fn = this.springs.stiffness[i] * pen - this.springs.damping[i] * vn;
             if (fn <= 0) continue;
 
             // Wheel axes in the ground plane.

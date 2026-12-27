@@ -38,13 +38,22 @@ export interface SurfaceInputs {
     sweep: number;
     /** 0..1, linear (eased when shown). */
     fold: number;
+    /** Canopy and cabin doors, 0..1, linear (eased when shown). */
+    doors: number;
+    /** How far each leg's shock strut is pressed together (m). */
+    strutNose: number;
+    strutLeft: number;
+    strutRight: number;
 }
 
 /** Floats per {@link SurfaceInputs} in a packed record. */
-export const SURFACE_INPUT_FLOATS = 8;
+export const SURFACE_INPUT_FLOATS = 12;
 
 export function newSurfaceInputs(): SurfaceInputs {
-    return { pitch: 0, roll: 0, yaw: 0, flaps: 0, slats: 0, airbrake: 0, sweep: 0, fold: 0 };
+    return {
+        pitch: 0, roll: 0, yaw: 0, flaps: 0, slats: 0, airbrake: 0, sweep: 0, fold: 0, doors: 0,
+        strutNose: 0, strutLeft: 0, strutRight: 0,
+    };
 }
 
 /** Leading-edge slat extension: with the flaps, or by itself at high angle of attack. */
@@ -69,6 +78,7 @@ export function surfaceValue(inp: SurfaceInputs, control: ControlAxis, sign: num
         case 'sweep': return sign * inp.sweep;
         // Smoothstep so the panels ease off and settle like hydraulics.
         case 'fold': return sign * inp.fold * inp.fold * (3 - 2 * inp.fold);
+        case 'doors': return sign * inp.doors * inp.doors * (3 - 2 * inp.doors);
         // Flaperons: flap camber blended with the ailerons' SHARE of the roll.
         // Roll is tail-dominant (~20% aileron), so the flaperon shows only a
         // small roll deflection.
@@ -88,6 +98,14 @@ export function surfaceValue(inp: SurfaceInputs, control: ControlAxis, sign: num
     }
 }
 
+/** The share of its full deflection a part has at control value `v` (-1..1; see ControlSurfaceConfig.curve). */
+export function curvedValue(v: number, curve?: readonly number[]): number {
+    if (!curve || curve.length < 2) return v;
+    const x = Math.min(Math.abs(v), 1) * (curve.length - 1);
+    const i = Math.min(Math.floor(x), curve.length - 2);
+    return Math.sign(v) * (curve[i] + (curve[i + 1] - curve[i]) * (x - i));
+}
+
 /**
  * A spinning surface's (propeller's) angle now, turning at `radPerSec` (signed),
  * wrapped to one turn. It follows the clock rather than a recorded input, so
@@ -100,6 +118,7 @@ export function spinAngle(radPerSec: number, nowSec: number = performance.now() 
 export function writeSurfaceInputs(inp: SurfaceInputs, out: Float32Array | Float64Array, o: number): void {
     out[o] = inp.pitch; out[o + 1] = inp.roll; out[o + 2] = inp.yaw; out[o + 3] = inp.flaps;
     out[o + 4] = inp.slats; out[o + 5] = inp.airbrake; out[o + 6] = inp.sweep; out[o + 7] = inp.fold;
+    out[o + 8] = inp.doors; out[o + 9] = inp.strutNose; out[o + 10] = inp.strutLeft; out[o + 11] = inp.strutRight;
 }
 
 /** Blend `k` (0..1) of the way from the record at `d0[a]` to the one at `d1[b]`. */
@@ -111,6 +130,7 @@ export function readSurfaceInputs(
     const f = (i: number) => d0[a + i] + (d1[b + i] - d0[a + i]) * k;
     out.pitch = f(0); out.roll = f(1); out.yaw = f(2); out.flaps = f(3);
     out.slats = f(4); out.airbrake = f(5); out.sweep = f(6); out.fold = f(7);
+    out.doors = f(8); out.strutNose = f(9); out.strutLeft = f(10); out.strutRight = f(11);
 }
 
 export function copySurfaceInputs(from: SurfaceInputs, to: SurfaceInputs): SurfaceInputs {

@@ -120,6 +120,7 @@ const SYSTEMS_HELP: HelpEntry[] = [
     { keys: ['I'], action: 'Target night view' },
     { keys: ['H'], action: 'Tailhook' },
     { keys: ['R'], action: 'Fold / spread wings (Su-33; on the ground, throttle at most half)' },
+    { keys: ['Shift+C'], action: 'Open / close canopy and doors (standing still, or beside the aircraft on foot; not on every aircraft)' },
     { keys: ['P'], action: 'Autopilot (takes off, flies home, lands); also A in the Arrows layout' },
     { keys: ['U'], action: 'Cycle HUD focus' },
     { keys: ['Shift+F9'], action: 'Open the World tab' },

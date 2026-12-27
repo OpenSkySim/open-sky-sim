@@ -49,8 +49,10 @@ SURFACE_TYPES = {
     'spoiler':    ('airbrake', (1.0, 1.0), 45.0),
     'airbrake':   ('airbrake', (1.0, 1.0), 45.0),
     'slat':       ('slats', (1.0, 1.0), 15.0),
+    'louvre':     ('louvres', (1.0, 1.0), 36.0),   # auxiliary intake doors; the sim leaves an unknown channel shut
     'canard':     ('pitch', (-1.0, -1.0), 20.0),
-    'canopy':     ('fold', (1.0, 1.0), 40.0),   # the sim has no canopy channel; 'fold' opens it when parked
+    'canopy':     ('doors', (1.0, 1.0), 40.0),  # canopies and doors share one channel (Shift+C in the sim)
+    'door':       ('doors', (1.0, 1.0), 90.0),  # cabin, crew or cargo door
 }
 
 _STATE = {'L': None, 'y_nose': None, 'id': 'JET'}
@@ -1277,7 +1279,7 @@ def make_surface(obj, hinge_a, hinge_b, role: str, kind: str | None = None, side
                  control: str | None = None, sign: float | None = None, range_deg: float | None = None):
     """Turn a part into a sim control surface: origin on the hinge line (at the projection of
     its centre), moved to 'Surfaces', lpa_* props in the body frame. kind (aileron, flap,
-    elevator, stabilator, rudder, airbrake, slat, canard, canopy) fills control/sign/range;
+    elevator, stabilator, rudder, airbrake, slat, canard, canopy, door) fills control/sign/range;
     side 'L' or 'R' picks the left/right sign. Check the sign with preview(obj, 1.0)."""
     ctl, signs, rng = SURFACE_TYPES.get(kind or '', ('pitch', (1.0, 1.0), 25.0))
     control = control or ctl
@@ -1306,6 +1308,16 @@ def preview(obj, value: float = 1.0) -> None:
     ax = obj['lpa_axis']
     axis = Vector((ax[0], -ax[2], ax[1]))                   # body -> Blender (lpa.geometry.to_bl)
     obj.rotation_mode = 'QUATERNION'
+    curve = obj.get('lpa_curve')                            # share of the full travel at evenly spaced control values
+    if curve is not None:
+        x = min(abs(value), 1.0) * (len(curve) - 1)
+        i = min(int(x), len(curve) - 2)
+        value = math.copysign(curve[i] + (curve[i + 1] - curve[i]) * (x - i), value)
+    slide = obj.get('lpa_slide')
+    if slide is not None:                                   # a sliding part moves by slide * value instead of turning
+        obj.location += Vector((slide[0], -slide[2], slide[1])) * (value - obj.get('_slid', 0.0))
+        obj['_slid'] = value
+        return
     obj.rotation_quaternion = Quaternion(axis, value * obj['lpa_sign'] * math.radians(obj['lpa_range_deg']))
 
 
@@ -1364,6 +1376,35 @@ def door_keys(axis, open_deg: float, recloses: bool = False) -> list:
     else:
         keys += [(GEAR_FRAMES[1], q_open)]
     return keys
+
+
+def strut_part(obj, leg: str, stroke: float, travel, pin=None, axis=None, angles=None) -> bpy.types.Object:
+    """This gear piece moves when its shock strut is pressed together: by travel (Blender, m) at the full stroke (m);
+    a scissor link also turns about its pin and axis by angles (rad at even steps of the stroke). Gear down pose.
+    leg: 'nose', 'left' or 'right'; the sim presses each by its own load."""
+    d = {'leg': leg, 'stroke': round(stroke, 4), 'travel': to_body(travel)}
+    if angles is not None:
+        d.update(pin=to_body(pin), axis=to_body(Vector(axis).normalized()), angles=[round(float(a), 5) for a in angles])
+    obj['lpa_strut'] = json.dumps(d)
+    return obj
+
+
+def strut_pose(value: float, legs=('nose', 'left', 'right')) -> None:
+    """Show the struts pressed by value (0..1) with the gear down; gear_pose() puts them back."""
+    gear_pose(1.0)
+    bl = lambda v: Vector((v[0], -v[2], v[1]))
+    for o in coll('Gear').objects:
+        d = json.loads(o.get('lpa_strut') or '{}')
+        if d.get('leg') not in legs:
+            continue
+        q = Quaternion()
+        if 'angles' in d:
+            a, x = d['angles'], value * (len(d['angles']) - 1)
+            i = min(int(x), len(a) - 2)
+            q = Quaternion(bl(d['axis']), a[i] + (a[i + 1] - a[i]) * (x - i))
+            o.location = bl(d['pin']) + q @ (o.location - bl(d['pin']))
+        o.location += bl(d['travel']) * value
+        o.rotation_quaternion = q @ o.rotation_quaternion
 
 
 def gear_pose(t: float) -> None:
@@ -1533,15 +1574,22 @@ def stats() -> dict:
 
 
 # ------------------------------------------------------------------ export
-def finish(aircraft_id: str, name: str, cockpit, pilot_seats=None, description: str | None = None) -> None:
+def finish(aircraft_id: str, name: str, cockpit, pilot_seats=None, description: str | None = None,
+           rest_height: float | None = None, gear_sag: float | None = None) -> None:
     """Scene properties lpa's export reads (body frame), wing-tip FX points from the widest Body
-    vertices, and a ground shadow from the Body footprint. cockpit: Blender point of the eye."""
+    vertices, and a ground shadow from the Body footprint. cockpit: Blender point of the eye.
+    rest_height: metres from z = 0 down to the tyres' lowest point; without it the sim stands the model on 2.0 m legs.
+    gear_sag: metres the shock struts sink under the parked aircraft (strut_part); stiff legs without it."""
     sc = bpy.context.scene
     sc['lpa_id'] = aircraft_id
     sc['lpa_name'] = name
     sc['lpa_cockpit'] = to_body(cockpit)
     if description:
         sc['lpa_description'] = description
+    if rest_height:
+        sc['lpa_rest_height'] = rest_height
+    if gear_sag:
+        sc['lpa_gear_sag'] = gear_sag
     if pilot_seats:
         sc['lpa_pilot_seats'] = json.dumps([to_body(p) for p in pilot_seats])
     verts = [o.matrix_world @ v.co for o in coll('Body').objects if o.type == 'MESH' for v in o.data.vertices]

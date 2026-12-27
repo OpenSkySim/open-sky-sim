@@ -112,6 +112,8 @@ export class LODHelper {
     private playback: PlaybackStatus = PlaybackStatus.STOPPED;
     private originalPlaybackDuration: number = 0; // seconds
     private playbackDuration: number = 0; // seconds
+    /** Called before the clip moves the meshes again, for whoever has moved them since. */
+    beforePlayback: (() => void) | undefined;
     /** Clip time is at its start: every action parked or run back to 0. */
     private atClipStart = false;
     /** Meshes no clip moves, hidden while atClipStart (see setHideStaticAtClipStart). */
@@ -245,6 +247,16 @@ export class LODHelper {
         }
     }
 
+    /** The LOD 0 meshes of node `name`. */
+    nodeMeshes(name: string): THREE.Object3D[] {
+        return (this.model.lod[0]?.volumes ?? []).filter(m => animTargetName(m) === name);
+    }
+
+    /** The clip has run to its end (gear down) and stands still there. */
+    get isAtClipEnd(): boolean {
+        return this.playback === PlaybackStatus.STOPPED && !this.atClipStart;
+    }
+
     update(delta: number): void {
         this.elapsed += delta;
         if (this.playback === PlaybackStatus.PLAYING) {
@@ -263,6 +275,7 @@ export class LODHelper {
     }
 
     play() {
+        this.beforePlayback?.();
         this.playback = PlaybackStatus.PLAYING;
         const timeScale = this.originalPlaybackDuration / this.playbackDuration
         for (let i = 0; i < this.animActions.length; i++) {
@@ -275,6 +288,7 @@ export class LODHelper {
     }
 
     playBackwards() {
+        this.beforePlayback?.();
         this.playback = PlaybackStatus.PLAYING;
         const timeScale = this.originalPlaybackDuration / this.playbackDuration
         for (let i = 0; i < this.animActions.length; i++) {
@@ -286,6 +300,7 @@ export class LODHelper {
 
     // [0,1]
     setPlaybackPosition(p: number) {
+        this.beforePlayback?.();
         this.playback = PlaybackStatus.STOPPED;
         const timeScale = this.originalPlaybackDuration / this.playbackDuration;
         for (let i = 0; i < this.animMixers.length; i++) {
