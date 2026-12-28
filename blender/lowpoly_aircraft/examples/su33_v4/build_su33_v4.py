@@ -1,7 +1,8 @@
 """Su-33 'Flanker-D' v4, low-poly, built from dimensions of data/Su-33WT.blend only.
 
 Input: measure.json (measure.py). True scale: 21.84 m with the probe, 21.02 m without.
-Run through the Blender connector: exec() this file, then build(); check(); export().
+Run through the Blender connector: exec() this file, then build() (15,700 triangles), the checks of check_su33_v4.py,
+slim(lpj, 5800) from slim.py and export().
 Frame: Blender -Y forward, +X left wing, +Z up; station s = metres aft of the probe tip.
 """
 import itertools
@@ -15,6 +16,8 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector, Quaternion
+from mathutils.geometry import intersect_point_line
+from mathutils.kdtree import KDTree
 
 REPO = os.path.dirname(os.path.dirname(bpy.data.filepath))  # the open file is <repo>/data/su33_v4.blend
 HERE = os.path.join(REPO, 'blender', 'lowpoly_aircraft', 'examples', 'su33_v4')
@@ -140,6 +143,10 @@ def cockpit_rings():
         + [(7.604, between(7.6, False))]
 
 
+# Ahead of these stations the hull needs fewer lines from nose to tail: {line: the one it joins}, counted from the top.
+NOSE_LINES = [(1.7, {1: 0, 2: 3, 4: 3, 5: 6, 7: 6, 8: 9, 10: 11, 13: 12}), (2.6, {1: 0, 3: 2, 5: 4, 7: 6})]
+
+
 def body():
     z0 = .5 * (M['sections'][0]['top'][0][1] + M['sections'][0]['bot'][-1][1])
     rings, ss = [[Vector((0, Y(0.8), z0))] * 28], [0.8]
@@ -162,6 +169,10 @@ def body():
             sec['bot'] = [(sec['top'][-1][0], .12), (.62, .066), (0.0, .066)]
         y = Y(sec['s'])
         h = [Vector((x, y, z)) for x, z in half_ring(sec)]
+        for upto, onto in NOSE_LINES:                            # lines that run together towards the tip become one
+            if sec['s'] < upto:
+                h = [h[onto.get(j, j)] for j in range(len(h))]
+                break
         rings.append(h + [Vector((-p.x, p.y, p.z)) for p in reversed(h[1:-1])])
         ss.append(sec['s'])
     n = len(rings[1])
@@ -188,6 +199,7 @@ BOOM = [  # main gear housing: s, x at the engine wall, x outer, z top (hidden i
     (17.6, 1.847, 2.243, .201, -.258, .03, .02), (18.86, 1.838, 2.241, -.012, -.27, .02, .01)]
 ARC = [k * math.pi / 12 for k in range(7)]                  # rounded lower edge, wing side to engine side
 BAY = (11.85, 15.79)                                        # the opening the two main doors close
+JOINT = 13.23                                               # where the wheel door meets the strut door
 ARC_BACK = [math.pi / 8, 3 * math.pi / 8]                   # a door's inner side
 
 
@@ -195,16 +207,119 @@ def boom_at(s):
     return [float(np.interp(s, [b[0] for b in BOOM], [b[c] for b in BOOM])) for c in range(1, 7)]
 
 
-def cut(ob, cutter):
-    """Take the cutter out of ob (the new faces keep the cutter's material) and drop the cutter."""
+SEAMS = []                              # (parts that share a border, its edges as point pairs, tolerance)
+SKIN = {}                                   # what a bay cut took out of the hull's skin, for its door
+
+
+def pin(ob, near=None, tol=.0015):
+    """Marks ob's points that slim.py must not move: all of them, or those within tol of the edges `near`."""
+    a = ob.data.attributes.get('keep') or ob.data.attributes.new('keep', 'INT', 'POINT')
+    for v in ob.data.vertices:
+        p = ob.matrix_world @ v.co
+        for e0, e1 in near or ():
+            q, f = intersect_point_line(p, e0, e1)
+            if (p - (e0 if f < 0 else e1 if f > 1 else q)).length < tol:
+                break
+        else:
+            if near is not None:
+                continue
+        a.data[v.index].value = 1
+
+
+def skin_cut(ob, cutter):
+    """Open ob with the cutter, as cut() does, and return the skin that came out: the hull's very polygons, so that a
+    door made of them follows them and meets the opening without a crack."""
+    skin, tool = ob.copy(), cutter.copy()
+    skin.data, tool.data = ob.data.copy(), cutter.data.copy()
+    for o in (skin, tool):
+        bpy.context.scene.collection.objects.link(o)
+    tool.data.materials[0] = lpj.material('SKIN_CUT')
+    cut(skin, tool, operation='INTERSECT')
+    bm = bmesh.new()
+    bm.from_mesh(skin.data)
+    walls = {i for i, m in enumerate(skin.data.materials) if m.name == 'SKIN_CUT'}
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index in walls], context='FACES')
+    me = skin.data
+    bpy.data.objects.remove(skin, do_unlink=True)
+    bpy.data.meshes.remove(me)
+    cut(ob, cutter)
+    weld_close(ob, bm)
+    return bm
+
+
+def weld_close(ob, skin, near=.035):
+    """Where the cut left points a few mm apart on the outline, the thinned door shades their slivers like cracks:
+    weld them, in the skin taken out and in the hull alike, so the two keep meeting."""
+    ys = [v.co.y for v in skin.verts]
+    ends = (min(ys), max(ys))
+    group = {}                                                   # outline point -> the point it goes to
+
+    def root(p):
+        while group.get(p, p) != p:
+            p = group[p]
+        return p
+    for e in skin.edges:
+        if len(e.link_faces) == 1 and e.calc_length() < near:
+            a, b = sorted((root(tuple(v.co)) for v in e.verts), key=lambda p: min(abs(p[1] - q) for q in ends))
+            if a != b:
+                group[b] = a                                     # the one nearer an end of the opening stays
+    if not group:
+        return
+    mine = bmesh.new()
+    mine.from_mesh(ob.data)
+    for bm in (skin, mine):
+        bm.verts.ensure_lookup_table()
+        tree = KDTree(len(bm.verts))
+        for i, v in enumerate(bm.verts):
+            tree.insert(v.co, i)
+        tree.balance()
+        move = {}
+        for p in group:
+            (_, i, da), (_, j, db) = tree.find(p), tree.find(root(p))
+            if da < 1e-4 and db < 1e-4 and i != j:
+                move[bm.verts[i]] = bm.verts[j]
+        bmesh.ops.weld_verts(bm, targetmap=move)
+    mine.to_mesh(ob.data)
+    mine.free()
+
+
+def skin_door(name, skin, thick):
+    """A door from the skin of skin_cut(): its right half is the left one mirrored, as slim.py leaves the hull. Built
+    as the bare skin; slim.py thins it like the hull and only then gives it an inner side `thick` up, which so never
+    cuts through the outer one. Returns the door and its border edges."""
+    bmesh.ops.bisect_plane(skin, geom=skin.verts[:] + skin.edges[:] + skin.faces[:], plane_co=(0, 0, 0),
+                           plane_no=(1, 0, 0), clear_inner=True, dist=1e-4)
+    F = [[Vector((0.0 if abs(v.co.x) < 2e-3 else v.co.x, v.co.y, v.co.z)) for v in f.verts] for f in skin.faces]
+    F += [[Vector((-p.x, p.y, p.z)) for p in reversed(f)] for f in F]
+    skin.free()
+    bm, V = bmesh.new(), {}
+    for f in F:
+        vs = []
+        for p in f:
+            key = (round(p.x, 4) + 0.0, round(p.y, 4), round(p.z, 4))
+            if key not in V:
+                V[key] = bm.verts.new(p)
+            vs.append(V[key])
+        bm.faces.new(vs)
+    border = [(e.verts[0].co.copy(), e.verts[1].co.copy()) for e in bm.edges if len(e.link_faces) == 1]
+    ob = lpj.mesh_object(name, bm, [GREY], 'Gear', smooth_deg=SMOOTH)
+    if sum(p.normal.z * p.area for p in ob.data.polygons) > 0:       # an open skin: face it down, out of the belly
+        ob.data.flip_normals()
+    ob['thick'] = thick
+    return ob, border
+
+
+def cut(ob, cutter, keep=False, operation='DIFFERENCE'):
+    """Take the cutter out of ob (the new faces keep the cutter's material) and drop the cutter, unless keep."""
     old, mod = ob.data, ob.modifiers.new('cut', 'BOOLEAN')
-    mod.operation, mod.solver, mod.object, mod.material_mode = 'DIFFERENCE', 'EXACT', cutter, 'TRANSFER'
+    mod.operation, mod.solver, mod.object, mod.material_mode = operation, 'EXACT', cutter, 'TRANSFER'
     bpy.context.view_layer.update()
     new = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
     ob.modifiers.remove(mod)
     ob.data = new
     bpy.data.meshes.remove(old)
-    bpy.data.objects.remove(cutter, do_unlink=True)
+    if not keep:
+        bpy.data.objects.remove(cutter, do_unlink=True)
 
 
 SLAB = [  # flat base between the engines: s, half width, z top, z bottom (inside the nacelles up to 19.1)
@@ -260,7 +375,7 @@ def booms():
         def roof(x):
             return .025 if s > 15.07 else cast((x, Y(s) + 1e-4, -3))[0].z - .012
         out = [(p.x, p.z) for p in boom_path(s, .05, False, 1)[1:-1]]
-        x0, x1 = xi + .015, xo + .05
+        x0, x1 = xi, xo + .05                                    # the door's inner edge is the hull's
         rows.append([Vector((x, Y(s), z)) for x, z in [(x0, out[0][1]), *out, (x1, .5), (xo - .018, .5), (xo - .018, roof(xo - .02)),
                                                      (x0, roof(max(x0, 1.56)))]])
     cut(ob, lpj.loft('Bay_Cut', rows, DARK, 'Body'))
@@ -270,6 +385,8 @@ def booms():
 # ---------------------------------------------------------------- canopy
 COCKPIT, PANEL, SEAT = '#141414', '#0b0b0b', '#1b1b1a'            # the cockpit is black all over
 BOW = .52                                                       # rake of the front bow, a plane: m aft per m down
+DIVIDER = (6.555, 6.59) 
+WS_BAR, HOOD_BAR = (5.251, 5.286), (5.289, 5.324)               # the windscreen's rear bow and the hood's front one                                         # the bar across the hood: from, to
 RAIL, CORNER = .037, .058                                       # metal rail under the hood's glass; radius of the glass corners
 
 
@@ -306,10 +423,11 @@ def skirt(ring, k, out, up):
     return [Vector((x + out, Y(st), z + up))] + ring + [Vector((-x - out, Y(st), z + up))]
 
 
-def canopy_shell(name, cols, heights, glass, corners, tip=None, front=None, skirted=False):
+def canopy_shell(name, cols, heights, glass, corners, tip=None, front=None, skirted=False, open_bays=()):
     """A canopy part with real thickness. cols: (crown station, rake, thickness); glass(i): the bay behind column i is
     glazed; corners: {(bay, row): which end of the bay the metal is at} for the rounded corners of the panes; tip /
-    front: a point the outside runs out to; skirted: down to the cut in the fuselage. The inside is black, or glass."""
+    front: a point the outside runs out to; skirted: down to the cut in the fuselage. The inside is black, or glass.
+    open_bays: bays left out, for a part of its own to fill."""
     bm = bmesh.new()
     names = [GREY, GLASS, COCKPIT]
     out, inn = [hood_ring(s, k, heights) for s, k, t in cols], [hood_ring(s, k, heights, t) for s, k, t in cols]
@@ -327,6 +445,8 @@ def canopy_shell(name, cols, heights, glass, corners, tip=None, front=None, skir
         bm.faces.new(vs).material_index = m
     for grid, metal in ((out, 0), (inn, 2)):
         for i in range(len(cols) - 1):
+            if i in open_bays:
+                continue
             for j in range(n - 1):
                 row = min(j, n - 2 - j)
                 a, b, c, d = grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]
@@ -341,33 +461,74 @@ def canopy_shell(name, cols, heights, glass, corners, tip=None, front=None, skir
                     face((g, h, e, m), 1)
                 else:
                     face((a, b, c, d), 1)
-    for i, j in [(i, j) for i in range(len(cols) - 1) for j in (0, n - 1)]:
+    for i, j in [(i, j) for i in range(len(cols) - 1) if i not in open_bays for j in (0, n - 1)]:
         face((out[i][j], out[i + 1][j], inn[i + 1][j], inn[i][j]), 2)
     for i, pt in ((0, front), (len(cols) - 1, tip)):
+        if min(i, len(cols) - 2) in open_bays:
+            continue
         if pt is None:
             for j in range(n - 1):
                 face((out[i][j], out[i][j + 1], inn[i][j + 1], inn[i][j]), 0)
             continue
         v = bm.verts.new(pt)
+        w = bm.verts.new(pt.lerp(sum((q.co for q in inn[i]), Vector()) / n, .15))   # its own tip inside: a shared one breaks cuts
         for j in range(n - 1):
             face((out[i][j], out[i][j + 1], v), 0)
-            face((inn[i][j], inn[i][j + 1], v), 2)
+            face((inn[i][j], inn[i][j + 1], w), 2)
         for j in (0, n - 1):
-            face((out[i][j], inn[i][j], v), 2)
+            face((out[i][j], inn[i][j], w, v), 2)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
     return lpj.mesh_object(name, bm, names, 'Body', smooth_deg=SMOOTH)
+
+
+IRST_SCALE = 1.0                                               # of the reference's size
+
+
+def frame_bar(heights, s1, s2, k=0.0, down=.03, skirted=False):
+    """A frame across the glazing as a closed bar of four-sided faces, s1-s2 wide along the hood and `down` deep, so
+    it looks as wide from every side. Its top is level with the glass, so nothing stands out of the canopy; its sides
+    show through the panes. k: the rake of its plane; skirted: it runs on down to the cut in the fuselage."""
+    rings = []
+    for t, out, z in ((down, -.022, .004), (0, .003, 0)):
+        for s in (s1, s2):
+            q = hood_ring(s, k, heights, t)
+            rings.append(skirt(q, k, out, z) if skirted else q)
+    bm = bmesh.new()
+    a1, a2, b1, b2 = ([bm.verts.new(p) for p in q] for q in rings)
+    black = []
+    for j in range(len(a1) - 1):
+        bm.faces.new((b1[j], b1[j + 1], b2[j + 1], b2[j]))            # top
+        bm.faces.new((a1[j], a1[j + 1], b1[j + 1], b1[j]))            # side towards the nose
+        bm.faces.new((a2[j], a2[j + 1], b2[j + 1], b2[j]))            # side towards the tail
+        black.append(bm.faces.new((a1[j], a2[j], a2[j + 1], a1[j + 1])))  # underside, black like the frame's inside
+    for j in (0, len(a1) - 1):
+        bm.faces.new((a1[j], a2[j], b2[j], b1[j]))                    # ends, at the fuselage
+    for f in black:
+        f.material_index = 1
+    return lpj.mesh_object(f'FrameBar{next(PART)}', bm, [GREY, COCKPIT], 'Body', smooth_deg=SMOOTH)
+
+
+def add_bars(ob, bars):
+    """Joins frame bars to their canopy part and notes their points, which slim.py must not move."""
+    for b in bars:
+        pin(b)
+    join(ob, bars)
 
 
 def canopy():
     # windscreen: a grey lip up to the blunt front edge of the glass, then glass down to the hull, then the fixed bow
-    ws = [(4.17, 0, .012), (4.5, 0, .012), (4.85, .2, .012), (5.165, .45, .015), (5.232, BOW, .04), (5.286, BOW, .04)]
-    canopy_shell('Windscreen', ws, (.07,), lambda i: i < 4, {(3, 0): 1}, front=Vector((0, Y(3.97), 1.02)))
+    ws = [(4.17, 0, .012), (4.5, 0, .012), (4.85, .2, .012), (5.165, .45, .015), (WS_BAR[0], BOW, .025), (WS_BAR[1], BOW, .025)]
+    ob = canopy_shell('Windscreen', ws, (.07,), lambda i: i < 4, {}, front=Vector((0, Y(3.97), 1.02)), open_bays=(4,))
+    add_bars(ob, [frame_bar((.07,), *WS_BAR, k=BOW)])
     # hood: its bow, glass, the bar behind the seat (6.54-6.606), glass, its rear frame
     r = CORNER
-    cs = [(5.289, BOW, .025), (5.344, BOW, .025), (5.344 + r, .47, .02), (5.66, .3, .02), (5.95, .1, .02), (6.25, 0, .02),
-          (6.54 - r, 0, .02), (6.54, 0, .025), (6.606, 0, .025), (6.606 + r, 0, .02), (6.95, 0, .02), (7.29 - r, 0, .02),
+    cs = [(HOOD_BAR[0], BOW, .025), (HOOD_BAR[1], BOW, .025), (HOOD_BAR[1] + r, .47, .02), (5.66, .3, .02), (5.95, .1, .02), (6.25, 0, .02),
+          (DIVIDER[0] - r, 0, .02), (DIVIDER[0], 0, .025), (DIVIDER[1], 0, .025), (DIVIDER[1] + r, 0, .02), (6.95, 0, .02), (7.29 - r, 0, .02),
           (7.29, 0, .02), (7.45, 0, .02), (7.6, 0, .02)]
-    ob = canopy_shell('Canopy', cs, (RAIL, RAIL + r), lambda i: 0 < i < 12 and i != 7, {(1, 2): 0, (6, 2): 1, (8, 2): 0, (11, 2): 1},
-                      skirted=True)
+    ob = canopy_shell('Canopy', cs, (RAIL, RAIL + r), lambda i: 0 < i < 12 and i != 7, {(11, 2): 1},                        # no rounded corners at a bar: they widen its ends
+                      skirted=True, open_bays=(0, 7))     # bays 0 and 7 are the bars'
+    add_bars(ob, [frame_bar((RAIL, RAIL + r), *HOOD_BAR, k=BOW, skirted=True),        # both move with the hood
+                  frame_bar((RAIL, RAIL + r), *DIVIDER, skirted=True)])
     # three mirrors inside the front bow, and the bracket the lifting strut holds on to
     fit = [lpj.plate(f'CanopyFit{next(PART)}', [(sx * x, Y(5.47 + .52 * (1.62 - z)), z) for x, z in q], .015, normal=(0, 1, 0), mat=METAL_DARK, collection='Body')
            for sx, q in ((1, ((.10, 1.615), (-.10, 1.615), (-.09, 1.65), (.09, 1.65))), (1, ((.37, 1.33), (.335, 1.33), (.25, 1.51), (.285, 1.53))),
@@ -406,12 +567,71 @@ def canopy():
     for n, sx in (('L', 1), ('R', -1)):
         box('Console_' + n, [(5.25, sx * .31, .06, .06, .75, 1.0), (6.35, sx * .31, .06, .06, .75, 1.0)], PANEL)
     # infrared sensor ball, right of the centreline ahead of the windscreen, on its fairing
-    irst = [[Vector((-.28 + r * math.cos(a), Y(s), 1.105 + r * math.sin(a))) for a in [k * math.pi / 4 for k in range(8)]]
-            for s, r in ((4.0, .075), (4.06, .125), (4.14, .145))]
-    rear = [[Vector((-.28 + r * math.cos(a), Y(s), z + r * math.sin(a))) for a in [k * math.pi / 4 for k in range(8)]]
-            for s, r, z in ((4.14, .145, 1.105), (4.4, .14, 1.105), (4.8, .05, 1.09))]
-    lpj.loft('IRST_Ball', irst, '#3a4a50', 'Body', smooth_deg=50)
-    lpj.loft('IRST_Fairing', rear, GREY, 'Body', smooth_deg=50)
+    # (measured: a glass dome of 16 cm radius; the fairing leans in to the windscreen as it tapers)
+    def ring(n, s, x, z, rx, rz):
+        return [Vector((x + rx * math.cos(a), Y(s), z + rz * math.sin(a))) for a in [k * math.tau / n for k in range(n)]]
+    dome = [ring(12, s, -.279, 1.112, r, r) for s, r in ((3.971, 0), (3.99, .078), (4.04, .131), (4.125, .157))]
+    seated = Vector((-.2, Y(4.77), .98))                       # where its tail meets hull and windscreen; it shrinks towards this
+
+    def placed(rings):
+        return [[seated + (p - seated) * IRST_SCALE for p in q] for q in rings]
+    loft_mats('IRST_Ball', placed(dome), lambda i, j: GLASS, smooth=50, caps=(True, False))
+    rear = [ring(12, *r) for r in ((4.125, -.279, 1.112, .157, .157), (4.14, -.279, 1.112, .158, .158), (4.4, -.279, 1.115, .163, .17), (4.5, -.262, 1.11, .143, .167),
+                                   (4.6, -.245, 1.105, .12, .153), (4.7, -.225, 1.10, .098, .134), (4.77, -.205, 1.10, .055, .09))]
+    for q in rear[2:]:                                         # its outer side drops almost straight on to the shoulder
+        q[7], q[8] = q[6] + Vector((-.006, 0, -.08)), q[6] + Vector((.02, 0, -.16))
+    pod = lpj.loft('IRST_Fairing', placed(rear), GREY, 'Body', smooth_deg=50)
+    # the hull swells up to a shoulder that carries it, steep on the outer side (sections of the reference)
+    swell = [[Vector((x, Y(s), z)) for x, z in q + ((-.10, q[3][1]), (-.10, .77), (-.3, .74))] for s, q in (
+        (3.9, ((-.47, .79), (-.42, .86), (-.365, .925), (-.30, .962))),
+        (4.0, ((-.485, .79), (-.44, .90), (-.405, .965), (-.35, .998))), (4.1, ((-.53, .79), (-.48, .92), (-.452, 1.0), (-.425, 1.024))),
+        (4.3, ((-.53, .80), (-.485, .91), (-.44, 1.03), (-.42, 1.05))), (4.4, ((-.535, .80), (-.49, .94), (-.447, 1.05), (-.41, 1.09))),
+        (4.5, ((-.54, .85), (-.50, .90), (-.44, .985), (-.395, 1.08))), (4.6, ((-.53, .87), (-.49, .92), (-.40, 1.02), (-.35, 1.09))),
+        (4.72, ((-.5, .89), (-.45, .96), (-.37, 1.05), (-.32, 1.075))))]
+    swell = [[Vector((p.x, q.y, p.z)) if j < 2 else q for j, (p, q) in enumerate(zip(a, b))] for a, b in zip(swell, placed(swell))]
+    swell.insert(0, [Vector((x, Y(3.74), z)) for x, z in ((-.46, .76), (-.40, .818), (-.34, .862), (-.27, .90), (-.10, .945), (-.10, .77), (-.3, .74))])
+    lpj.loft('IRST_Shoulder', swell, GREY, 'Body', smooth_deg=60)
+    lpj.loft('IRST_Step', placed([[Vector((-.285 + sx * w, Y(s), z)) for sx, z in ((-1, .9), (1, .9), (1, t), (-1, t - .01))]
+                                  for s, w, t in ((3.84, .006, .945), (3.875, .045, .985), (3.935, .045, 1.005))]), GREY, 'Body', smooth_deg=20)
+    # The windscreen makes room for it: its glass ends at a straight edge beside the fairing, a metal strip fills the gap
+    # between them, and neither glass nor fairing runs on inside the other.
+    glass = bpy.data.objects['Windscreen']
+    bm = bmesh.new()
+    for v in glass.data.vertices:
+        q = glass.matrix_world @ v.co                          # 3 cm inside the glass, so that the tail reaches into it
+        bm.verts.new(q + (Vector((0, q.y, 1.0)) - q).normalized() * .03)
+    out = bmesh.ops.convex_hull(bm, input=bm.verts)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    inside = lpj.mesh_object('Windscreen_Volume', bm, [INTERIOR], 'Body')
+    edge = [(-.095, 4.05), (-.095, 4.465), (-.11, 4.508), (-.142, 4.533), (-.7, 4.56), (-.7, 4.05)]
+    room = lpj.loft('Glass_Cut', placed([[Vector((x, Y(s), z)) for x, s in edge] for z in (.8, 1.7)]), GREY, 'Body')
+    cut(glass, pod, keep=True)                                 # before the split: the other way round the solver drops the glass
+    strip = glass.copy()
+    strip.data = glass.data.copy()
+    bpy.data.collections['Body'].objects.link(strip)
+    cut(strip, room, keep=True, operation='INTERSECT')
+    cut(glass, room)
+    strip.data.materials.clear()
+    strip.data.materials.append(bpy.data.materials[GREY])
+    for f in strip.data.polygons:
+        f.material_index = 0
+    cut(pod, inside)
+    if len(glass.data.vertices) < 100:
+        raise RuntimeError('the cuts lost the windscreen')
+    join(glass, [strip])
+    for o in (glass, pod):                                     # the cuts' rims are sharp, or their walls smear over the glass
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+        bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=1e-4)
+        for e in bm.edges:
+            f = e.link_faces
+            e.smooth = len(f) == 2 and f[0].material_index == f[1].material_index and e.calc_face_angle(4) < math.radians(35)
+        bm.to_mesh(o.data)
+        bm.free()
+    # Seen through the glass: the gold sensor head with its dark lens, on a dark plate that closes the fairing behind.
+    head = [ring(8, s, -.279, 1.112, r, r) for s, r in ((4.035, .04), (4.02, .046), (4.03, .075), (4.07, .096), (4.121, .096), (4.121, .15))]
+    loft_mats('IRST_Sensor', placed(head), lambda i, j: '#c08a2e' if i in (1, 2, 3) else '#14171a', smooth=40, caps=(True, False))
     return seat
 
 
@@ -425,9 +645,8 @@ NAC = [  # round part: s, centre x, z, width, height, corner radius (fraction) u
     (16.0, 1.21, -.115, 1.20, 1.41, 1, 1, 0), (17.0, 1.21, -.085, 1.26, 1.43, 1, 1, 0), (18.3, 1.21, -.085, 1.255, 1.37, 1, 1, 0),
     (19.05, 1.21, -.085, 1.25, 1.29, 1, 1, 0)]
 LIP = (1.062, -.311, .805, .955, 8.1)                       # outer edge of the opening: centre x, z, width, height, lean
-DUCT = [  # inside, under the ramp: s, centre x, z, width, height, corner radius (m), lean
-    (11.5, 1.078, -.382, .708, .797, .01, 7.0), (12.0, 1.103, -.396, .704, .773, .01, 7.0), (12.5, 1.132, -.402, .706, .76, .012, 7.0),
-    (13.0, 1.155, -.42, .71, .80, .03, 7.0), (13.4, 1.170, -.347, .77, .79, .17, 6.5)]
+DUCT = [(11.5, 1.078, -.382, .708, .797, 7.0), (13.0, 1.155, -.42, .71, .80, 7.0)]   # the intake: a square tube down the ramp, then straight to a flat wall: s, centre x, z, width, height, lean
+JET = ((19.95, 1.204, -.10, .47), (19.2, 1.209, -.087, .53))   # nozzle inside: throat and flat end wall: s, centre x, z, radius
 
 
 def box_ring(w, h, r_top, r_low, mid=0.0):
@@ -454,30 +673,71 @@ def lean(cx, cz, w, h, r, deg):
     return [(cx + x * c - z * s, cz + x * s + z * c) for x, z in lpj.shape_ring(w, h, (r,) * 4, NAC_N)]
 
 
+def plain_inside(ob, skins, ducts, jets):
+    """Fewer faces where lpj.nacelle makes full rings: flat end walls right behind the last duct section, single
+    corners in the square intake, and a nozzle of half as many petals as the engine has sides."""
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bm.verts.ensure_lookup_table()
+    n, at = NAC_N, lambda ring, i: bm.verts[ring * NAC_N + i % NAC_N]
+    into, out = skins, skins + ducts + 3                         # first ring of the intake's and of the nozzle's inside
+    goal = {}
+    for i in range(n):
+        for last in (into + ducts, out + jets):                  # lip ring, sections, then two rings of the end wall
+            for extra in (1, 2):
+                goal[at(last + extra, i)] = at(last, i)
+    for ring in [skins - 3, skins - 2, skins - 1] + list(range(out, out + jets + 3)):
+        for i in range(1, n, 2):
+            goal[at(ring, i)] = at(ring, i - 1)
+    for a in goal:                                               # chains end where they lead
+        while goal[a] in goal:
+            goal[a] = goal[goal[a]]
+    square = [at(ring, i) for ring in range(into, into + ducts + 1) for i in range(n)]
+    bmesh.ops.weld_verts(bm, targetmap=goal)
+    bmesh.ops.remove_doubles(bm, verts=square, dist=.006)
+    square = [v for v in square if v.is_valid]
+    inside = [f for f in bm.faces if f.material_index == 1 and f.calc_center_median().y < Y(15)]
+    bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(3), verts=square, edges=list({e for f in inside for e in f.edges}), delimit={'MATERIAL'})
+    bm.to_mesh(ob.data)
+    bm.free()
+
+
+def dark_bay_wall(ob):
+    """The engine's outer wall lines the inboard side of the open wheel bay, inside the housing: paint it dark."""
+    m = bpy.data.materials[DARK]
+    if m.name not in ob.data.materials:
+        ob.data.materials.append(m)
+    slot = ob.data.materials.find(m.name)
+    for f in ob.data.polygons:
+        c = ob.matrix_world @ f.center
+        n = ob.matrix_world.to_3x3() @ f.normal
+        if 13.4 < c.y + 10.92 < 15.6 and abs(c.x) > 1.55 and c.z > -.1 and n.x * c.x > .7 * abs(c.x):
+            f.material_index = slot
+
+
 def nacelles():
     cx, cz, w, h, d = LIP
     knee = -.221                                             # the raked side edge meets the upright lower lip here
-    outer, inner = box_ring(w, h, .01, .035, knee), box_ring(w - .09, h - .066, .006, .02, knee)
+    outer, inner = box_ring(w, h, .01, .035, knee), box_ring(w - .09, h - .066, .003, .003, knee)
     lip = [round(min(10.476 - 2.196 * u - .065 * x, 10.962), 4) for x, u in inner]
     outer, inner = place(outer, cx, cz, d), place(inner, cx, cz, d)
     st = [{'s': max(lip), 'pts': outer}]
     st += [{'s': s, 'pts': place(box_ring(w, h, .01, r), x, z, d)} for s, x, z, w, h, r, d in NAC_BOX]
     st += [{'s': s, 'pts': place(lpj.shape_ring(w, h, (r1, r2, r2, r1), NAC_N), x, z, d)} for s, x, z, w, h, r1, r2, d in NAC]
-    duct = [{'s': s, 'pts': place(box_ring(w, h, r, r), x, z, d)} for s, x, z, w, h, r, d in DUCT]
-    duct.append({'s': 14.2, 'pts': lean(1.18, -.254, .87, .90, .85, 3)})
+    duct = [{'s': s, 'pts': place(box_ring(w, h, .003, .003), x, z, d)} for s, x, z, w, h, d in DUCT]
+    st[-1]['mat'] = METAL
     st += [{'s': 19.47, 'pts': lean(1.208, -.088, 1.22, 1.22, 1, 0), 'mat': METAL},
            {'s': 19.96, 'pts': lean(1.204, -.10, 1.185, 1.185, 1, 0), 'mat': METAL},
-           {'s': 19.97, 'pts': lean(1.204, -.10, 1.15, 1.15, 1, 0), 'mat': METAL_DARK},
            {'s': 20.636, 'pts': lean(1.20, -.11, 1.14, 1.14, 1, 0)}]
-    st[-5]['mat'] = METAL
-    jet = [{'s': s, 'pts': lean(x, z, 2 * r, 2 * r, 1, 0)} for s, x, z, r in ((19.95, 1.204, -.10, .47), (19.5, 1.208, -.09, .52), (18.8, 1.21, -.085, .53))]
+    jet = [{'s': s, 'pts': lean(x, z, 2 * r, 2 * r, 1, 0)} for s, x, z, r in JET]
     left = lpj.nacelle('Nacelle_L', st, n=NAC_N,
-                       intake={'inner': inner, 'lip_s': lip, 'duct': duct, 'depth': 3.7, 'face': .95, 'spinner': .3},
-                       nozzle={'lip': .016, 'depth': 2.25, 'duct': jet, 'face': .9, 'cone': 0}, mat=GREY, dark=DARK)
+                       intake={'inner': inner, 'lip_s': lip, 'duct': duct, 'depth': DUCT[-1][0] - max(lip) + .1, 'face': 1, 'spinner': 0},
+                       nozzle={'lip': .016, 'depth': 20.636 - JET[-1][0] + .1, 'duct': jet, 'face': 1, 'cone': 0}, mat=GREY, dark=DARK)
+    plain_inside(left, len(st), len(duct), len(jet))
     # petals: flat facets in two tones, outside and inside down to the throat
     me = left.data
     names = [m.name for m in me.materials]
-    for m in (PETAL, PETAL_IN):
+    for m in (PETAL, PETAL_IN, METAL_DARK):
         me.materials.append(lpj.material(m))
     axis = Vector((1.203, 0, -.103))
     for p in me.polygons:
@@ -487,30 +747,12 @@ def nacelles():
             continue
         p.use_smooth = False
         a = math.atan2(c.z - axis.z, c.x - axis.x)
-        odd = int((a + math.tau) / math.tau * NAC_N) % 2
-        if names[p.material_index] == METAL_DARK and c.y < Y(20.6):
-            p.material_index = len(names) if odd else p.material_index
+        odd = int((a + math.tau) / math.tau * NAC_N / 2) % 2
+        if names[p.material_index] == METAL and c.y < Y(20.6):
+            p.material_index = len(names) if odd else len(names) + 2
         elif names[p.material_index] == DARK and odd:
             p.material_index = len(names) + 1
     me.set_sharp_from_angle(angle=math.radians(SMOOTH))
-    # flame holder deep in the pipe: a bullet, a ring and its arms
-    cx, cz, y = 1.21, -.085, Y(18.62)
-    circle = lambda r, n, y_: [Vector((cx + r * math.cos(math.tau * k / n), y_, cz + r * math.sin(math.tau * k / n))) for k in range(n)]
-    parts = [lpj.loft('Flame_L', [circle(.13, 10, Y(18.45)), circle(.12, 10, y), circle(.07, 10, y + .13), [Vector((cx, y + .2, cz))] * 10], METAL_DARK, 'Body')]
-    bm = bmesh.new()
-    a, b = ([bm.verts.new(v) for v in circle(r, 16, y)] for r in (.27, .315))
-    for k in range(16):
-        bm.faces.new((a[k], a[k - 1], b[k - 1], b[k]))
-    for k in range(8):
-        t = math.tau * k / 8
-        u, v = Vector((math.cos(t), 0, math.sin(t))), Vector((-math.sin(t), 0, math.cos(t))) * .014
-        o = Vector((cx, y - .004, cz))
-        bm.faces.new([bm.verts.new(o + q) for q in (u * .1 - v, u * .1 + v, u * .47 + v, u * .47 - v)])
-    grid = lpj.mesh_object('FlameGrid', bm, METAL_DARK, 'Body')
-    for p in grid.data.polygons:                                 # single faces: they must look aft
-        if p.normal.y < 0:
-            p.flip()
-    lpj.mirror_object(join(parts[0], [grid]))
     lpj.mirror_object(left)
 
 
@@ -567,6 +809,7 @@ def louvres():
     cutter = solid('Louvre_Cut', [[at(0, i, d, .03, .009), at(1, i, d, .03, .009), at(1, i, e, -q['pocket'], .018),
                                    at(0, i, e, -q['pocket'], .018)] for i, d, e in ends], DARK, 'Body')
     cut(nac, cutter)
+    dark_bay_wall(nac)
     lpj.mirror_object(nac)
 
     lo, hi = q['proud']
@@ -781,21 +1024,38 @@ STAB_ROOT = [  # s, inner edge x, its z top / bottom, z top / bottom of the plat
     (20.4, 2.080, -.165, -.188, -.155, -.198, -.147, -.159, -.201), (20.648, 2.160, -.177, -.182, -.176, -.183, -.176, -.176, -.184)]
 
 
+def merge_fin(pieces, name):
+    """Join a fin's pieces into one object named name: its foot, base, body and tip, welded where they meet."""
+    ob = join(pieces[1], [p for p in pieces if p is not pieces[1]])  # pieces[1] is the fin itself
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+    ob.name = ob.data.name = name
+    return ob
+
+
 def tails():
     C = Rows('canard')
     ob = mpanel('Canard_L', C, (1.91, 3.215), us=(0, .12, .5, 1))
     pair(ob, (1.9, Y(9.72), .355), (3.2, Y(9.72), .373), 'canard', kind='canard', range_deg=20)
     T = Rows('stab', (ray_line(2.3, 20.6501, .1103), ray_line(4.5, 20.6429, -1.724)))
-    main = mpanel('Stab_L', T, (2.27, 3.2 - G), us=(0, .12, .5, 1))
+    main = mpanel('Stab_L', T, (2.27, 3.2), us=(0, .12, .5, 1))  # meets its folding tip without a gap
+    skin = [sorted((v.co.y, v.co.z) for v in main.data.vertices if abs(v.co.x - 2.27) < 1e-4 and k * (v.co.z + .18) > -1e-3) for k in (1, -1)]
     rings = []                                                   # its thick root and, on it, the fairing that carries on behind the fin
     for s, xi, et, eb, mt, mb, ridge, ot, ob in STAB_ROOT:
+        ot, ob = (float(np.interp(Y(s), *zip(*q))) for q in skin)  # flush with the panel's skin, its edge just under it
+        ot, ob = max(ot, -.177), min(ob, -.183)
+        dive = min(.004, .3 * (ot - ob))
         x1 = max(2.065, xi + .01)
         foot = max(mt, ridge - .055)
         rings.append([Vector((x, Y(s), z)) for x, z in [(xi, et), (x1, mt), (max(2.078, xi + .02), foot), (max(2.115, xi + .03), max(mt, ridge - .012)),
-                      (max(2.195, xi + .04), max(mt, ridge - .012)), (max(2.232, xi + .05), max(ot, ridge - .06)), (2.243, ot), (2.278, ot), (2.278, ob), (max(2.1, xi + .02), mb), (xi, eb)]])
+                      (max(2.195, xi + .04), max(mt, ridge - .012)), (max(2.232, xi + .05), max(ot, ridge - .06)), (2.243, ot), (2.271, ot), (2.285, ot - dive), (2.285, ob + dive), (2.271, ob), (max(2.1, xi + .02), mb), (xi, eb)]])
     stub = lpj.loft('StabRoot_L', rings, GREY, 'Body', smooth_deg=SMOOTH)
     join(main, [stub])
-    tip = mpanel('StabTip_L', T, (3.2 + G, 4.364, 4.87), us=(0, .12, .5, 1))
+    tip = mpanel('StabTip_L', T, (3.2, 4.364, 4.87), us=(0, .12, .5, 1))
     pair(main, (1.9, Y(19.2), -.18), (3.2, Y(19.2), -.18), 'elevator', kind='stabilator',
          controls=('stabilatorLeft', 'stabilatorRight'), range_deg=20)
     pair(tip, (3.2, Y(18.25), -.10), (3.2, Y(20.7), -.10), 'stabFold', 'elevator', control='fold', signs=(1.0, -1.0), range_deg=90)
@@ -815,8 +1075,10 @@ def tails():
         low = float(np.interp(s, [b[0] for b in BOOM], [b[3] for b in BOOM])) - .03
         foot.append([Vector((x, Y(s), z)) for x, z in ((2.074, low), (2.074, top - .05), (2.11, top), (2.2, top), (2.24, top - .05), (2.24, low))])
     foot = lpj.loft('FinFoot_L', foot, GREY, 'Body', smooth_deg=SMOOTH)
-    for o in (base, fin, tip, vent, foot):
-        lpj.mirror_object(o)
+    names = [o.name for o in (base, fin, tip, foot)]
+    mir = {o.name: lpj.mirror_object(o) for o in (base, fin, tip, vent, foot)}
+    merge_fin((base, fin, tip, foot), 'Fin_L')                   # the fin is one object per side, welded where its pieces meet
+    merge_fin(tuple(mir[n] for n in names), 'Fin_R')
     rud = mpanel('Rudder_L', F, (.37 + G, 2.66 - G), h_r, None, us=(0, .4, 1), fin=True)
     pair(rud, hinge(F, .4, h_r(.4), True), hinge(F, 2.66, h_r(2.66), True), 'rudder', kind='rudder', range_deg=25)
 
@@ -899,7 +1161,12 @@ def boom_path(s, off, lip, k, cast=None, arc=ARC):
         pts.append((xo - rx + rx * math.cos(a) + n.x * off, zb + rz - rz * math.sin(a) - n.y * off))
     for x in (xo + off, xo + .13)[:0 if cast is None else 2 if lip else 1]:      # up to the wing's underside
         p, _ = cast((x, Y(s) + 1e-4, -3), (0, 0, 1))
-        pts.append((x, (p.z if p else .352) - max(off, .004)))
+        z = (p.z if p else .352) - max(off, .004)
+        if lip and off < 0 and x == xo + .13:               # the lip's edge: its back a hair above its face, not on it
+            z += .003
+        if off == 0 and not lip:                            # no lip to cover the joint with the wing: run into it
+            z += .008
+        pts.append((x, z))
     if cast is None:
         pts.append((xo + off, .30))
     return [Vector((x * k, Y(s), z)) for x, z in pts]
@@ -918,7 +1185,7 @@ def nose_bay():
     hull_ray(None, (0, 0, 1))
     rows = [[Vector((x, Y(s), z)) for x, z in ((w, -.4), (w, top), (-w, top), (-w, -.4))]
             for s, top in ((NOSE_BAY[0], .64), (7.5, .64), (7.52, .36), (NOSE_BAY[1], .36)) for w in (nose_half(s) + .005,)]
-    cut(bpy.data.objects['Fuselage'], lpj.loft('Bay_Cut', rows, DARK, 'Body'))
+    SKIN['nose'] = skin_cut(bpy.data.objects['Fuselage'], lpj.loft('Bay_Cut', rows, DARK, 'Body'))
     HULL['tree'] = HULL.pop('last')
 
 
@@ -937,7 +1204,7 @@ def bay_ribs():
     under = lambda x, s: cast((x, Y(s) + 1e-4, -3))[0].z
     t = .03                                                      # along the fuselage
     out = []
-    for s in (12.05, 12.35, 12.65, 12.95, 13.17, 13.65, 14.15, 14.65):      # upright ribs on the engine wall
+    for s in (12.05, 12.35, 12.65, 12.95, 13.17, 13.65):      # upright ribs on the engine wall
         xi, xo, zt, zb, *_ = boom_at(s)
         deep = .06 if s == 13.17 else .025                       # the frame between wheel and leg bay
         out.append(bar((xi + .01, Y(s), zb + .02), (xi + .01, Y(s), .13 if s < 12.2 else .05), (deep, 0, 0), (0, t, 0)))
@@ -968,22 +1235,16 @@ def bay_ribs():
 
 def doors():
     cast = hull_ray(None, (0, 0, 1))
-    # nose: one wide door under the bay, hinged on its right edge
+    # nose: one wide door under the bay, hinged on its right edge; its skin is the hull's
     ss = (6.05, 6.55, 7.1, 7.65, 8.15, 8.66)
-    us = (-1, -.5, 0, .5, 1)
 
-    def under(s, u, off):
+    def skin(s, u, off):
         x = u * nose_half(s)
-        p, _ = cast((x + 1e-4, Y(s) + 1e-4, -3), (0, 0, 1))
+        p, _ = cast((abs(x) + 1e-4, Y(s) + 1e-4, -3), (0, 0, 1))     # the left half's, as the skin is
         return Vector((x, Y(s), p.z - off))
-    rows = [([under(s, u, 0) for u in us], [under(s, u, -.014) for u in (-1, 0, 1)]) for s in ss]
-    d = shell('NoseDoor', rows)
-    def skin(s, u, off):                                         # on the door's own flat facets, not on the rounder hull
-        i = min(int(np.searchsorted(ss, s, 'right')) - 1, len(ss) - 2)
-        j = min(int(np.searchsorted(us, u, 'right')) - 1, len(us) - 2)
-        f, g = (s - ss[i]) / (ss[i + 1] - ss[i]), (u - us[j]) / (us[j + 1] - us[j])
-        a, b = (under(q, us[j], off).lerp(under(q, us[j + 1], off), g) for q in (ss[i], ss[i + 1]))
-        return a.lerp(b, f)
+    under = skin
+    d, rim = skin_door('NoseDoor', SKIN.pop('nose'), .014)
+    SEAMS.append((('NoseDoor', 'Fuselage'), rim, .0015))
     across = (-.86, -.5, 0, .5, .86)
     frames = [shell(f'Frame{next(PART)}', [([skin(q, u, -.01) for u in across], [skin(q, u, -.04) for u in across]) for q in (s, s + .03)])
               for s in (6.2, 6.95, 7.7, 8.45)]
@@ -993,8 +1254,15 @@ def doors():
     lpj.gear_part(d, tuple(under(7.2, -1, .01)), lpj.door_keys((0, 1, 0), 96))
     # mains: wheel door and strut door round the fairing, both hinged at the wing (outboard edge)
     for n, k in (('L', 1), ('R', -1)):
-        for nm, ss2, lip, deg in (('WheelDoor', (11.86, 12.0, 12.3, 12.6, 13.0, 13.225), True, 88), ('StrutDoor', (13.235, 14.0, 14.75, 15.5, 15.78), False, 100)):
-            d = shell(f'{nm}{n}', [(boom_path(s, 0, lip, k, cast), boom_path(s, -.014, lip, k, cast, ARC_BACK)) for s in ss2])
+        for nm, a0, a1, lip, deg in (('WheelDoor', BAY[0], JOINT, True, 88), ('StrutDoor', JOINT, BAY[1], False, 100)):
+            ss2 = (a0, *(q[0] for q in BOOM if a0 < q[0] < a1), a1)        # the housing's stations: its polygons
+            skin = [boom_path(s, 0, lip, k, cast) for s in ss2]
+            back = [boom_path(s, -.014, lip, k, cast, ARC_BACK) for s in ss2]
+            d = shell(f'{nm}{n}', list(zip(skin, back)))
+            rim = [e for q in (skin[0], skin[-1]) for e in zip(q, q[1:])]
+            rim += [(p[i], q[i]) for p, q in zip(skin, skin[1:]) for i in (0, -1)]
+            rim += [e for q in (back[0], back[-1]) for e in zip(q, q[1:])]     # and the inner side's ends, or it pokes through
+            SEAMS.append(((d.name, f'Boom_{n}'), rim, .006))
             join(d, [shell(f'Frame{next(PART)}', [[boom_path(q, o, False, k, arc=(0, math.pi / 6, math.pi / 3, math.pi / 2))[:-1] for o in (-.01, -.042)]
                                      for q in (s, s + .03)]) for s in ((12.0, 13.1) if lip else (13.4, 14.2, 14.98))])
             mid = boom_path(sum((ss2[0], ss2[-1])) / 2, .01, lip, k, cast)[-1]
@@ -1105,56 +1373,93 @@ def gear():
         lpj.gear_part(p, piv, keys)
     oleo('nose', N(0, 7.2, .298), axle, parts, *links, pins)
     # its jack lies in a slot in the belly behind the bay, under a strip of skin that goes down with it
-    cast = hull_ray(None, (0, 0, 1))
     s0, s1, foot = NOSE_BAY[1], 9.80, (0, Y(9.76), .148)
-    ss = [s0 + (s1 - s0) * i / 3 for i in range(4)]
-    low = lambda x, s_: cast((x + 1e-4, Y(s_) + 1e-4, -3))[0].z
-    cut(bpy.data.objects['Fuselage'], lpj.loft('Slot_Cut', [[Vector((x, Y(s_), z)) for x, z in ((-.066, -.4), (.066, -.4), (.066, .25), (-.066, .25))]
+    slot = skin_cut(bpy.data.objects['Fuselage'], lpj.loft('Slot_Cut', [[Vector((x, Y(s_), z)) for x, z in ((-.066, -.4), (.066, -.4), (.066, .25), (-.066, .25))]
                                                              for s_ in (s0 - .01, s1)], DARK, 'Body'))
+    strip, rim = skin_door('NoseSlotDoor', slot, .012)
+    SEAMS.append((('NoseSlotDoor', 'Fuselage', 'NoseDoor'), rim, .0015))
     e0 = Vector((0, Y(7.81), .155)) - Vector(foot)               # the strip is measured with the jack folded: turn it down
     back = e0.normalized().rotation_difference((eye - Vector(foot)).normalized())
-    strip = shell('NoseSlotDoor', [([Vector((x, Y(s_), low(x, s_))) for x in (-.06, 0, .06)], [Vector((x, Y(s_), low(x, s_) + .012)) for x in (-.06, 0, .06)])
-                                   for s_ in (ss[0] + .004, *ss[1:-1], ss[-1] - .006)])
     strip.data.transform(Matrix.Translation(foot) @ back.to_matrix().to_4x4() @ Matrix.Translation(-Vector(foot)))
     cylinder('Nose', strut, foot, eye, 1.12, .88, .042, .02, (strip,))
     doors()
     r = .515
     for n, k in (('L', 1), ('R', -1)):
-        piv = (1.85 * k, Y(14.3), .17)
-        axle = (2.12 * k, Y(14.42), GROUND + r)
-        # one skewed trunnion folds the leg forward and lays the wheel flat: the turn that takes the
-        # axle point to its stowed place and the axle direction to vertical
-        v1, v2 = Vector(axle) - Vector(piv), Vector((1.505 * k, Y(12.40), .415)) - Vector(piv)
+        # Su-33WT's strut has its two trunnion ends at (1.989, 14.619, .213) and (1.720, 14.371, -.098): that one skewed
+        # hinge folds the leg forward and lays the wheel flat. Turned back about it, the wheel stands 2.24 m out at 14.58.
+        # The folded leg is stretched; on its wheels it is some 30 cm shorter.
+        ends = (1.989, 14.619, .213), (1.720, 14.371, -.098)
+        piv = Vector(((ends[0][0] + ends[1][0]) / 2 * k, Y((ends[0][1] + ends[1][1]) / 2), (ends[0][2] + ends[1][2]) / 2))
+        axle = Vector((2.24 * k, Y(14.58), GROUND + r))
+        stow, flat = Vector((1.509 * k, Y(12.434), .435)), Vector((.009 * k, -.08, .997))      # the folded wheel and its axis
+        along = Vector((.108 * k, .58, .006)).normalized()       # up the folded strut
+        v1, off = axle - piv, stow - piv
+        b = off.dot(along)
+        ext = -b - math.sqrt(b * b - off.length_squared + v1.length_squared)
+        v2 = off + along * ext
 
         def frame(v, a):
             e1 = v.normalized()
             e2 = (a - e1 * a.dot(e1)).normalized()
             return Matrix((e1, e2, e1.cross(e2))).transposed()
-        turn = (frame(v2, Vector((0, 0, 1))) @ frame(v1, Vector((k, 0, 0))).transposed()).to_quaternion()
+        turn = (frame(v2, flat) @ frame(v1, Vector((k, 0, 0))).transposed()).to_quaternion()
         ax, ang = turn.to_axis_angle()
         keys = lpj.leg_keys(tuple(ax), math.degrees(ang))
-        tyre = lpj.wheel(f'MainWheel{n}', axle, r, .32, sides=14, mat=TYRE)
-        hub = lpj.wheel(f'MainHub{n}', axle, r * .5, .335, sides=10, mat=GEAR_GREY)
         q = turn.inverted()
+        shrink = q @ (along * ext)
 
         def D(x, s_, z):                                         # a point of the folded left leg, as measured, with the leg down
-            return Vector(piv) + q @ (Vector((x * k, Y(s_), z)) - Vector(piv))
+            return piv + q @ (Vector((x * k, Y(s_), z)) - piv)
+
+        def S(x, s_, z):                                         # the same on the sliding part, pushed in
+            return D(x, s_, z) + shrink
+        tyre = lpj.wheel(f'MainWheel{n}', axle, r, .32, sides=14, mat=TYRE)
+        hub = lpj.wheel(f'MainHub{n}', axle, r * .5, .335, sides=10, mat=GEAR_GREY)
         up, eye = q @ Vector((0, 0, 1)), D(2.05, 14.02, .096)
         leg = rods(f'MainStrut{n}', [
-            ('t', [(D(1.925, 14.67, .19), .06), (D(1.915, 14.60, .188), .10), (D(1.68, 13.10, .158), .085)], 10),
-            ('t', [(D(1.69, 13.16, .159), .091), (D(1.665, 13.0, .156), .091)], 10),                     # collar
-            ('t', [(D(1.84, 14.10, .15), .05), (D(1.78, 14.37, .02), .04)], 6),                           # arm to the up-lock
+            ('t', [(D(1.925, 14.67, .19), .06), (D(1.915, 14.60, .188), .10), (D(1.707, 13.27, .161), .085)], 10),
+            ('t', [(D(1.716, 13.33, .163), .091), (D(1.691, 13.17, .160), .091)], 10),                   # collar
+            ('t', [(D(*ends[0]), .05), (D(1.90, 14.50, .15), .06)], 6), ('t', [(D(*ends[1]), .045), (D(1.86, 14.36, .13), .06)], 6),   # trunnion ends
             ('l', D(1.84, 14.02, .165), eye, up, .12, .05, .05)], GEAR_GREY)                            # lug for the jack
-        pins = D(1.74, 13.12, .157), D(1.888, 12.80, .155), D(1.62, 12.47, .15)                         # scissors
+        top, low = D(1.767, 13.29, .157), S(1.62, 12.47, .15)
+        side_, reach = q @ Vector((k, 0, 0)), .46                # scissors: two links of one length, knee outboard when folded
+
+        def knee(foot_):
+            d = foot_ - top
+            e = (side_ - d * side_.dot(d) / d.length_squared).normalized()
+            return top + d / 2 + e * math.sqrt(reach * reach - d.length_squared / 4)
+        pins = top, knee(low), low
         links = [rods(f'MainLinkUp{n}', [('l', pins[0], pins[1], up, .19, .12, .035)], GEAR_GREY), rods(f'MainLinkLow{n}', [('l', pins[1], pins[2], up, .12, .19, .035)], GEAR_GREY)]
         foot = rods(f'MainFoot{n}', [
-            ('t', [(D(1.565, 12.47, .15), .09), (D(1.548, 12.35, .148), .09)], 8),                       # foot
-            ('t', [(D(1.557, 12.41, .15), .055), (axle, .055)], 6)], GEAR_GREY)
-        piston = rods(f'MainPiston{n}', [('t', [(D(1.67, 13.03, .156), .075), (D(1.562, 12.45, .15), .075)], 8)], CHROME)
-        for p in (tyre, hub, leg, piston, foot, *links):
-            lpj.gear_part(p, piv, keys)
-        oleo('left' if k > 0 else 'right', D(1.67, 13.03, .156), D(1.562, 12.45, .15), (tyre, hub, piston, foot), *links, pins)
-        cylinder('Main', leg, (1.885 * k, Y(15.68), -.10), eye, .88, .86, .04, .02)
+            ('t', [(S(1.565, 12.47, .15), .09), (S(1.548, 12.35, .148), .09)], 8),                       # foot
+            ('t', [(S(1.557, 12.434, .15), .055), (axle, .055)], 6)], GEAR_GREY)
+        piston = rods(f'MainPiston{n}', [('t', [(S(1.67, 13.03, .156), .075), (S(1.562, 12.45, .15), .075)], 8)], CHROME)
+        lpj.gear_part(leg, piv, keys)
+        slide = (tyre, hub, piston, foot)
+        sc, poses = bpy.context.scene, []                        # (frame, turn, how far stretched)
+        for f in range(int(lpj.GEAR_FRAMES[0]), int(lpj.GEAR_FRAMES[1]) + 1):
+            sc.frame_set(f)
+            t = leg.rotation_quaternion.normalized()
+            poses.append((f, t, min(1.0, t.angle / ang if ang else 0)))
+
+        def key(o, origin, pose):                                # pose: (frame, place of the origin, turn)
+            lpj.gear_part(o, origin, [(f, t) for f, _, t in pose])
+            for f, at, _ in pose:
+                o.location = at
+                o.keyframe_insert('location', frame=f)
+        for o in slide:
+            key(o, piv, [(f, piv - t @ (shrink * w), t) for f, t, w in poses])
+        for o, a0 in zip(links, (top, low)):
+            pose = []
+            for f, t, w in poses:
+                lw = low - shrink * w
+                a1 = top if o is links[0] else lw
+                pose.append((f, piv + t @ (a1 - piv), t @ (pins[1] - a0).rotation_difference(knee(lw) - a1)))
+            key(o, a0, pose)
+        oleo('left' if k > 0 else 'right', S(1.67, 13.03, .156), S(1.562, 12.45, .15), slide, *links, pins)
+        foot_ = Vector((1.885 * k, Y(15.68), -.10))
+        print('JACK', n, 'folded', round((piv + turn @ (eye - piv) - foot_).length, 3), 'down', round((eye - foot_).length, 3), 'stretch', round(ext, 3))
+        cylinder('Main', leg, foot_, eye, .88, .86, .04, .02)
 
 
 def hook():
@@ -1174,6 +1479,7 @@ def build():
         if a.users == 0 or a.name.split('Action')[0][:4] in ('Main', 'Nose', 'Whee', 'Stru'):
             bpy.data.actions.remove(a)
     HULL.clear()
+    SEAMS.clear()
     body()
     tail()
     booms()
@@ -1191,13 +1497,16 @@ def build():
     hook()
     lpj.gear_pose(0.0)
     bpy.context.view_layer.update()
+    for names, edges, tol in SEAMS:
+        for n in names:
+            pin(bpy.data.objects[n], edges, tol)
     return lpj.stats()
 
 
 def export(out=os.path.join(REPO, 'data', 'su33_v4_export')):
-    lpj.finish(ID, 'Su-33 v4', cockpit=(0, Y(5.72), 1.47), pilot_seats=[(0, Y(5.88), 1.47)],
+    lpj.finish(ID, 'Su-33 v4', cockpit=(0, Y(5.72), 1.62), pilot_seats=[(0, Y(5.88), 1.62)],
                description='Su-33 Flanker-D, low-poly, true scale: folding wings and stabilators, canards, slats, flaps, airbrake, '
-                           'canopy, animated gear and tail hook.', rest_height=2.225, gear_sag=.15)   # mains 2.222, nose 2.235
+                           'canopy, animated gear and tail hook.', rest_height=2.225, gear_sag=.15)   # all wheels 2.235, less the tyres' flats
     tip = (7.33, Y(17.89), .335)
     bpy.context.scene['lpa_wingtips'] = [lpj.to_body(tip), lpj.to_body(flip(tip))]
     return lpj.export(out)

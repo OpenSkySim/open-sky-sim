@@ -30,7 +30,7 @@ describe('a pack that says how high it stands', () => {
 });
 
 const strut = { strutNose: 0, strutLeft: 0, strutRight: 0 };
-const SU33_LEGS: [number, number, number][] = [[0, -2.225, 2.31], [-2.12, -2.225, -3.48], [2.12, -2.225, -3.48]];
+const SU33_LEGS: [number, number, number][] = [[0, -2.225, 2.31], [-2.24, -2.225, -3.66], [2.24, -2.225, -3.66]];
 
 function su33Config() {
     const config = ownLegs(2.225, 0.15, [{ leg: 'nose', stroke: 0.4, parts: [] }])!;

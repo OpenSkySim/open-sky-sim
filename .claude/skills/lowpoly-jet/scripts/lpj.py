@@ -827,7 +827,13 @@ def nacelle_check(obj, dark: str = 'VEHICLE_PLANE_ENGINE', others=('Body',)) -> 
     # duct inside the skin: a ray from each dark vertex out sideways must cross skin first
     me = obj.data
     dark_idx = [i for i, mt in enumerate(me.materials) if mt.name == dark]
-    dark_verts = {v for p in me.polygons if p.material_index in dark_idx for v in p.vertices}
+    xs = [(obj.matrix_world @ v.co).x for v in me.vertices]
+    axis = math.copysign(abs(meta.get('intake', meta.get('nozzle', {'centre': [0, 0, 0]}))['centre'][0]), sum(xs))
+
+    def painted(p):               # a dark face that looks out sideways is paint on the skin, not duct
+        x = (obj.matrix_world @ p.center).x - axis
+        return (obj.matrix_world.to_3x3() @ p.normal).normalized().x * x > 0.7 * abs(x)
+    dark_verts = {v for p in me.polygons if p.material_index in dark_idx and not painted(p) for v in p.vertices}
     skin_verts = {v for p in me.polygons if p.material_index not in dark_idx for v in p.vertices}
     poking = 0
     mw = obj.matrix_world

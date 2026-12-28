@@ -229,13 +229,5 @@ def parked(lpj, on=True):
 
 
 def nacelles(lpj):
-    """lpj.nacelle_check on both engines, with the flame holders (they stand in the pipe on purpose) left out."""
-    body = bpy.data.collections['Body']
-    out = [o for o in body.objects if o.name.startswith('Flame_')]
-    for o in out:
-        body.objects.unlink(o)
-    try:
-        return {n: lpj.nacelle_check(bpy.data.objects[n]) for n in ('Nacelle_L', 'Nacelle_R')}
-    finally:
-        for o in out:
-            body.objects.link(o)
+    """lpj.nacelle_check on both engines."""
+    return {n: lpj.nacelle_check(bpy.data.objects[n]) for n in ('Nacelle_L', 'Nacelle_R')}
