@@ -13,6 +13,7 @@ import {
     CHAIR_BACK_HEIGHT_M, CHAIR_BACK_LEAN_M, CHAIR_SEAT_TOP_M, SEAT_HIPS_BACK_M,
 } from './pilotSeats';
 import { stairSpeedScale } from './pilotStairs';
+import { PilotWalkController } from './pilotWalkController';
 import { PilotWalkerEntity } from './pilotWalker';
 import {
     PILOT_CHAIR_CYCLE_S, PILOT_CHAIR_POSE_S, PILOT_CLIP_CHAIR, PILOT_CLIP_IDLE, PILOT_CLIP_REST, PILOT_CLIP_RUN, PILOT_CLIP_SIT, PILOT_CLIP_WALK, PILOT_RUN_SPEED_MPS,
@@ -524,6 +525,39 @@ describe('PilotWalkerEntity on a ship\'s stair', () => {
                 sailing.body.forEach((b, i) => assert.ok(Math.abs(b - still.body[i]) < 0.01, `${ship} m/s: body ${b} m, at anchor ${still.body[i]}`));
                 sailing.ankles.forEach((a, i) => assert.ok(Math.abs(a - still.ankles[i]) < 0.02, `${ship} m/s: ankle ${a} m, at anchor ${still.ankles[i]}`));
             }
+        });
+
+        it(`walks onto a stair ${dir > 0 ? 'up' : 'down'}, stops halfway, goes on and off its other end without a foot in it or a jump`, async () => {
+            const walker = new PilotWalkerEntity(await fakeModels());
+            const steps = 10, length = steps * TREAD, dt = 1 / 60;
+            const up = (z: number) => Math.max(0, Math.min(steps, Math.floor(z / TREAD) + 1)) * RISER;
+            const floor = (z: number) => dir > 0 ? up(z) : up(length - z);
+            const pilot = new PilotWalkController({ groundAt: (_x, z) => floor(z) });
+            pilot.place(0, -2, 0);
+            walker.footGround = (_x, z) => floor(z);
+            const body: number[] = [], feet: number[][][] = [];
+            let deepest = 0;
+            for (let f = 0, halt = 0; pilot.z < length + 2; f++) {
+                assert.ok(f < 1200, `stuck at ${pilot.z}`);
+                const stop = pilot.z > length / 2 && halt++ < 90;
+                pilot.update(dt, { forward: stop ? 0 : 1, turn: 0, run: false });
+                walker.position.set(pilot.x, pilot.y, pilot.z);
+                walker.speedMps = pilot.groundSpeed;
+                walker.grade = pilot.grade;
+                walker.update(dt);
+                const { ankles, bodyY } = walker.debugFeet();
+                body.push(bodyY);
+                feet.push(ankles);
+                for (const a of ankles) deepest = Math.max(deepest, floor(a[2]) - a[1]);
+            }
+            const jolt = (at: (k: number) => number[], n: number) => Math.max(...Array.from({ length: n - 2 }, (_, k) =>
+                Math.hypot(...at(k + 2).map((v, c) => v - 2 * at(k + 1)[c] + at(k)[c])) / (dt * dt)));
+            assert.ok(jolt(k => [body[k]], body.length) < 15, `the body jolted ${jolt(k => [body[k]], body.length).toFixed(1)} m/s2`);
+            for (const i of [0, 1]) {
+                const j = jolt(k => feet[k][i], feet.length);
+                assert.ok(j < 650, `foot ${i} jolted ${j.toFixed(0)} m/s2`);
+            }
+            assert.ok(deepest < 0.02, `an ankle ${deepest.toFixed(3)} m in the stair`);
         });
 
         it(`stays on the stair ${dir > 0 ? 'up' : 'down'} at a low frame rate`, async () => {
