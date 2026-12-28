@@ -341,6 +341,7 @@ interface AircraftManifest {
         pivot: [number, number, number]; axis: [number, number, number];
         control: string; sign: number; rangeRad: number; sweepParent?: string;
         slide?: [number, number, number];
+        hideAtRest?: boolean;
     }[];
     swingWings?: SwingWingsConfig | null;
     tailhook?: AircraftTailhookConfig | null;
@@ -509,6 +510,7 @@ function manifestToDef(id: string, m: AircraftManifest): FlyableAircraftDef {
                 rangeRad: s.rangeRad,
                 sweepParent: s.sweepParent,
                 slide: s.slide,
+                hideAtRest: s.hideAtRest,
             };
         }),
     };
