@@ -9,8 +9,8 @@
  */
 import * as THREE from 'three';
 
-/** What one alone does: at a bench or an engine, at a console, eating, on the radio, waving an aircraft on, or looking about. */
-export type SoloAct = 'work' | 'console' | 'eat' | 'radio' | 'signal' | 'watch';
+/** What one alone does: at a bench or an engine, at a console, eating, on the radio, waving an aircraft on, writing on a pane of glass before them, or looking about. */
+export type SoloAct = 'work' | 'console' | 'eat' | 'radio' | 'signal' | 'plot' | 'watch';
 
 /** One arm as posed: the ways the upper arm and forearm point (figure's frame: +Z ahead, +X its left), and how far from the clip's pose (0..1). */
 export interface ArmGesture { upper: THREE.Vector3; lower: THREE.Vector3; share: number }
@@ -43,6 +43,9 @@ const BENCH: Shape = [[0.1, -0.88, 0.45], [-0.22, -0.05, 0.97]];
 const TABLE: Shape = [[0.14, -0.74, 0.66], [-0.3, 0.02, 0.95]];
 const MOUTH: Shape = [[0.18, -0.68, 0.7], [-0.4, 0.82, 0.2]];
 const EAR: Shape = [[0.74, 0.29, 0.59], [-0.86, 0.43, -0.28]];
+/** A hand up on the glass, and one that holds what is to be written. */
+const GLASS: Shape = [[0.42, -0.42, 0.8], [-0.1, 0.72, 0.69]];
+const NOTES: Shape = [[0.12, -0.92, 0.38], [-0.45, 0.35, 0.82]];
 /** On the way up and down again: round by the front, not through the shoulder. */
 const BY_FRONT: Shape = [[0.35, -0.1, 0.93], [0.2, 0.2, 0.96]];
 const UP_HIGH: Shape = [[0.45, 0.8, 0.4], [0.2, 0.97, 0.15]];
@@ -241,6 +244,15 @@ export function soloGesture(act: SoloAct, seed: number, t: number, seated: boole
             m.arm(1, BY_FRONT, 2.5 * up * (1 - up));
             m.arm(0, EAR, ear);
             m.look(0.3 * Math.sin(s * 0.6) * (1 - up), -0.05 * up, 1);
+            break;
+        }
+        case 'plot': {
+            // A line or two along the glass, then a look at the notes in the other hand.
+            const look = spell(s, 9, 3), up = 1 - look;
+            m.arm(1, GLASS, up, 0.05 * Math.sin(s * 7.3) + 0.12 * Math.sin(s * 0.6), 0.04 * Math.sin(s * 9.1) + 0.22 * Math.sin(s * 0.9));
+            m.arm(1, BENCH, look);
+            m.arm(0, NOTES, 1);
+            m.look(-0.2 * up + 0.12 * Math.sin(s * 0.9) * up + 0.25 * look, 0.42 * look - 0.08 * up, 1);
             break;
         }
         case 'watch': {

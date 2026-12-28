@@ -19,6 +19,8 @@ export interface CrewPost extends CrewSpot {
     /** The room they are in (ulyanovsk_decks.py SPACES), or 'deck' or 'hangar'. */
     room: string;
     look: PilotLook;
+    /** The deck of their room, if they stand up on something in it. */
+    deckY?: number;
     /** What they do alone (crewAct.ts), if they are in no group. */
     solo?: SoloAct;
     /** Where they walk to from here, and back in the end (crewRound.ts); they are in no group. */
@@ -178,6 +180,10 @@ const ULYANOVSK_POSTS = (): CrewPost[] => [
     ...([[26.825, 'console'], [28.375, 'radio'], [29.925, 'console'], [31.475, 'console'], [33.025, 'work'], [34.575, 'console'], [36.125, 'radio'],
         [37.89, 'console'], [40.49, 'work']] as const).map(([z, solo], i) =>
         alone(solo, post('command_room', READY_ROOM_DECK_Y, i % 2 ? 'sailor' : 'jumper', 36.77, z, STARBOARD, true))),
+    // ... four in the gallery behind the glass over them, writing on it, ...
+    ...[30.75, 33.4, 37.9, 40.2].map((z, i) => ({
+        ...alone('plot', post('command_room', READY_ROOM_DECK_Y + 2, i % 2 ? 'jumper' : 'sailor', 38.75, z, PORT)), deckY: READY_ROOM_DECK_Y,
+    })),
     // ... three at the forward tables, one at the plotting table, one writing at the last, ...
     ...talking([
         post('command_room', READY_ROOM_DECK_Y, 'officer', 33.85, 27.8, STARBOARD, true),
@@ -337,5 +343,5 @@ export function crewPostInView(post: CrewPost, x: number, y: number, z: number):
     if (post.room === 'hangar') {
         return y > post.y - SAME_DECK_M && y < post.y + HANGAR_SHOWN_ABOVE_M && Math.hypot(post.x - x, post.z - z) < HANGAR_SHOWN_WITHIN_M;
     }
-    return Math.abs(post.y - y) < (post.climbing ? CLIMBING_SEEN_M : SAME_DECK_M) && Math.hypot(post.x - x, post.z - z) < SHOWN_WITHIN_M;
+    return Math.abs((post.deckY ?? post.y) - y) < (post.climbing ? CLIMBING_SEEN_M : SAME_DECK_M) && Math.hypot(post.x - x, post.z - z) < SHOWN_WITHIN_M;
 }

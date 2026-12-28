@@ -4,7 +4,8 @@
  * kuz.glb), so a re-export of the hull keeps the paint on it.
  *
  * Also the hands of the ready room's wall clock, at the sim's local time
- * (carrierReadyRoomClock.ts).
+ * (carrierReadyRoomClock.ts), and what the Ulyanovsk's command room's glass
+ * reflects (commandRoomGlass.ts).
  *
  * Draws in EntityFX, after the carrier's volumes: the paint is unlit, does
  * not write depth and sits PAINT_LIFT_M above the deck, the way runway paint
@@ -25,6 +26,7 @@ import { CarrierDeckSurface } from './carrierDeckSurface';
 import { buildCarrierLights } from './carrierLights';
 import { buildLuna } from './carrierLuna';
 import { ReadyRoomClockHands } from './carrierReadyRoomClock';
+import { CommandRoomGlass } from './commandRoomGlass';
 import { SUN_STATE } from '../materials/shaders/sun';
 
 /** Paint above the deck plane (m), as runway paint above pavement. */
@@ -52,6 +54,7 @@ export class CarrierDeckEntity implements Entity {
     private readonly night = new THREE.Group();
     private readonly anchor = new THREE.Vector3();
     private readonly clock: ReadyRoomClockHands;
+    private readonly glass?: CommandRoomGlass;
 
     constructor(
         materials: SceneMaterialManager,
@@ -93,6 +96,10 @@ export class CarrierDeckEntity implements Entity {
         this.root.add(this.night);
         this.clock = new ReadyRoomClockHands(materials);
         this.root.add(this.clock.object);
+        if (IS_ULYANOVSK) {
+            this.glass = new CommandRoomGlass();
+            this.root.add(this.glass.object);
+        }
         this.anchor.set(0, 14, 0);
         this.syncRoot();
     }
@@ -128,6 +135,7 @@ export class CarrierDeckEntity implements Entity {
         if (camera.position.distanceTo(at) > DRAW_RANGE_M) return;
         this.night.visible = palette.time === PaletteTime.NIGHT;
         this.clock.setHours(SUN_STATE.hours);
+        this.glass?.update(camera, this.root);
         const list = lists.get(SceneLayers.EntityFX);
         if (list) {
             attachToRenderList(list, this.root);

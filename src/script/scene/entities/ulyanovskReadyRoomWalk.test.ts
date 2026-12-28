@@ -326,7 +326,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         it('has someone in every room, on its deck, and nobody in a pilot\'s suit', () => {
             assert.deepEqual([...new Set(SHIP_CREW_POSTS.map(p => rooms[p.room]))].sort(), ROOMS.map(r => r.name).sort());
             for (const p of SHIP_CREW_POSTS) {
-                assert.equal(p.y, DECKS[ROOMS.find(r => r.name === rooms[p.room])!.deck].y, p.room);
+                assert.equal(p.deckY ?? p.y, DECKS[ROOMS.find(r => r.name === rooms[p.room])!.deck].y, p.room);
                 assert.ok(!SUIT_COLOURS.includes(p.look.suit) && Object.values(CREW_CLOTHES).some(c => c === p.look.suit), p.room);
                 assert.ok(p.look.dress && p.look.capOff, `${p.room}: in uniform, no cap on indoors`);
             }
@@ -365,7 +365,7 @@ describe('Ulyanovsk ready room walk (assets/ulyanovsk.glb)', () => {
         });
 
         it('shows them to someone on their own deck only', () => {
-            const at = (x: number, y: number, z: number) => new Set(SHIP_CREW_POSTS.filter(p => crewPostInView(p, x, y, z)).map(p => p.y));
+            const at = (x: number, y: number, z: number) => new Set(SHIP_CREW_POSTS.filter(p => crewPostInView(p, x, y, z)).map(p => p.deckY ?? p.y));
             assert.deepEqual([...at(22, 4.5, 33.35)], [4.5]);
             assert.deepEqual([...at(19, 8, 30)], [8]);
             assert.deepEqual([...at(27.6, 10.9, 34)], [10.9]);

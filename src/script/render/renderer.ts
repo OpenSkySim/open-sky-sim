@@ -18,6 +18,8 @@ import { BlitPass } from './blitPass';
 import { GpuPassTimer } from './gpuPassTimer';
 import { SceneDepthPass } from './sceneDepthPass';
 import { NearFirstOpaqueSort } from './opaqueOrder';
+import { CUTAWAY_UNIFORMS } from '../scene/materials/shaders/cutaway';
+import { SceneMirror, takeMirror } from './sceneMirror';
 
 export interface RendererOptions {
     textColors?: string[];
@@ -643,7 +645,12 @@ export class Renderer {
      */
     render3D(renderTarget: WebGLRenderTarget, scene: Scene, layer: RenderLayer, palette: Palette, key = layer.target, reuseLists = false) {
         if (!reuseLists) {
+            takeMirror();
             this.buildLists(renderTarget, scene, layer, palette);
+            const mirror = takeMirror();
+            if (mirror !== undefined) {
+                this.drawMirror(mirror, renderTarget, layer, palette);
+            }
         }
         if (layer.clearDepth) {
             this.renderer.clearDepth();
@@ -676,6 +683,56 @@ export class Renderer {
             list.remove(quad);
         }
     }
+
+    /**
+     * The lists just built once more, as `mirror` shows them, into a picture
+     * its own mesh reads in the pass that follows. No land or sky in it, no
+     * walls cut away and none of the outlines seen through things: those are
+     * for the player's own view. Leaves the pass's target bound.
+     */
+    private drawMirror(mirror: SceneMirror, renderTarget: WebGLRenderTarget, layer: RenderLayer, palette: Palette): void {
+        const width = Math.max(1, Math.round(renderTarget.width * Renderer.MIRROR_SCALE));
+        const height = Math.max(1, Math.round(renderTarget.height * Renderer.MIRROR_SCALE));
+        if (this.mirrorTarget === undefined) {
+            this.mirrorTarget = new THREE.WebGLRenderTarget(width, height, {
+                minFilter: THREE.LinearFilter,
+                magFilter: THREE.LinearFilter,
+                generateMipmaps: false,
+                ...this.sceneColourFormat(),
+            });
+            this.mirrorTarget.texture.userData.texelScale = Renderer.MIRROR_SCALE;
+        } else if (this.mirrorTarget.width !== width || this.mirrorTarget.height !== height) {
+            this.mirrorTarget.setSize(width, height);
+        }
+        const lists = layer.lists.filter(id => id !== SceneLayers.Terrain);
+        const outlines: THREE.Object3D[] = [];
+        for (const id of lists) {
+            this.current3DRenderLists.get(id)?.traverseVisible(o => {
+                if (o.userData.seenThrough) outlines.push(o);
+            });
+        }
+        const cut = CUTAWAY_UNIFORMS.uCut.value, wasCut = this.savedCut.copy(cut);
+        const shown = mirror.hidden.visible;
+        cut.set(0, 0, 0, 0);
+        mirror.hidden.visible = false;
+        for (const o of outlines) o.visible = false;
+        try {
+            this.renderer.setRenderTarget(this.mirrorTarget);
+            this.renderer.setClearColor('#000000');
+            this.renderer.clear();
+            this.submitCameraRelative({ ...layer, target: 'mirror', camera: mirror.camera, lists }, palette);
+        } finally {
+            for (const o of outlines) o.visible = true;
+            mirror.hidden.visible = shown;
+            cut.copy(wasCut);
+            this.renderer.setRenderTarget(renderTarget.target);
+        }
+        mirror.picture.value = this.mirrorTarget.texture;
+    }
+    /** A mirror's picture, as a share of the view's size: it is only ever seen faintly. */
+    private static readonly MIRROR_SCALE = 0.5;
+    private mirrorTarget?: THREE.WebGLRenderTarget;
+    private readonly savedCut = new THREE.Vector4();
 
     private buildLists(renderTarget: WebGLRenderTarget, scene: Scene, layer: RenderLayer, palette: Palette): void {
         if ((layer.camera as THREE.PerspectiveCamera).isPerspectiveCamera) {

@@ -5,7 +5,7 @@ import { ActorPlace, CrewGesture, SoloAct, attend, newGesture, soloGesture, spea
 import { ARM_LIMITS, limitLimb } from './pilotJoints';
 import { AIRCRAFT_CREW_POSTS, crewGesture } from './shipCrew';
 
-const SOLO: SoloAct[] = ['work', 'console', 'eat', 'radio', 'signal', 'watch'];
+const SOLO: SoloAct[] = ['work', 'console', 'eat', 'radio', 'signal', 'plot', 'watch'];
 const PAIR: ActorPlace[] = [{ x: 0, z: 0, heading: 0.3 }, { x: 0.4, z: 1.4, heading: Math.PI }];
 const THREE_UP: ActorPlace[] = [{ x: 0, z: 0, heading: 0.4 }, { x: 1.3, z: 0.6, heading: -1.4 }, { x: 0.1, z: 1.6, heading: 2.6 }];
 const FOCUS = { x: 8, z: 3 };

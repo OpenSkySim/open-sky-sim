@@ -76,6 +76,8 @@ import { setBuildingsAtOnce } from '../terrain/buildingMeshes';
 import { ArrestorCablesEntity } from '../scene/entities/arrestorCablesEntity';
 import { BarricadeEntity } from '../scene/entities/barricadeEntity';
 import { CarrierDeckEntity } from '../scene/entities/carrierDeckEntity';
+import { IS_ULYANOVSK } from './activeCarrier';
+import { imageInGlass } from '../scene/entities/commandRoomGlass';
 import { CarrierSight, carrierSight, inHangarPlan } from '../scene/entities/carrierSight';
 import { CarrierChaseTarget, CarrierParkedAircraftEntity, KUZ_HANGAR_FLOOR_Y, KUZ_HANGAR_SPAWN_SLOT, KUZ_READY_ROOM_START, kuzIndoors, kuzLampShare } from '../scene/entities/carrierParkedAircraft';
 import { CarrierHangarSpawnEntity } from '../scene/entities/carrierHangarSpawn';
@@ -4515,7 +4517,9 @@ export class Game {
     /** Whether a figure with its feet at (x, y, z), carrier-local, was in the last frame's view: posed only then. */
     private figureInView(x: number, y: number, z: number): boolean {
         this._sightSphere.center.set(x, y + 1, z);
-        return this.carrierFrustum?.intersectsSphere(this._sightSphere) ?? true;
+        if (this.carrierFrustum?.intersectsSphere(this._sightSphere) ?? true) return true;
+        // Or in the command room's glass.
+        return IS_ULYANOVSK && imageInGlass(x, y + 1, z, this._sightSphere.center) && this.carrierFrustum!.intersectsSphere(this._sightSphere);
     }
 
     /** Raise main / target far planes with altitude so the planetary limb stays in range. */
