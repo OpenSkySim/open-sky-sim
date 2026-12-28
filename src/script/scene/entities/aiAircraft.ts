@@ -47,6 +47,8 @@ interface AiControlSurface {
     range: number;
     /** Sliding part's offset at full travel (see ControlSurfaceConfig.slide). */
     slide?: THREE.Vector3;
+    /** Not drawn while undeflected (see ControlSurfaceConfig.hideAtRest). */
+    hideAtRest: boolean;
     /** Index of the sweep surface this one rides on, or -1. */
     parentIndex: number;
     /** Current deflection (rad), refreshed each frame before posing. */
@@ -261,6 +263,7 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
             sign: s.sign,
             range: s.rangeRad,
             slide: s.slide ? new THREE.Vector3().fromArray(s.slide) : undefined,
+            hideAtRest: s.hideAtRest ?? false,
             parentIndex: s.sweepParent ? def.surfaces.findIndex(o => o.role === s.sweepParent) : -1,
             deflection: 0,
         }));
@@ -628,6 +631,7 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
                 if (this.damage.isPartRipped(1 + i) || this.damage.rootParts.has(1 + i)) {
                     continue; // torn off by an earlier impact
                 }
+                if (d.hideAtRest && d.deflection === 0) continue;
                 poseSurface(
                     d, d.parentIndex >= 0 ? this.controlSurfaces[d.parentIndex] : undefined,
                     this.displayPosition, this.displayQuaternion, this._v, this._q);
@@ -702,6 +706,7 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
         }
         for (let i = 0; i < this.controlSurfaces.length; i++) {
             const d = this.controlSurfaces[i];
+            if (d.hideAtRest && d.deflection === 0) continue;
             poseSurface(
                 d, d.parentIndex >= 0 ? this.controlSurfaces[d.parentIndex] : undefined,
                 this.displayPosition, this.displayQuaternion, this._v, this._q);

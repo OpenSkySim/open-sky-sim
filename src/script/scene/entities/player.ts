@@ -92,6 +92,8 @@ interface ControlSurfaceDescriptor {
     spin: number;
     /** Sliding part's offset at full travel (see ControlSurfaceConfig.slide). */
     slide?: THREE.Vector3;
+    /** Not drawn while undeflected (see ControlSurfaceConfig.hideAtRest). */
+    hideAtRest: boolean;
     /** Index of the sweep surface this one rides on, or -1. */
     parentIndex: number;
     /** Current deflection (rad), refreshed each frame before posing. */
@@ -397,6 +399,7 @@ export class PlayerEntity implements Entity {
                 range: s.rangeRad,
                 spin: s.control === 'spin' ? s.sign * s.rangeRad : 0,
                 slide: s.slide ? new THREE.Vector3().fromArray(s.slide) : undefined,
+                hideAtRest: s.hideAtRest ?? false,
                 parentIndex: s.sweepParent ? def.surfaces.findIndex(o => o.role === s.sweepParent) : -1,
                 deflection: 0,
             };
@@ -1140,6 +1143,7 @@ export class PlayerEntity implements Entity {
                     if (this.damage.isPartRipped(1 + i) || this.damage.rootParts.has(1 + i)) {
                         continue; // torn off by an earlier impact
                     }
+                    if (d.hideAtRest && d.deflection === 0) continue;
                     poseSurface(
                         d, d.parentIndex >= 0 ? this.controlSurfaceDescriptors[d.parentIndex] : undefined,
                         this.displayPosition, this.displayQuaternion, this._v, this._q);
@@ -1550,6 +1554,7 @@ export class PlayerEntity implements Entity {
         }
         for (let i = 0; i < this.controlSurfaceDescriptors.length; i++) {
             const d = this.controlSurfaceDescriptors[i];
+            if (d.hideAtRest && d.deflection === 0) continue;
             poseSurface(
                 d, d.parentIndex >= 0 ? this.controlSurfaceDescriptors[d.parentIndex] : undefined,
                 this.displayPosition, this.displayQuaternion, this._v, this._q);

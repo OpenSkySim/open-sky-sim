@@ -26,6 +26,11 @@ Forked from [Ruben3d RetroFlightSim](https://github.com/ruben3d/retroflightsim/)
 Without access to the bake tools, `npm ci && npm run build` builds the game into `dist/`; serve that folder with any static web server.
 With access, clone with `git clone --recurse-submodules` and use `npm start` as before.
 
+## Third-party aircraft
+
+The `assets/packs/fl_*.aircraft.pack` aircraft are models from Su-27 Flanker (Eagle Dynamics), converted by
+[blender/flanker_import](blender/flanker_import/README.md). They are not covered by this repository's MIT licence.
+
 ## Keyboard (default Arrows layout)
 
 ### Plane

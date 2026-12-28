@@ -59,6 +59,8 @@ export interface ControlSurfaceConfig {
      * turning (a rotodome lowered for parking); it moves by slide * deflection.
      */
     slide?: [number, number, number];
+    /** Not drawn while undeflected: an airbrake whose closed panel is part of the body's skin. */
+    hideAtRest?: boolean;
 }
 
 /** When and how fast a variable-geometry wing sweeps (from the mod's SwingWings). */
