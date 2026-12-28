@@ -356,7 +356,9 @@ export class ModelManager {
                         });
                         // Mod imports and textured scenery often need both sides
                         // (original glTF doubleSided, or #rrggbb raw-color meshes).
-                        if (rawColor || srcMat?.side === THREE.DoubleSide) {
+                        if (matName.endsWith('_1s')) {
+                            (obj.material as THREE.ShaderMaterial).side = THREE.FrontSide;
+                        } else if (rawColor || srcMat?.side === THREE.DoubleSide) {
                             (obj.material as THREE.ShaderMaterial).side = THREE.DoubleSide;
                         }
                         if (isAircraftModel && !isFlat) {
@@ -515,7 +517,8 @@ export class ModelManager {
 
     private static rawColorFor(name: string): string | undefined {
         // '#rrggbb_2s': a single-face part (a lowpoly missile fin), same colour, drawn from both sides.
-        const m = /^(#[0-9a-fA-F]{6})(?:_2s)?$/.exec(name);
+        // '#rrggbb_1s': drawn from the front only, for models built to be back-face culled (blender/flanker_import).
+        const m = /^(#[0-9a-fA-F]{6})(?:_[12]s)?$/.exec(name);
         return m ? m[1] : undefined;
     }
 

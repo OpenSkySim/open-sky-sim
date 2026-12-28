@@ -231,6 +231,8 @@ interface StaticSurface extends SurfaceHinge {
     model: LODHelper;
     /** Index of the folding wing this surface rides on, or -1. */
     parent: number;
+    /** Not drawn while undeflected (see ControlSurfaceConfig.hideAtRest). */
+    hideAtRest: boolean;
     folds: boolean;
     /** Fold deflection at full travel (sign * rangeRad). */
     foldRange: number;
@@ -283,6 +285,7 @@ export class StaticAircraft {
             axis: new THREE.Vector3().fromArray(s.axis),
             slide: s.slide ? new THREE.Vector3().fromArray(s.slide) : undefined,
             deflection: 0,
+            hideAtRest: s.hideAtRest ?? false,
             parent: s.sweepParent ? def.surfaces.findIndex(o => o.role === s.sweepParent) : -1,
             folds: s.control === 'fold',
             foldRange: s.control === 'fold' ? s.sign * s.rangeRad : 0,
@@ -353,6 +356,7 @@ export class StaticAircraft {
             s.deflection = s.foldRange * eased;
         }
         for (const s of this.surfaces) {
+            if (s.hideAtRest && s.deflection === 0) continue;
             poseSurface(s, s.parent >= 0 ? this.surfaces[s.parent] : undefined,
                 position, quaternion, this._v, this._q);
             s.model.addToRenderList(
