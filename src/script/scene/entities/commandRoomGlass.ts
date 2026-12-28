@@ -25,11 +25,12 @@ export const PANES: readonly (readonly [z0: number, z1: number])[] = [0, 1, 2].m
 const EYE_OUTSIDE_M = 3;
 
 /**
- * How much the glass reflects, looked at square on (both its faces, and a
- * little more to be seen on a screen); more the flatter the look, as glass
- * does. A lamp is far brighter than the white it is drawn in.
+ * How much the glass reflects, looked at square on, and at the flattest:
+ * more the flatter the look, as glass does, but kept low, for the writing to
+ * read. A lamp is far brighter than the white it is drawn in.
  */
-const REFLECTS = 0.11;
+const REFLECTS = 0.045;
+const REFLECTS_FLAT = 0.4;
 const LAMP_GAIN = 6;
 
 const VERTEX = `
@@ -55,7 +56,7 @@ const FRAGMENT = `
     ${LOG_DEPTH_FRAGMENT}
     vec3 seen = texture2D(uPicture, vPicture.xy / vPicture.w).rgb;
     float square = clamp(-normalize(vToEye).x, 0.0, 1.0);
-    float share = ${REFLECTS.toFixed(3)} + ${(1 - REFLECTS).toFixed(3)} * pow(1.0 - square, 5.0);
+    float share = ${REFLECTS.toFixed(3)} + ${(REFLECTS_FLAT - REFLECTS).toFixed(3)} * pow(1.0 - square, 5.0);
     float lamp = smoothstep(0.9, 1.0, min(seen.r, min(seen.g, seen.b)));
     gl_FragColor = vec4(min(seen * share * (1.0 + ${LAMP_GAIN.toFixed(1)} * lamp), vec3(1.0)), 1.0);
   }
