@@ -368,7 +368,7 @@ def on_windscreen(ring_):
     return out
 
 
-IRST_AFT, IRST_UP = .25, .12     # seated higher and against the windscreen, as in the photos of blue 21
+IRST_AFT, IRST_UP = .20, .03     # seated higher and against the windscreen, as in the photos of blue 21
 
 
 def irst():
@@ -380,7 +380,7 @@ def irst():
     body_ = [ring(12, *q) for q in ((3.70, 1.05, .14, .14), (3.72, 1.05, .142, .142), (3.88, 1.045, .132, .14))]
     lpj.loft('IRST_Fairing', body_ + [on_windscreen(body_[-1])], GREY, 'Body', True, False, smooth_deg=50)
     lpj.loft('IRST_Shoulder', [[Vector((sx * w, Y(s + IRST_AFT), z)) for sx, z in ((-1, .70), (1, .70), (1, t), (-1, t))]
-                               for s, w, t in ((3.30, .02, .80), (3.62, .10, 1.04), (3.85, .16, 1.09), (4.05, .10, 1.08))],   # runs up out of the nose
+                               for s, w, t in ((3.30, .02, .71), (3.62, .10, .95), (3.85, .16, 1.00), (4.05, .10, .99))],   # runs up out of the nose
              GREY, 'Body', smooth_deg=60)
     head = [ring(8, s, 1.05, r, r) for s, r in ((3.615, .036), (3.602, .042), (3.61, .068), (3.65, .086), (3.697, .086), (3.697, .132))]
     loft_mats('IRST_Sensor', head, lambda i, j: '#c08a2e' if i in (1, 2, 3) else '#14171a', smooth=40, caps=(True, False))
@@ -472,7 +472,7 @@ def tails():
         rings.append([Vector((x, Y(s), z)) for x, z in [(xi, et), (x1, mt), (max(2.078, xi + .02), foot), (max(2.115, xi + .03), max(mt, ridge - .012)),
                       (max(2.195, xi + .04), max(mt, ridge - .012)), (max(2.232, xi + .05), max(ot, ridge - .06)), (2.243, ot), (2.271, ot),
                       (2.285, ot - dive), (2.285, ob + dive), (2.271, ob), (max(2.1, xi + .02), mb), (xi, eb)]])
-    stub = lpj.loft('StabRoot_L', rings, GREY, 'Body', smooth_deg=SMOOTH)
+    stub = lpj.loft('StabRoot_L', stab_tongue(rings), GREY, 'Body', smooth_deg=SMOOTH)
     outer = mpanel('StabTip_L', T, (3.2, 4.0, 4.76, 5.10), us=(0, .12, .5, 1))
     join(main, [outer])
     bm = bmesh.new()                                             # one surface: weld the outer part on
@@ -483,7 +483,7 @@ def tails():
     bm.to_mesh(main.data)
     bm.free()
     join(main, [stub])
-    pair(main, (1.9, Y(19.2), -.18), (3.2, Y(19.2), -.18), 'elevator', kind='stabilator',
+    pair(main, (1.9, Y(STAB_AXIS[0]), STAB_AXIS[1]), (3.2, Y(STAB_AXIS[0]), STAB_AXIS[1]), 'elevator', kind='stabilator',
          controls=('stabilatorLeft', 'stabilatorRight'), range_deg=20)
     F = Rows('fin', (ray_line(1.2, 18.9508, .0972), ray_line(3.1, 19.134, -.087), ray_line(3.6, 18.77, -5.98)))
     fle = ray_line(1.2, 16.0978, .8412)

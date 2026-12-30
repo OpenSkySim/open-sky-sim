@@ -1016,8 +1016,27 @@ def wing():
     pair(ail, hinge(W, X_BREAK, H_FLAP(X_BREAK)), hinge(W, 7.2, H_FLAP(7.2)), 'aileron', 'wingFold', kind='aileron', range_deg=20)
 
 
+STAB_AXIS = 18.875, .345     # s, z of the tailplane's hinge: the top aft corner of the fixed fairing ahead of it
+
+
+def stab_tongue(rings, deg=(23, 11.5, 0), reach=.025):
+    """Round the moving fairing's front about the hinge: its front face swept forward around the axis, into the fixed
+    fairing, which it enters by `reach` and a hair inside its skin. A part of that arc stays inside at every angle, so no slot opens at the joint."""
+    s0, z0 = STAB_AXIS
+
+    mid = sum((Vector(p) for p in rings[0]), Vector()) / len(rings[0])
+
+    def swept(p, a):
+        p = Vector((mid.x + (p[0] - mid.x) * .98, p[1], mid.z + (p[2] - mid.z) * .98))
+        r = max(z0 - p.z, 0.0)
+        return Vector((p.x, Y(s0 - reach - r * math.sin(a)), p.z + r * (1 - math.cos(a))))
+    front = [[swept(p, math.radians(d)) for p in rings[0]] for d in deg] + rings[:1]
+    for name, side in (('elevatorLeft', Vector), ('elevatorRight', flip)):      # slim.py keeps these points
+        edges = [(Vector(side(a)), Vector(side(b))) for r in front for a, b in zip(r, r[1:] + r[:1])]
+        SEAMS.append(((name,), edges, .002))
+    return front + rings[1:]
 STAB_ROOT = [  # s, inner edge x, its z top / bottom, z top / bottom of the plate, top of the fairing, z top / bottom at x 2.27
-    (18.875, 1.838, -.030, -.262, -.012, -.270, .345, -.099, -.260), (19.05, 1.876, -.060, -.250, -.033, -.265, .300, -.101, -.259),
+    (18.875, 1.838, -.030, -.262, -.012, -.270, .360, -.099, -.260), (19.05, 1.876, -.060, -.250, -.033, -.265, .300, -.101, -.259),
     (19.2, 1.869, -.090, -.230, -.047, -.260, .213, -.104, -.255), (19.4, 1.857, -.133, -.185, -.064, -.255, .087, -.110, -.250),
     (19.6, 1.836, -.148, -.183, -.081, -.247, -.042, -.117, -.243), (19.8, 1.885, -.155, -.180, -.096, -.236, -.088, -.125, -.236),
     (20.0, 1.950, -.155, -.180, -.110, -.228, -.107, -.134, -.226), (20.2, 2.015, -.160, -.185, -.128, -.214, -.125, -.146, -.214),
@@ -1053,10 +1072,10 @@ def tails():
         foot = max(mt, ridge - .055)
         rings.append([Vector((x, Y(s), z)) for x, z in [(xi, et), (x1, mt), (max(2.078, xi + .02), foot), (max(2.115, xi + .03), max(mt, ridge - .012)),
                       (max(2.195, xi + .04), max(mt, ridge - .012)), (max(2.232, xi + .05), max(ot, ridge - .06)), (2.243, ot), (2.271, ot), (2.285, ot - dive), (2.285, ob + dive), (2.271, ob), (max(2.1, xi + .02), mb), (xi, eb)]])
-    stub = lpj.loft('StabRoot_L', rings, GREY, 'Body', smooth_deg=SMOOTH)
+    stub = lpj.loft('StabRoot_L', stab_tongue(rings), GREY, 'Body', smooth_deg=SMOOTH)
     join(main, [stub])
     tip = mpanel('StabTip_L', T, (3.2, 4.364, 4.87), us=(0, .12, .5, 1))
-    pair(main, (1.9, Y(19.2), -.18), (3.2, Y(19.2), -.18), 'elevator', kind='stabilator',
+    pair(main, (1.9, Y(STAB_AXIS[0]), STAB_AXIS[1]), (3.2, Y(STAB_AXIS[0]), STAB_AXIS[1]), 'elevator', kind='stabilator',
          controls=('stabilatorLeft', 'stabilatorRight'), range_deg=20)
     pair(tip, (3.2, Y(18.25), -.10), (3.2, Y(20.7), -.10), 'stabFold', 'elevator', control='fold', signs=(1.0, -1.0), range_deg=90)
     F = Rows('fin', (ray_line(1.2, 18.9508, .0972), ray_line(3.1, 19.134, -.087), ray_line(3.6, 18.77, -5.98)))
@@ -1139,6 +1158,7 @@ def airbrake():
 
 # ---------------------------------------------------------------- gear and hook
 GROUND = -2.235
+STRUT_IN = .05      # the main legs stand this far inboard of Su-33WT's; wheels and trunnions stay
 
 
 def fold_to(piv, down, up):
@@ -1251,7 +1271,9 @@ def doors():
     frames += [shell(f'Frame{next(PART)}', [([skin(s, u, -.01) for u in (a, a + .06)], [skin(s, u, -.035) for u in (a, a + .06)]) for s in (6.2, *ss[1:-1], 8.48)])
                for a in (-.9, .84)]
     join(d, frames)
-    lpj.gear_part(d, tuple(under(7.2, -1, .01)), lpj.door_keys((0, 1, 0), 96))
+    # the hinge lies along the door's own edge, which climbs aft with the belly: a level one opens a gap there
+    a, b = under(ss[0], -1, 0), under(ss[-1], -1, 0)
+    lpj.gear_part(d, tuple(a.lerp(b, (7.2 - ss[0]) / (ss[-1] - ss[0]))), lpj.door_keys(tuple((b - a).normalized()), 96))
     # mains: wheel door and strut door round the fairing, both hinged at the wing (outboard edge)
     for n, k in (('L', 1), ('R', -1)):
         for nm, a0, a1, lip, deg in (('WheelDoor', BAY[0], JOINT, True, 88), ('StrutDoor', JOINT, BAY[1], False, 100)):
@@ -1408,8 +1430,8 @@ def gear():
         q = turn.inverted()
         shrink = q @ (along * ext)
 
-        def D(x, s_, z):                                         # a point of the folded left leg, as measured, with the leg down
-            return piv + q @ (Vector((x * k, Y(s_), z)) - piv)
+        def D(x, s_, z, inward=STRUT_IN):                        # a point of the folded left leg, as measured, with the leg down
+            return piv + q @ (Vector((x * k, Y(s_), z)) - piv) - Vector((inward * k, 0, 0))
 
         def S(x, s_, z):                                         # the same on the sliding part, pushed in
             return D(x, s_, z) + shrink
@@ -1417,9 +1439,9 @@ def gear():
         hub = lpj.wheel(f'MainHub{n}', axle, r * .5, .335, sides=10, mat=GEAR_GREY)
         up, eye = q @ Vector((0, 0, 1)), D(2.05, 14.02, .096)
         leg = rods(f'MainStrut{n}', [
-            ('t', [(D(1.925, 14.67, .19), .06), (D(1.915, 14.60, .188), .10), (D(1.707, 13.27, .161), .085)], 8),
-            ('t', [(D(1.716, 13.33, .163), .091), (D(1.691, 13.17, .160), .091)], 8),                   # collar
-            ('t', [(D(*ends[0]), .05), (D(1.90, 14.50, .15), .06)], 4), ('t', [(D(*ends[1]), .045), (D(1.86, 14.36, .13), .06)], 4),   # trunnion ends
+            ('t', [(D(1.925, 14.67, .19), .07), (D(1.915, 14.60, .188), .11), (D(1.707, 13.27, .161), .095)], 8),
+            ('t', [(D(1.716, 13.33, .163), .101), (D(1.691, 13.17, .160), .101)], 8),                   # collar
+            ('t', [(D(*ends[0], inward=0), .05), (D(1.90, 14.50, .15), .06)], 4), ('t', [(D(*ends[1], inward=0), .045), (D(1.86, 14.36, .13), .06)], 4),   # trunnion ends
             ('l', D(1.84, 14.02, .165), eye, up, .12, .05, .05)], GEAR_GREY)                            # lug for the jack
         top, low = D(1.767, 13.29, .157), S(1.62, 12.47, .15)
         side_, reach = q @ Vector((k, 0, 0)), .46                # scissors: two links of one length, knee outboard when folded
@@ -1431,9 +1453,9 @@ def gear():
         pins = top, knee(low), low
         links = [rods(f'MainLinkUp{n}', [('l', pins[0], pins[1], up, .19, .12, .035)], GEAR_GREY), rods(f'MainLinkLow{n}', [('l', pins[1], pins[2], up, .12, .19, .035)], GEAR_GREY)]
         foot = rods(f'MainFoot{n}', [
-            ('t', [(S(1.565, 12.47, .15), .09), (S(1.548, 12.35, .148), .09)], 6),                       # foot
+            ('t', [(S(1.565, 12.47, .15), .10), (S(1.548, 12.35, .148), .10)], 6),                       # foot
             ('t', [(S(1.557, 12.434, .15), .055), (axle, .055)], 4)], GEAR_GREY)
-        piston = rods(f'MainPiston{n}', [('t', [(S(1.67, 13.03, .156), .075), (S(1.562, 12.45, .15), .075)], 6)], CHROME)
+        piston = rods(f'MainPiston{n}', [('t', [(S(1.67, 13.03, .156), .085), (S(1.562, 12.45, .15), .085)], 6)], CHROME)
         lpj.gear_part(leg, piv, keys)
         slide = (tyre, hub, piston, foot)
         sc, poses = bpy.context.scene, []                        # (frame, turn, how far stretched)
