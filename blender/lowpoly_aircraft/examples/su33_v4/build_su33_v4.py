@@ -147,6 +147,9 @@ def cockpit_rings():
 NOSE_LINES = [(1.7, {1: 0, 2: 3, 4: 3, 5: 6, 7: 6, 8: 9, 10: 11, 13: 12}), (2.6, {1: 0, 3: 2, 5: 4, 7: 6})]
 
 
+RADOME_LEAN = .13       # metres the white's edge lies further forward on top than under the nose
+
+
 def body():
     z0 = .5 * (M['sections'][0]['top'][0][1] + M['sections'][0]['bot'][-1][1])
     rings, ss = [[Vector((0, Y(0.8), z0))] * 28], [0.8]
@@ -175,6 +178,10 @@ def body():
                 break
         rings.append(h + [Vector((-p.x, p.y, p.z)) for p in reversed(h[1:-1])])
         ss.append(sec['s'])
+    i = ss.index(3.2)                                            # the radome's edge leans: its top is further forward
+    lo, hi = min(p.z for p in rings[i]), max(p.z for p in rings[i])
+    rings[i] = [p.lerp(q, RADOME_LEAN / (ss[i] - ss[i - 1]) * (p.z - lo) / (hi - lo)) for p, q in zip(rings[i], rings[i - 1])]
+    SEAMS.append((('Fuselage',), list(zip(rings[i], rings[i][1:] + rings[i][:1])), .002))   # slim.py keeps the edge
     n = len(rings[1])
     rings[0] = [rings[0][0]] * n
     ss.append(99)
@@ -1158,7 +1165,7 @@ def airbrake():
 
 # ---------------------------------------------------------------- gear and hook
 GROUND = -2.235
-STRUT_IN = .05      # the main legs stand this far inboard of Su-33WT's; wheels and trunnions stay
+STRUT_IN = .10      # the main legs stand this far inboard of Su-33WT's; wheels and trunnions stay
 
 
 def fold_to(piv, down, up):
@@ -1439,8 +1446,8 @@ def gear():
         hub = lpj.wheel(f'MainHub{n}', axle, r * .5, .335, sides=10, mat=GEAR_GREY)
         up, eye = q @ Vector((0, 0, 1)), D(2.05, 14.02, .096)
         leg = rods(f'MainStrut{n}', [
-            ('t', [(D(1.925, 14.67, .19), .07), (D(1.915, 14.60, .188), .11), (D(1.707, 13.27, .161), .095)], 8),
-            ('t', [(D(1.716, 13.33, .163), .101), (D(1.691, 13.17, .160), .101)], 8),                   # collar
+            ('t', [(D(1.925, 14.67, .19), .08), (D(1.915, 14.60, .188), .12), (D(1.707, 13.27, .161), .105)], 8),
+            ('t', [(D(1.716, 13.33, .163), .111), (D(1.691, 13.17, .160), .111)], 8),                   # collar
             ('t', [(D(*ends[0], inward=0), .05), (D(1.90, 14.50, .15), .06)], 4), ('t', [(D(*ends[1], inward=0), .045), (D(1.86, 14.36, .13), .06)], 4),   # trunnion ends
             ('l', D(1.84, 14.02, .165), eye, up, .12, .05, .05)], GEAR_GREY)                            # lug for the jack
         top, low = D(1.767, 13.29, .157), S(1.62, 12.47, .15)
@@ -1453,9 +1460,9 @@ def gear():
         pins = top, knee(low), low
         links = [rods(f'MainLinkUp{n}', [('l', pins[0], pins[1], up, .19, .12, .035)], GEAR_GREY), rods(f'MainLinkLow{n}', [('l', pins[1], pins[2], up, .12, .19, .035)], GEAR_GREY)]
         foot = rods(f'MainFoot{n}', [
-            ('t', [(S(1.565, 12.47, .15), .10), (S(1.548, 12.35, .148), .10)], 6),                       # foot
+            ('t', [(S(1.565, 12.47, .15), .11), (S(1.548, 12.35, .148), .11)], 6),                       # foot
             ('t', [(S(1.557, 12.434, .15), .055), (axle, .055)], 4)], GEAR_GREY)
-        piston = rods(f'MainPiston{n}', [('t', [(S(1.67, 13.03, .156), .085), (S(1.562, 12.45, .15), .085)], 6)], CHROME)
+        piston = rods(f'MainPiston{n}', [('t', [(S(1.67, 13.03, .156), .095), (S(1.562, 12.45, .15), .095)], 6)], CHROME)
         lpj.gear_part(leg, piv, keys)
         slide = (tyre, hub, piston, foot)
         sc, poses = bpy.context.scene, []                        # (frame, turn, how far stretched)
