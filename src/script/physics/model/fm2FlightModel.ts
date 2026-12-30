@@ -27,7 +27,7 @@ import {
 } from '../f16Engine';
 import { AeroSurface } from '../fm2/aeroSurface';
 import { Fm2Fcs } from '../fm2/fcs';
-import { Fm2AircraftConfig, defaultFm2Config, fm2GroundRestHeight, legSprings } from '../fm2/fm2AircraftConfig';
+import { Fm2AircraftConfig, defaultFm2Config, fm2GroundRestHeight, legSprings, gearStance } from '../fm2/fm2AircraftConfig';
 import { forebodyAsymmetryCy } from '../fm2/forebodyAsymmetry';
 import { RigidBody } from '../fm2/rigidBody';
 import { FlightModel, ForceVectorSample } from './flightModel';
@@ -933,10 +933,13 @@ export class Fm2FlightModel extends FlightModel {
         const sag = this.config.gear.sagM;
         if (!sag) return;
         const p = this.obj.position;
-        const settled = this.groundHeightAt(p.x, p.z) + fm2GroundRestHeight(this.config) - sag;
+        const stance = gearStance(this.config.gear.points);
+        const settled = this.groundHeightAt(p.x, p.z) + stance.height - sag;
         // Further off than the struts reach, it stands on something else (a lift on its way).
         if (Math.abs(p.y - settled) > (this.config.gear.maxStrokeM ?? 0.35)) return;
         p.y = settled;
+        // All on one height, the legs leave its attitude alone.
+        if (stance.pitch) this.standAtPitch(stance.pitch);
         this.gearCompression.fill(sag);
     }
 

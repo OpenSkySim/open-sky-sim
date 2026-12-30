@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as THREE from 'three';
-import { defaultFm2Config, fm2GroundRestHeight, legSprings } from '../physics/fm2/fm2AircraftConfig';
+import { defaultFm2Config, fm2GroundRestHeight, gearStance, legSprings } from '../physics/fm2/fm2AircraftConfig';
 import { fitGearPoints, gearForLegs } from '../physics/fm2/gearFit';
 import { Fm2FlightModel } from '../physics/model/fm2FlightModel';
 import { Fm3FlightModel } from '../physics/model/fm3FlightModel';
@@ -86,3 +86,44 @@ for (const [name, make] of [['FM2', () => new Fm2FlightModel(su33Config())], ['F
         }
     });
 }
+
+describe('a pack whose nose leg is drawn shorter', () => {
+    const wheel = (x: number, y: number, z: number) => [x, y, z, x + 0.1, y, z, x, y, z + 0.1];
+    const drawn = [...wheel(0, -2.115, 2.3), ...wheel(-2.24, -2.235, -3.66), ...wheel(2.24, -2.235, -3.66)];
+    const config = ownLegs(2.225, 0.15, [{ leg: 'nose', stroke: 0.4, parts: [] }], true)!;
+    const points = fitGearPoints(drawn, config.gear)!;
+
+    it('keeps the drawn difference and the mains rest height', () => {
+        assert.ok(Math.abs(points[0][1] - -2.105) < 1e-9, `nose at ${points[0][1]}`);
+        assert.equal(points[1][1], -2.225);
+        assert.equal(points[2][1], -2.225);
+        const { pitch } = gearStance(points);
+        assert.ok(Math.abs(pitch - -Math.atan(0.12 / 5.96)) < 1e-3, `pitch ${pitch}`);
+    });
+
+    it('leaves a level aircraft level', () => {
+        assert.deepEqual(gearStance(SU33_LEGS), { height: 2.225, pitch: 0 });
+    });
+
+    const legs = () => ({ ...config, gear: gearForLegs(config.gear, points, config.inertia) });
+    for (const [name, make] of [['FM2', () => new Fm2FlightModel(legs())], ['FM3', () => new Fm3FlightModel(legs())]] as const) {
+        for (const settle of [false, true]) {
+            it(`stands nose down on all three wheels, ${name}${settle ? ', set down at once' : ''}`, () => {
+                const model = make();
+                model.reset();
+                model.position.set(0, 2.225, 0);
+                model.setThrottle(0);
+                if (settle) {
+                    model.settleOnStruts();
+                    model.settleOnStruts();
+                    model.snapPhysicsState();
+                }
+                for (let i = 0; i < 10 * 120; i++) model.update(1 / 120);
+                const s = model.getStrutCompression({ ...strut });
+                for (const v of Object.values(s)) assert.ok(Math.abs(v - 0.15) < 0.03, JSON.stringify(s));
+                const up = new THREE.Vector3(0, 0, 1).applyQuaternion(model.quaternion).y;
+                assert.ok(Math.abs(Math.asin(up) - gearStance(points).pitch) < 0.006, `pitched ${Math.asin(up)}`);
+            });
+        }
+    }
+});

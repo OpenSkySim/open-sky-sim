@@ -80,7 +80,9 @@ function findWheels(tri: ArrayLike<number>): Wheel[] {
  * Gear contact points for a drawn gear model (triangle soup, body frame, gear
  * down), in the order the default config has them: the centreline wheels
  * first, then left and right main. Each keeps the height of the leg it
- * replaces, so the type's rest height on the runway does not change. Returns
+ * replaces, so the type's rest height on the runway does not change; with
+ * `drawnHeights` a centreline wheel stands as much higher or lower than the
+ * mains as it is drawn. Returns
  * undefined when the model has no clear left and right main wheel and no
  * centreline wheel ahead of or behind them (a bicycle layout, a skid), and
  * the default legs stay.
@@ -105,7 +107,7 @@ export function fitGearPoints(
     const points: [number, number, number][] = [];
     for (const c of centre) {
         if (Math.abs(c.z - mainZ) < 1) continue;
-        points.push([0, y, c.z]);
+        points.push([0, base.drawnHeights ? y + c.y - (l.y + r.y) / 2 : y, c.z]);
     }
     if (points.length === 0) return undefined;
     points.push([-track, y, mainZ], [track, y, mainZ]);

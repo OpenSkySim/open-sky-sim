@@ -14,7 +14,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-COLLS = ('Body', 'Surfaces', 'Gear', 'Hook')
+COLLS = ('Body', 'Surfaces', 'Gear')                          # not 'Hook': it is authored about its hinge, inside the fuselage
 # How much an error counts: what the eye goes to first, against what sits deep in a bay.
 WEIGHT = {'Nacelle': 3, 'canopy': 6, 'Windscreen': 150, 'CanopyFairing': 2, 'Fuselage': 2.5, 'IRST': 200, 'Refuel': 120, 'Probe_': 12, 'louvre': 40, 'MainWheel': 8, 'NoseWheel': 40,
           'MainHub': 6, 'NoseHub': 10, 'brakeBarrel': .5, 'brakeRod': .5, 'Tailhook': 2, 'MainRod': 25, 'NoseRod': 25, 'MainCylinder': 12, 'NoseCylinder': 12, 'NoseStrut': 4, 'MainStrut': 3, 'MainPiston': 4, 'NoseLink': 4, 'MainLink': 4,
@@ -24,6 +24,10 @@ LENGTHWISE = (HULL, 'Nacelle_L', 'Nacelle_R')                   # these keep the
 SPANWISE = ('Wing_', 'wingFold', 'slat', 'flap', 'aileron', 'canard', 'elevator', 'stabFold', 'Fin_', 'rudder', 'Ventral')  # these from root to tip
 BORDER = 6.0                                                    # hold of a hole's or a material's border
 SEAM = 25.0                                                     # more of it round the canopy, where parts meet edge to edge
+# Legs, thin rods, jacks, links and small boxes: the cheapest of all to collapse, and nothing but a ribbon afterwards. Built
+# lean instead and left as they are; they come on top of the budget.
+SOLID = ('brakeBarrel', 'brakeRod', 'canopyStrut', 'StrutHousing', 'MainCylinder', 'NoseCylinder', 'MainRod', 'NoseRod',
+         'MainPiston', 'NosePiston', 'MainLink', 'NoseLink', 'MainFoot', 'MainStrut', 'NoseStrut', 'HUD', 'PanelTop')
 
 
 def rays(n=128):
@@ -402,6 +406,10 @@ def slim(lpj, budget, smooth=40):
         if o.name.startswith('BayRibs'):
             drop[o.name] = strips(o, drop[o.name])
     drop[HULL] = both_sides(bpy.data.objects[HULL], drop[HULL])
+    solid = [o for o in obs if o.name == 'Probe' or o.name.startswith(SOLID)]
+    for o in solid:
+        drop[o.name] = set()                                    # whole: an open tube is a ribbon again from some side
+        o.data.set_sharp_from_angle(angle=math.radians(smooth))
     seen = before - sum(len(o.data.polygons[i].vertices) - 2 for o in obs for i in drop[o.name])
     M, right = [], {}
     for o in obs:
@@ -409,7 +417,7 @@ def slim(lpj, budget, smooth=40):
         if t and mirrored(o, t):
             right[t.name] = o.name
     for o in obs:
-        if o.name in right:
+        if o.name in right or o in solid:
             continue
         m = Mesh(o, drop[o.name], o.name == HULL or mirrored(o, o), lines.get(o.name))
         if o.name in right.values():

@@ -24,7 +24,7 @@ import {
     adjustF16ThrottleInput, f16ThrottleAudioLevel, formatF16ThrottleHud, getF16EngineNozzleColor,
     isF16AbDetentBand, stepF16ThrottleDetent,
 } from '../f16Engine';
-import { defaultFm2Config, Fm2AircraftConfig, fm2GroundRestHeight } from '../fm2/fm2AircraftConfig';
+import { defaultFm2Config, Fm2AircraftConfig, fm2GroundRestHeight, gearStance } from '../fm2/fm2AircraftConfig';
 import { Fm3Actuators } from '../fm3/actuators';
 import { AeroEnvironment, Fm3Aero } from '../fm3/aeroModel';
 import { F16_FCS, Fm3Fcs, Fm3FcsConfig, Fm3FcsInput } from '../fm3/fcs';
@@ -508,10 +508,13 @@ export class Fm3FlightModel extends FlightModel {
         const sag = this.config.gear.sagM;
         if (!sag) return;
         const p = this.obj.position;
-        const settled = this.gear.groundHeightAt(p.x, p.z) + fm2GroundRestHeight(this.config) - sag;
+        const stance = gearStance(this.config.gear.points);
+        const settled = this.gear.groundHeightAt(p.x, p.z) + stance.height - sag;
         // Further off than the struts reach, it stands on something else (a lift on its way).
         if (Math.abs(p.y - settled) > (this.config.gear.maxStrokeM ?? 0.35)) return;
         p.y = settled;
+        // All on one height, the legs leave its attitude alone.
+        if (stance.pitch) this.standAtPitch(stance.pitch);
         this.gear.compression.fill(sag);
     }
 

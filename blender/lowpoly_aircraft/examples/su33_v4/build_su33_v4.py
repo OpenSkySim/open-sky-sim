@@ -2,7 +2,7 @@
 
 Input: measure.json (measure.py). True scale: 21.84 m with the probe, 21.02 m without.
 Run through the Blender connector: exec() this file, then build() (15,700 triangles), the checks of check_su33_v4.py,
-slim(lpj, 5800) from slim.py and export().
+slim(lpj, 5571) from slim.py and export().
 Frame: Blender -Y forward, +X left wing, +Z up; station s = metres aft of the probe tip.
 """
 import itertools
@@ -541,7 +541,7 @@ def canopy():
     # lifting strut on the centreline, from a housing on the deck: as the hood opens, its rod runs out 15 cm (the
     # angle changes by only 1 deg, so it slides along the line between the eye's two places)
     eye = Vector((0, Y(7.28), 1.565))
-    lpj.tube('StrutHousing', (0, Y(6.70), 1.155), (0, Y(7.04), 1.395), .06, .036, 8, SEAT, 'Body')
+    lpj.tube('StrutHousing', (0, Y(6.70), 1.155), (0, Y(7.04), 1.395), .06, .036, 6, SEAT, 'Body')
     rod = lpj.tube('canopyStrut', (0, Y(6.76), 1.197), eye, .019, None, 6, CHROME, 'Body')
     d = eye - Vector((0, Y(7.5), 1.365))
     a = math.radians(30)
@@ -1125,8 +1125,8 @@ def airbrake():
     lpj.make_surface(ob, tuple(hinge + side), tuple(hinge - side), 'speedbrake', kind='airbrake', range_deg=BRAKE_OPEN)
     # the jack: its barrel turns on the hull at foot, its rod is pinned to the panel; both turn unevenly, hence the curves
     d = (eye - foot).normalized()
-    barrel = rods('BrakeBarrel', [('t', [(foot, .045), (foot + d * .06, .062), (foot + d * 1.52, .062), (foot + d * 1.53, .072), (foot + d * 1.60, .072), (foot + d * 1.61, .04)], 8)], GEAR_GREY)
-    rod = rods('BrakeRod', [('t', [(eye - d * .02, .036), (eye - d * 1.12, .036)], 8), ('t', [(eye - Vector((.045, 0, 0)), .03), (eye + Vector((.045, 0, 0)), .03)], 6)], CHROME)
+    barrel = rods('BrakeBarrel', [('t', [(foot, .062), (foot + d * 1.52, .062), (foot + d * 1.53, .072), (foot + d * 1.61, .072)], 6)], GEAR_GREY)
+    rod = rods('BrakeRod', [('t', [(eye - d * .02, .036), (eye - d * 1.12, .036)], 6), ('t', [(eye - Vector((.045, 0, 0)), .03), (eye + Vector((.045, 0, 0)), .03)], 4)], CHROME)
     n, turn = 12, []
     for i in range(n + 1):
         e = hinge + Matrix.Rotation(math.radians(BRAKE_OPEN * i / n), 3, 'X') @ (eye - hinge) - foot
@@ -1303,7 +1303,7 @@ def cylinder(name, leg, foot, eye, barrel, rod, r1, r2, extra=()):
     the barrel as the leg swings. extra: more pieces that ride on the barrel. Lengths are barrel and rod."""
     foot, eye = Vector(foot), Vector(eye)
     d0 = (eye - foot).normalized()
-    b = rods(name + 'Cylinder' + leg.name[9:], [('t', [(foot, r1 * .7), (foot + d0 * .05, r1), (foot + d0 * (barrel - .03), r1), (foot + d0 * barrel, r1 * .7)], 8)], GEAR_GREY)
+    b = rods(name + 'Cylinder' + leg.name[9:], [('t', [(foot, r1), (foot + d0 * barrel, r1)], 6)], GEAR_GREY)
     p = rods(name + 'Rod' + leg.name[9:], [('t', [(eye, r2), (eye - d0 * rod, r2)], 6)], CHROME)
     sc, poses = bpy.context.scene, []
     piv = leg.location.copy()
@@ -1361,14 +1361,14 @@ def gear():
     strut = rods('NoseStrut', [
         ('t', [(N(0, 8.62, .234), .06), (N(0, 8.58, .236), .085), (N(0, 7.22, .297), .085)], 8),
         ('t', [(N(0, 7.30, .293), .10), (N(0, 7.16, .30), .10)], 8),                                     # collar
-        *[('t', [(N(.24 * k, 8.6, .212), .04), (N(.07 * k, 7.72, .275), .032)], 6) for k in (1, -1)],     # the two side arms
-        ('t', [(N(.26, 8.6, .212), .042), (N(-.26, 8.6, .212), .042)], 6),                               # trunnion
+        *[('t', [(N(.24 * k, 8.6, .212), .04), (N(.07 * k, 7.72, .275), .032)], 4) for k in (1, -1)],     # the two side arms
+        ('t', [(N(.26, 8.6, .212), .042), (N(-.26, 8.6, .212), .042)], 4),                               # trunnion
         ('l', N(0, 7.72, .25), eye, side, .07, .05, .10),                                               # lug for the jack
-        ('t', [(N(-.13, 7.5, .06), .03), (N(-.13, 7.5, .50), .03)], 6)], GEAR_GREY)                      # steering jack across the leg
+        ('t', [(N(-.13, 7.5, .06), .03), (N(-.13, 7.5, .50), .03)], 4)], GEAR_GREY)                      # steering jack across the leg
     pins = N(0, 7.2, .20), N(0, 6.82, .088), N(0, 6.44, .29)     # scissors
     links = [rods('NoseLinkUp', [('l', pins[0], pins[1], side, .14, .09, .03)], GEAR_GREY), rods('NoseLinkLow', [('l', pins[1], pins[2], side, .09, .13, .03)], GEAR_GREY)]
     parts.append(rods('NoseAxle', [('t', [((.2, axle[1], axle[2]), .035), ((-.2, axle[1], axle[2]), .035)], 6)], GEAR_GREY))
-    parts.append(rods('NosePiston', [('t', [(N(0, 7.2, .298), .058), (axle, .058)], 8)], CHROME))
+    parts.append(rods('NosePiston', [('t', [(N(0, 7.2, .298), .058), (axle, .058)], 6)], CHROME))
     for p in parts + links + [strut]:
         lpj.gear_part(p, piv, keys)
     oleo('nose', N(0, 7.2, .298), axle, parts, *links, pins)
@@ -1417,9 +1417,9 @@ def gear():
         hub = lpj.wheel(f'MainHub{n}', axle, r * .5, .335, sides=10, mat=GEAR_GREY)
         up, eye = q @ Vector((0, 0, 1)), D(2.05, 14.02, .096)
         leg = rods(f'MainStrut{n}', [
-            ('t', [(D(1.925, 14.67, .19), .06), (D(1.915, 14.60, .188), .10), (D(1.707, 13.27, .161), .085)], 10),
-            ('t', [(D(1.716, 13.33, .163), .091), (D(1.691, 13.17, .160), .091)], 10),                   # collar
-            ('t', [(D(*ends[0]), .05), (D(1.90, 14.50, .15), .06)], 6), ('t', [(D(*ends[1]), .045), (D(1.86, 14.36, .13), .06)], 6),   # trunnion ends
+            ('t', [(D(1.925, 14.67, .19), .06), (D(1.915, 14.60, .188), .10), (D(1.707, 13.27, .161), .085)], 8),
+            ('t', [(D(1.716, 13.33, .163), .091), (D(1.691, 13.17, .160), .091)], 8),                   # collar
+            ('t', [(D(*ends[0]), .05), (D(1.90, 14.50, .15), .06)], 4), ('t', [(D(*ends[1]), .045), (D(1.86, 14.36, .13), .06)], 4),   # trunnion ends
             ('l', D(1.84, 14.02, .165), eye, up, .12, .05, .05)], GEAR_GREY)                            # lug for the jack
         top, low = D(1.767, 13.29, .157), S(1.62, 12.47, .15)
         side_, reach = q @ Vector((k, 0, 0)), .46                # scissors: two links of one length, knee outboard when folded
@@ -1431,9 +1431,9 @@ def gear():
         pins = top, knee(low), low
         links = [rods(f'MainLinkUp{n}', [('l', pins[0], pins[1], up, .19, .12, .035)], GEAR_GREY), rods(f'MainLinkLow{n}', [('l', pins[1], pins[2], up, .12, .19, .035)], GEAR_GREY)]
         foot = rods(f'MainFoot{n}', [
-            ('t', [(S(1.565, 12.47, .15), .09), (S(1.548, 12.35, .148), .09)], 8),                       # foot
-            ('t', [(S(1.557, 12.434, .15), .055), (axle, .055)], 6)], GEAR_GREY)
-        piston = rods(f'MainPiston{n}', [('t', [(S(1.67, 13.03, .156), .075), (S(1.562, 12.45, .15), .075)], 8)], CHROME)
+            ('t', [(S(1.565, 12.47, .15), .09), (S(1.548, 12.35, .148), .09)], 6),                       # foot
+            ('t', [(S(1.557, 12.434, .15), .055), (axle, .055)], 4)], GEAR_GREY)
+        piston = rods(f'MainPiston{n}', [('t', [(S(1.67, 13.03, .156), .075), (S(1.562, 12.45, .15), .075)], 6)], CHROME)
         lpj.gear_part(leg, piv, keys)
         slide = (tyre, hub, piston, foot)
         sc, poses = bpy.context.scene, []                        # (frame, turn, how far stretched)
@@ -1462,12 +1462,77 @@ def gear():
         cylinder('Main', leg, foot_, eye, .88, .86, .04, .02)
 
 
+# The hook, after Su-33WT's (hook_398): a fork on the hinge, a flat box arm in bands, a collar with the up-lock
+# bracket, a sleeve, and the shoe with its horseshoe claw. Authored about the hinge: t = along the arm,
+# u = towards the claw (hangs below the arm), x = sideways.
+HOOK_HINGE, HOOK_STOWED, HOOK_TIP = (19.25, -.02), (21.49, -.06), (20.72, -1.72)      # s, z
+HOOK_BLACK, HOOK_WHITE = '#1c1c1c', '#efefef'
+
+
+def hook_mesh(length):
+    """(vertices as (x, u, t), [(face, colour)]) of the arm, each part a closed solid."""
+    V, F = [], []
+
+    def loft(rings, cols):                                       # rings of equal length, capped
+        base = len(V)
+        n = len(rings[0])
+        for r in rings:
+            V.extend(r)
+        for i in range(len(rings) - 1):
+            for k in range(n):
+                a, b = base + n * i + k, base + n * i + (k + 1) % n
+                F.append(((a, b, b + n, a + n), cols[i]))
+        F.append((tuple(range(base + n - 1, base - 1, -1)), cols[0]))
+        F.append((tuple(range(len(V) - n, len(V))), cols[-1]))
+
+    def octagon(t, a, b, c=.022):
+        return [(x, u, t) for x, u in ((a, c - b), (a, b - c), (a - c, b), (c - a, b), (-a, b - c), (-a, c - b), (c - a, -b), (a - c, -b))]
+
+    def rect(t, w, u0, u1):
+        return [(-w, u0, t), (w, u0, t), (w, u1, t), (-w, u1, t)]
+
+    z = lambda t: t * length / 2.247
+    bands = [(z(.55 + .235 * i), HOOK_BLACK if i % 2 else HOOK_WHITE) for i in range(6)]
+    arm = [(z(.12), .066, .108, HOOK_BLACK), (z(.22), .066, .108, HOOK_BLACK)]
+    arm += [(t, .068, .072, c) for t, c in bands]
+    arm += [(z(1.96), .068, .072, HOOK_BLACK), (z(1.965), .072, .079, HOOK_BLACK), (z(2.09), .072, .079, HOOK_BLACK),
+            (z(2.15), .063, .063, HOOK_BLACK)]
+    loft([octagon(t, a, b) for t, a, b, _ in arm], [c for *_, c in arm])
+    loft([octagon(z(2.14), .068, .063), octagon(length, .068, .063)], [HOOK_BLACK])      # shoe housing
+    claw = ((2.108, .045, .126, .137), (2.14, .080, .092, .143), (2.18, .097, .045, .138), (2.215, .098, .045, .118), (2.247, .090, .045, .094))
+    loft([rect(z(t), w, lo, hi) for t, w, lo, hi in claw], [HOOK_BLACK] * len(claw))
+    for k in (1, -1):                                            # the fork's two cheeks, either side of the joint
+        rings = [[(x, k * u, t) for x, u in ((-w, .058), (w, .058), (w, .11), (-w, .11))] for t, w in ((-.045, .028), (-.015, .048), (.14, .06))]
+        loft(rings, [HOOK_BLACK] * 3)
+    pin_ = lambda u: [(.028 * math.cos(math.pi / 3 * i), u, .028 * math.sin(math.pi / 3 * i)) for i in range(6)]
+    loft([pin_(-.124), pin_(.124)], [HOOK_BLACK])                # the swivel pin through both cheeks
+    plate = lambda x, u, t0, t1: [(x, u - .012, t0), (x, u - .012, t1), (x, u + .012, t1), (x, u + .012, t0)]
+    loft([plate(.06, -.04, z(1.20), z(1.36)), plate(.165, -.1, z(1.262), z(1.312))], [HOOK_BLACK])  # up-lock bracket
+    return V, F
+
+
 def hook():
     from lpa.tailhook import build_tailhook
     P = lambda s, z: [0.0, z, -Y(s)]
-    e = build_tailhook({'tailhook': {'hinge': P(19.25, -.02), 'stowed_tip': P(21.49, -.06), 'tip': P(20.72, -1.72),
-                                     'radius': .055, 'fork': .5, 'fork_width': .3}}, ID)
+    e = build_tailhook({'tailhook': {'hinge': P(*HOOK_HINGE), 'stowed_tip': P(*HOOK_STOWED), 'tip': P(*HOOK_TIP)}}, ID)
     bpy.context.scene['lpa_tailhook'] = json.dumps(e)
+    V, F = hook_mesh((Vector(e['tip']) - Vector(e['hinge'])).length)
+    ob = bpy.data.collections['Hook'].objects['Tailhook']
+    me = ob.data
+    cols = [m.name for m in me.materials]
+    bm = bmesh.new()
+    vs = [bm.verts.new((x, -t, u)) for x, u, t in V]             # body (x, u, t) in Blender's axes
+    for f, c in F:
+        bm.faces.new([vs[i] for i in f]).material_index = cols.index(c)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    for p in me.polygons:
+        p.use_smooth = False
+    # the lug the hinge hangs from, under the belly
+    s, z = HOOK_HINGE
+    ring = lambda x: [Vector((x, Y(s + ds), z + dz)) for ds, dz in ((-.085, .105), (-.075, .0), (-.04, -.045), (.04, -.045), (.075, .0), (.085, .105))]
+    pin(lpj.loft('HookMount', [ring(-.052), ring(.052)], GREY, 'Body', smooth_deg=SMOOTH))
 
 
 def build():

@@ -85,6 +85,8 @@ export interface Fm2GearConfig {
     rollFriction: number;
     brakeFriction: number;
     sideFriction: number;
+    /** Legs fitted to drawn wheels keep each wheel's own height (a nose leg drawn shorter); all one height without it. */
+    drawnHeights?: boolean;
     /** Max oleo compression before hard stop (m). Defaults to 0.35 in the FM. */
     maxStrokeM?: number;
     /**
@@ -115,9 +117,11 @@ export function legSprings(gear: Fm2GearConfig, massKg: number): { stiffness: nu
 /**
  * The default aircraft on legs of its own: its origin stands `restHeightM` above
  * a flat runway on unloaded struts, which sink `sagM` under its weight and
- * `strokeM` at most.
+ * `strokeM` at most. `drawnHeights`: see {@link Fm2GearConfig}; `restHeightM` is then the main legs'.
  */
-export function configOnLegs(restHeightM: number, sagM?: number, strokeM?: number): Fm2AircraftConfig {
+export function configOnLegs(
+    restHeightM: number, sagM?: number, strokeM?: number, drawnHeights?: boolean,
+): Fm2AircraftConfig {
     const gear = defaultFm2Config.gear;
     return {
         ...defaultFm2Config,
@@ -126,6 +130,7 @@ export function configOnLegs(restHeightM: number, sagM?: number, strokeM?: numbe
             points: gear.points.map(([x, , z]): [number, number, number] => [x, -restHeightM, z]),
             ...(sagM ? { sagM } : {}),
             ...(strokeM ? { maxStrokeM: strokeM } : {}),
+            ...(drawnHeights ? { drawnHeights } : {}),
         },
     };
 }
@@ -133,6 +138,20 @@ export function configOnLegs(restHeightM: number, sagM?: number, strokeM?: numbe
 /** Body-frame altitude (m) when level on a flat runway: -min(gear Y). */
 export function fm2GroundRestHeight(config: Fm2AircraftConfig): number {
     return -Math.min(...config.gear.points.map(p => p[1]));
+}
+
+/**
+ * How the aircraft stands on flat ground on unloaded struts: its origin's height
+ * and its pitch (rad, nose up). Level unless the nose and main legs differ.
+ */
+export function gearStance(points: ReadonlyArray<ArrayLike<number>>): { height: number; pitch: number } {
+    const front = points.reduce((a, p) => (p[2] > a[2] ? p : a));
+    const aftZ = Math.min(...points.map(p => p[2]));
+    const aft = points.filter(p => p[2] === aftZ);
+    const aftY = aft.reduce((a, p) => a + p[1], 0) / aft.length;
+    const slope = front[2] > aftZ ? (front[1] - aftY) / (front[2] - aftZ) : 0;
+    const pitch = slope ? -Math.atan(slope) : 0;
+    return { height: -(aftY - slope * aftZ) * Math.cos(pitch), pitch };
 }
 
 /**

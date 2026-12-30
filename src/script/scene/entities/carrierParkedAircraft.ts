@@ -12,11 +12,11 @@ import { perCarrier } from '../../state/activeCarrier';
 import * as THREE from 'three';
 import { Palette } from '../../config/palettes/palette';
 import { PLANE_DISTANCE_TO_GROUND } from '../../defs';
-import { defaultFm2Config, fm2GroundRestHeight } from '../../physics/fm2/fm2AircraftConfig';
+import { defaultFm2Config, fm2GroundRestHeight, gearStance } from '../../physics/fm2/fm2AircraftConfig';
 import { fitGearPoints, fittedGearPoints } from '../../physics/fm2/gearFit';
 import { LODHelper, getLodLevel } from '../../render/helpers';
 import { CanvasPainter } from '../../render/screen/canvasPainter';
-import { UP } from '../../utils/math';
+import { RIGHT, UP } from '../../utils/math';
 import { Entity } from '../entity';
 import { Model, ModelManager } from '../models/models';
 import { bodyBounds } from '../models/modelBounds';
@@ -245,7 +245,10 @@ const ONE = new THREE.Vector3(1, 1, 1);
  */
 export class StaticAircraft {
     /** Height of the origin above the ground when standing on its wheels (m). */
-    readonly rest: number;
+    rest: number;
+    /** Nose up (rad) on those wheels: only a type whose legs differ in height stands off the level. */
+    private pitch = 0;
+    private readonly tilted = new THREE.Quaternion();
     /** 0 spread .. 1 folded; eased as the wing fold is in flight. */
     fold = 1;
     /** Where its wheels stand, body frame (fitted to the drawn gear once that is in). */
@@ -276,6 +279,7 @@ export class StaticAircraft {
     constructor(private readonly models: ModelManager, readonly def: FlyableAircraftDef, gearDown = true) {
         this.rest = def.flight ? fm2GroundRestHeight(def.flight) : PLANE_DISTANCE_TO_GROUND;
         this.wheels = fittedGearPoints(def.id) ?? (def.flight ?? defaultFm2Config).gear.points;
+        this.standOnWheels();
         this.body = new LODHelper(models.getModel(def.body, (_, model) => { this.bodyBox = bodyBounds(model); }));
         this.surfaces = def.surfaces.map(s => ({
             model: new LODHelper(models.getModel(s.model)),
@@ -304,6 +308,7 @@ export class StaticAircraft {
                     const fitted = triangles ? fitGearPoints(triangles, (def.flight ?? defaultFm2Config).gear) : undefined;
                     if (fitted) this.wheels = fitted;
                 }
+                this.standOnWheels();
                 this.gearFitted = true;
             });
         }
@@ -315,6 +320,13 @@ export class StaticAircraft {
             this.shadowSpread = new LODHelper(model, 5);
             this.shadowFolded = new LODHelper(foldShadowModel(model, folds), 5);
         });
+    }
+
+    private standOnWheels(): void {
+        if (!this.def.flight?.gear.drawnHeights) return;
+        const stance = gearStance(this.wheels);
+        this.rest = stance.height;
+        this.pitch = stance.pitch;
     }
 
     /** Draw it with its origin at `position`; the shadow lies at `shadowPosition` (undefined: none). */
@@ -329,6 +341,11 @@ export class StaticAircraft {
                 shadowPosition, quaternion, ONE,
                 targetWidth, camera, palette,
                 SceneLayers.EntityFX, SceneLayers.EntityFX, lists);
+        }
+
+        // The shadow lies flat; the aircraft leans as its legs hold it.
+        if (this.pitch) {
+            quaternion = this.tilted.setFromAxisAngle(RIGHT, -this.pitch).premultiply(quaternion);
         }
 
         const lodCount = this.body.model.lod.length;

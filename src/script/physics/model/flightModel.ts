@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { UP } from '../../utils/math';
+import { RIGHT, UP } from '../../utils/math';
 import { Fm2AircraftConfig } from '../fm2/fm2AircraftConfig';
 import { FcsPitchLimiter } from '../fm2/fcs';
 import { FrameShift } from '../../terrain/geodesy';
@@ -11,6 +11,8 @@ const EMPTY_GEAR_COMPRESSION: ReadonlyArray<number> = Object.freeze([]);
 const EMPTY_GEAR_POINTS: ReadonlyArray<ArrayLike<number>> = Object.freeze([]);
 /** A leg this close to the centreline is the nose (or tail) leg (m). */
 const CENTRE_LEG_M = 0.5;
+const _stance = new THREE.Vector3();
+const _tilt = new THREE.Quaternion();
 
 /** How far each leg's shock strut is pressed together (m). */
 export interface StrutCompression { strutNose: number; strutLeft: number; strutRight: number }
@@ -566,6 +568,13 @@ export abstract class FlightModel {
      */
     settleOnStruts(): void {
         // Only models with sprung legs settle.
+    }
+
+    /** Pitch a standing aircraft to `pitch` (rad, nose up), as legs of different heights hold it. */
+    protected standAtPitch(pitch: number): void {
+        const q = this.obj.quaternion;
+        const up = _stance.set(0, 0, 1).applyQuaternion(q).y;
+        q.multiply(_tilt.setFromAxisAngle(RIGHT, Math.asin(Math.max(-1, Math.min(1, up))) - pitch));
     }
 
     /** Mean oleo compression across contact points (m). */

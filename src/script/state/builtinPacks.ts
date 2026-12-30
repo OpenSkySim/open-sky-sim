@@ -16,6 +16,8 @@ export const BUILTIN_PACKS: readonly PackEntry[] = [
     { id: 'lp_su33', packUrl: 'assets/packs/lp_su33.aircraft.pack' },
     // blender/lowpoly_aircraft/examples/su33_v4/build_su33_v4.py (lowpoly-jet skill)
     { id: 'su33_v4', packUrl: 'assets/packs/su33_v4.aircraft.pack' },
+    // blender/lowpoly_aircraft/examples/su27kub/build_su27kub.py (lowpoly-jet skill)
+    { id: 'su27kub', packUrl: 'assets/packs/su27kub.aircraft.pack' },
     // baked from the Global Skies Collection Su-25 mod by tools/mods/build_su25t.sh
     { id: 'su25t', packUrl: 'assets/packs/su25t.aircraft.pack' },
     { id: 'su25utg', packUrl: 'assets/packs/su25utg.aircraft.pack' },
