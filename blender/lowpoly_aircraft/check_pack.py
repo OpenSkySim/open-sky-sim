@@ -4,7 +4,8 @@
 
 Mirrors the rules in src/script/scene/models/models.ts, render/helpers.ts and
 state/aircraftRegistry.ts: every file the manifest names is in the zip; glTF
-scenes are named by LOD digit; materials are a PaletteCategory or '#rrggbb';
+scenes are named by LOD digit; materials are a PaletteCategory or '#rrggbb'
+(with '_1s' or '_2s' for faces seen from one or both sides);
 a gear clip is named '<node>Action' and its node is a top-level, single-
 primitive mesh; surface models sit about their pivot. Exits 1 on a problem.
 """
@@ -14,7 +15,7 @@ import struct
 import sys
 import zipfile
 
-PALETTE_HINT = re.compile(r'^(#[0-9a-fA-F]{6}|[A-Z][A-Z0-9_]+)$')
+PALETTE_HINT = re.compile(r'^(#[0-9a-fA-F]{6}(_[12]s)?|[A-Z][A-Z0-9_]+)$')
 CONTROLS = {'pitch', 'roll', 'yaw', 'flaps', 'slats', 'airbrake', 'louvres', 'sweep', 'fold', 'doors',
             'flaperonLeft', 'flaperonRight', 'stabilatorLeft', 'stabilatorRight',
             'nozzleLeft', 'nozzleRight', 'spin'}

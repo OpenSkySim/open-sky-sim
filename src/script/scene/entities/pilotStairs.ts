@@ -102,6 +102,29 @@ const SLOPE_REACH = 0.5;
 const STAIR_RIDE_IN_PER_S = 3;
 /** How much of the way from the stair's slope to the feet's treads the body rides (0 the slope, 1 the treads). */
 const FEET_RIDE = 0.5;
+/**
+ * Walking, the steps are planned from this far short of a riser until this far past it (m), looked for
+ * at spots this far apart: the foot is lifted onto the first tread, not walked into it.
+ */
+const STEP_AHEAD_M = 1.05;
+const STEP_BEHIND_M = 0.45;
+const STEP_SCAN_M = 0.15;
+/** The floor is followed ahead in steps no longer than this (m): less than a ladder's tread. */
+const FOLLOW_STEP_M = 0.1;
+/** Slower than this (m/s) the walker is stopping: a foot still in the air comes down under the body. */
+const STOPPING_MPS = 0.15;
+/** A swing takes no less than this (s), however late the foot was lifted. */
+const SWING_MIN_S = 0.3;
+/** ... and stopping, an unfinished swing ends within this (s) at the latest. */
+const STOP_SWING_S = 0.35;
+/** On a stair the heel is drawn up behind this share as high as on the flat. */
+const STAIR_HEEL_LIFT = 0.5;
+/** A sole put down near an edge keeps heel and toe this far off it (m). */
+const EDGE_CLEAR_M = 0.02;
+/** A foot whose target jumps (its step newly planned, or let go) goes over to it on a spring of this rate (per second). */
+const FOOT_CATCH_UP_PER_S = 16;
+/** How fast the climb's rate follows the footfalls' slope (per second). */
+const CLIMB_EASE_PER_S = 10;
 /** The upper body leans into a stair (rad): forward going up, a little back going down; eased (per second). */
 const LEAN_UP_RAD = THREE.MathUtils.degToRad(8);
 const LEAN_DOWN_RAD = THREE.MathUtils.degToRad(-2);
@@ -275,6 +298,10 @@ interface FootStep {
     planStride: number;
     /** How long this swing has gone on, and the last one took (s). */
     swingS: number;
+    /** How far through the swing it is (0..1). */
+    s: number;
+    /** The walker stopped in mid-swing: it was planned again, to come down under the body. */
+    stopped: boolean;
     lastSwingS: number;
 }
 
@@ -295,12 +322,24 @@ export class PilotFootPlacer {
     private restAnkleY = Infinity;
     /** Going down the stair (along the heading), as last seen. */
     private down = false;
+    /** Steps are being planned: on a stair, or a riser is close by. */
+    private planning = false;
+    /** The body's climb (m/s), eased. */
+    private climb = 0;
+    /** Each foot as last placed (world x, height with its lift, z), how fast it went, and how far it is off its target yet, closing. */
+    private readonly lastFoot = [0, 1].map(() => new THREE.Vector3(NaN, NaN, NaN));
+    private readonly reachedAt = [0, 1].map(() => new THREE.Vector3(NaN, NaN, NaN));
+    private readonly footV = [0, 1].map(() => new THREE.Vector3());
+    private readonly offset = [0, 1].map(() => new THREE.Vector3());
+    private readonly offsetV = [0, 1].map(() => new THREE.Vector3());
     private readonly steps: FootStep[] = [0, 1].map(() => ({
-        mode: StepMode.None, x: 0, z: 0, y: 0, fromX: 0, fromZ: 0, fromY: 0, arc: 0, liftZ: 0, liftX: 0, liftW: 0, planStride: 0, swingS: 0, lastSwingS: 0,
+        mode: StepMode.None, x: 0, z: 0, y: 0, fromX: 0, fromZ: 0, fromY: 0, arc: 0, liftZ: 0, liftX: 0, liftW: 0, planStride: 0, swingS: 0, s: 0, stopped: false, lastSwingS: 0,
     }));
     /** Each clip ankle's last distance ahead of its hip, and the furthest seen (model frame, m): its swing's end. */
     private readonly lastZ = [NaN, NaN];
     private readonly reachZ = [-Infinity, -Infinity];
+    /** Whether each clip foot was swinging last frame. */
+    private readonly swung = [false, false];
     /** This frame's target for each ankle: model x, z, and its floor (world y) and lift over it. */
     private readonly spotX = [0, 0];
     private readonly spotZ = [0, 0];
@@ -376,7 +415,11 @@ export class PilotFootPlacer {
             this.down = before < after;
             break;
         }
-        const stair = share > 0;
+        const speed = Math.abs(along);
+        if (share > 0) this.planning = true;
+        else if (along > STOPPING_MPS || !this.planning) this.planning = along > STOPPING_MPS && this.riserNear(position, sin, cos, footGround);
+        const stair = this.planning;
+        const heelLift = 1 + (STAIR_HEEL_LIFT - 1) * share;
         const down = stair && this.down;
         if (!stair) this.measured = false;
         else if (!this.measured) this.measure(position, sin, cos, footGround);
@@ -390,7 +433,7 @@ export class PilotFootPlacer {
             feet++;
             this.restAnkleY = Math.min(this.restAnkleY, ankle.y);
             const rz = ankle.z - hip.z;
-            const clipLift = Math.max(0, ankle.y - this.restAnkleY);
+            const clipLift = Math.max(0, ankle.y - this.restAnkleY) * heelLift;
             // Swinging: the clip's ankle going forward (its heel peels up through the stance before).
             const swinging = Number.isFinite(this.lastZ[i]) && rz > this.lastZ[i] + 1e-5;
             this.lastZ[i] = rz;
@@ -398,16 +441,29 @@ export class PilotFootPlacer {
             // Where the clip has the ankle, the stride shortened on a stair.
             const cx = ankle.x, cz = hip.z + rz * scale;
             const step = this.steps[i];
-            if (!stair) {
+            const was = step.mode;
+            const wasSwinging = this.swung[i];
+            this.swung[i] = swinging;
+            if (wasSwinging && !swinging && was === StepMode.Swing) step.lastSwingS = step.swingS;
+            // Off the stair the clip has the foot; one in mid-swing as the planning begins it still puts down.
+            if (!stair || (was === StepMode.None && swinging && wasSwinging)) {
                 step.mode = StepMode.None;
                 this.spotX[i] = cx;
                 this.spotZ[i] = cz;
                 this.floorY[i] = this.floorAt(position, sin, cos, cx, cz + FOOT_SOLE_M, position.y, footGround);
                 this.lift[i] = clipLift;
+                this.settle(i, delta, was !== StepMode.None, position, sin, cos);
                 continue;
             }
             const wx = position.x + cx * cos + cz * sin, wz = position.z - cx * sin + cz * cos;
-            if (swinging) {
+            const stopping = speed < STOPPING_MPS;
+            // Over a long frame a foot can have come down and lifted again unseen: its next step begins.
+            if (swinging && step.mode === StepMode.Swing && step.s >= 1 && (wx - step.x) * sin + (wz - step.z) * cos > PIN_SLIP_M) {
+                step.mode = StepMode.Planted;
+            }
+            // The clip's foot down (or the walker stopped) in mid-swing: this one is still brought down, not dropped where it was going.
+            const finishing = !swinging && step.mode === StepMode.Swing && step.s < 1;
+            if ((swinging && !(stopping && step.mode === StepMode.Planted && Math.hypot(step.x - wx, step.z - wz) < PIN_SLIP_M / 2)) || finishing) {
                 if (step.mode !== StepMode.Swing) this.liftOff(step, i, position, sin, cos, wx, wz, cx, rz, footGround);
                 // How far through the swing: by the time the last one took, evenly, and by the clip's
                 // own swing (eased, and sure to end it when the foot comes down), whichever is further.
@@ -416,11 +472,17 @@ export class PilotFootPlacer {
                 // Evenly by the time the last swing took (the clip's foot speeds up late in its swing, and
                 // would bring it down with a thump), kept up with the clip's own swing, which ends it.
                 const timeS = step.lastSwingS > 0 ? Math.min(1, step.swingS / step.lastSwingS) : byClip;
-                const s = Math.min(1, softMax(byClip - SWING_SLACK, timeS, SWING_ROUND));
+                const s = stopping ? Math.min(1, step.s + delta / STOP_SWING_S)
+                    : Math.max(step.s, Math.min(1, step.s + delta / SWING_MIN_S, finishing ? 1 : softMax(byClip - SWING_SLACK, timeS, SWING_ROUND)));
+                step.s = s;
                 // The footfall is planned for the stride, which settles as a stair begins: planned again
                 // for it while the foot has hardly gone.
-                if (step.mode !== StepMode.Swing || (s < REPLAN_S && Math.abs(stride - step.planStride) > REPLAN_STRIDE_M)) {
-                    this.plan(step, i, position, sin, cos, cx, stride, footGround);
+                const cutShort = stopping && !step.stopped;
+                step.stopped = stopping;
+                const replan = step.mode === StepMode.Swing
+                    && (cutShort || (s < REPLAN_S && !stopping && Math.abs(stride - step.planStride) > REPLAN_STRIDE_M));
+                if (step.mode !== StepMode.Swing || replan) {
+                    this.plan(step, i, position, sin, cos, cx, stride, footGround, stopping ? cz : NaN);
                 }
                 step.mode = StepMode.Swing;
                 const e = carryShare(s, step.y - step.fromY);
@@ -431,10 +493,11 @@ export class PilotFootPlacer {
                 // The clip's own lift (its heel up at either end of the swing) gives way to the arc in the middle.
                 const arcS = arcShare(s);
                 this.lift[i] = clipLift * (1 - arcS) + step.arc * arcS;
+                this.settle(i, delta, was !== StepMode.Swing || replan, position, sin, cos);
                 continue;
             }
-            if (step.mode === StepMode.Swing) step.lastSwingS = step.swingS;
-            if (step.mode === StepMode.None || Math.hypot(step.x - wx, step.z - wz) > PIN_SLIP_M) {
+            const slipped = Math.hypot(step.x - wx, step.z - wz) > PIN_SLIP_M;
+            if (step.mode === StepMode.None || slipped) {
                 // Put down where the clip has it: the first step on the stair, or slipped.
                 step.x = wx;
                 step.z = wz;
@@ -445,10 +508,11 @@ export class PilotFootPlacer {
             this.floorY[i] = step.y;
             this.bodyFloorY[i] = step.y;
             this.lift[i] = clipLift;
+            this.settle(i, delta, was === StepMode.None || slipped, position, sin, cos);
         }
         // The body rides the feet's treads on a stair; elsewhere the floor under it, smoothed over a tread.
         // Off a stair (and onto one, until both feet are planned) the floor under the body, smoothed over a tread.
-        let ride = 0;
+        let ride = 0, climbTo = 0;
         for (let k = 0; k < BODY_SAMPLES; k++) {
             ride += this.floorAt(position, sin, cos, 0, BODY_TREAD_M * ((k + 0.5) / BODY_SAMPLES - 0.5), position.y, footGround);
         }
@@ -468,20 +532,27 @@ export class PilotFootPlacer {
             const span = bAlong - aAlong;
             const t = Math.abs(span) >= SLOPE_SPAN_TREADS * this.tread ? -aAlong / span : NaN;
             let slope: number;
-            if (t >= -SLOPE_REACH && t <= 1 + SLOPE_REACH) {
+            let grade = (down ? -1 : 1) * this.riser / Math.max(this.tread, TREAD_MIN_M);
+            if (Math.abs(b.y - a.y) < RISER_MIN_M) {
+                // Both on one floor: the stair's foot or head, or a landing.
+                slope = a.y;
+                grade = 0;
+            } else if (t >= -SLOPE_REACH && t <= 1 + SLOPE_REACH) {
                 slope = a.y + (b.y - a.y) * t;
+                grade = (b.y - a.y) / span;
             } else {
-                const grade = (down ? -1 : 1) * this.riser / Math.max(this.tread, TREAD_MIN_M);
                 slope = (a.y - grade * aAlong + b.y - grade * bAlong) / 2;
             }
             const feetRide = (this.bodyFloorY[0] + this.bodyFloorY[1]) / 2;
-            const stairRide = slope + (feetRide - slope) * FEET_RIDE + (down ? RIDE_DOWN_RISERS : RIDE_UP_RISERS) * this.riser * share;
+            const stairRide = slope + (feetRide - slope) * FEET_RIDE
+                + (grade === 0 ? 0 : (down ? RIDE_DOWN_RISERS : RIDE_UP_RISERS) * this.riser * share);
             ride += (stairRide - ride) * smooth(this.stairRideW);
+            climbTo = grade * along;
         }
         if (this.stairRideW > 0 && delta > 0) {
-            // The climb's own rate (the stair's slope, as measured, at the walker's speed) and the
+            // The climb's own rate (the slope from footfall to footfall, at the walker's speed) and the
             // spring on what is left over.
-            const climb = (down ? -1 : 1) * this.riser / Math.max(this.tread, TREAD_MIN_M) * along * share;
+            const climb = this.climb += (climbTo - this.climb) * (1 - Math.exp(-CLIMB_EASE_PER_S * delta));
             // Solved over the frame, not stepped: stepped, it blows up in a long frame (below 6 fps).
             const w = BODY_SPRING_PER_S;
             const off = this.bodyY - (ride - climb * delta);
@@ -490,6 +561,7 @@ export class PilotFootPlacer {
             this.bodyY = ride + (off + drift * delta) * left;
             this.bodyV = climb + (drift - w * (off + drift * delta)) * left;
         } else {
+            this.climb = 0;
             const y0 = this.bodyY;
             this.bodyY += (ride - this.bodyY) * (1 - Math.exp(-BODY_EASE_PER_S * delta));
             this.bodyV = delta > 0 ? (this.bodyY - y0) / delta : 0;
@@ -498,16 +570,28 @@ export class PilotFootPlacer {
             const hip = legs[i].thigh[0]?.position;
             if (!hip) continue;
             const rise = this.floorY[i] - this.bodyY;
-            if (!stair && Math.abs(rise) < 1e-3 && scale > 0.999) continue;
+            if (!stair && Math.abs(rise) < 1e-3 && scale > 0.999 && this.offset[i].lengthSq() < 1e-8) continue;
             this.bendLeg(legs[i], this.spotX[i], this.restAnkleY + rise + this.lift[i], this.spotZ[i], scale);
+            this.reached(i, delta, legs[i].foot[0], position, sin, cos);
         }
         return this.bodyY;
     }
 
+    /** Where the leg could bring foot `i`: short of its target, a straight leg drew it along, and it goes on from there. */
+    private reached(i: number, delta: number, ankle: THREE.Object3D | undefined, position: THREE.Vector3, sin: number, cos: number): void {
+        const last = this.lastFoot[i];
+        if (!ankle || !(delta > 0) || !Number.isFinite(last.x)) return;
+        const p = ankle.position;
+        _a.set(position.x + p.x * cos + p.z * sin, this.bodyY + p.y - this.restAnkleY, position.z - p.x * sin + p.z * cos);
+        const was = this.reachedAt[i];
+        if (Number.isFinite(was.x)) this.footV[i].subVectors(_a, was).multiplyScalar(1 / delta);
+        was.copy(_a);
+        last.copy(_a);
+    }
+
     /**
-     * The tread under the walker and the riser at its edge, as a ship's ladder is stepped onto: they
-     * are far from a stair's, and a stride planned for those would miss its treads. An ordinary
-     * stair (no steeper than 45 degrees) is learnt as it is climbed.
+     * The tread under the walker and the riser at its edge, as a stair is stepped onto: a stride
+     * planned for another's (a ship's ladder is far from an ordinary stair) would miss its treads.
      */
     private measure(position: THREE.Vector3, sin: number, cos: number, footGround: FootGround): void {
         this.foundTread = NaN;
@@ -519,7 +603,6 @@ export class PilotFootPlacer {
         const back = Math.abs(this.floorAt(position, sin, cos, 0, z - tread, h, footGround) - h);
         if (Math.abs(rise - back) > RISER_MIN_M || rise < RISER_MIN_M || rise > RISER_MAX_M) return;
         this.measured = true;
-        if (rise <= tread) return;
         this.tread = tread;
         this.riser = rise;
         this.strideTrim = 0;
@@ -534,19 +617,67 @@ export class PilotFootPlacer {
             step.fromY = this.floorAt(position, sin, cos, cx, (wx - position.x) * sin + (wz - position.z) * cos + FOOT_SOLE_M,
                 position.y, footGround);
         } else {
-            step.fromX = step.x;
-            step.fromZ = step.z;
+            // From where the leg has drawn it to, if it could not stay.
+            const at = this.reachedAt[i];
+            const drawn = Number.isFinite(at.x) && Math.hypot(at.x - step.x, at.z - step.z) < PIN_SLIP_M;
+            step.fromX = drawn ? at.x : step.x;
+            step.fromZ = drawn ? at.z : step.z;
             step.fromY = step.y;
         }
         step.liftZ = rz;
         step.liftX = wx;
         step.liftW = wz;
         step.swingS = 0;
+        step.s = 0;
+        step.stopped = false;
     }
 
-    /** Foot `i`'s footfall planned, for gait `stride` (m), and the arc over the nosings on the way. */
+    /** Whether the floor steps up or down close by, along the heading. */
+    private riserNear(position: THREE.Vector3, sin: number, cos: number, footGround: FootGround): boolean {
+        let last = NaN;
+        for (let d = -STEP_BEHIND_M; d <= STEP_AHEAD_M + 1e-6; d += STEP_SCAN_M) {
+            const h = this.floorAt(position, sin, cos, 0, d, position.y, footGround);
+            if (Math.abs(h - last) > RISER_MIN_M) return true;
+            last = h;
+        }
+        return false;
+    }
+
+    /**
+     * Foot `i`'s target (spotX, spotZ, floorY, lift) reached without a jump: where it was put
+     * somewhere new (`jumped`), the foot goes over to it from where it was, at the speed it had.
+     */
+    private settle(i: number, delta: number, jumped: boolean, position: THREE.Vector3, sin: number, cos: number): void {
+        const last = this.lastFoot[i], v = this.footV[i], off = this.offset[i], offV = this.offsetV[i];
+        const x = position.x + this.spotX[i] * cos + this.spotZ[i] * sin, z = position.z - this.spotX[i] * sin + this.spotZ[i] * cos;
+        const y = this.floorY[i] + this.lift[i];
+        if (!(delta > 0) || !Number.isFinite(last.x) || Math.hypot(last.x - x, last.y - y, last.z - z) > BODY_JUMP_M) {
+            off.set(0, 0, 0);
+            offV.set(0, 0, 0);
+            v.set(0, 0, 0);
+            last.set(x, y, z);
+            return;
+        }
+        if (jumped) {
+            off.set(last.x - x, last.y - y, last.z - z).addScaledVector(v, delta);
+            offV.copy(v);
+        } else if (off.lengthSq() > 1e-10 || offV.lengthSq() > 1e-8) {
+            const w = FOOT_CATCH_UP_PER_S, left = Math.exp(-w * delta);
+            _a.copy(offV).addScaledVector(off, w);
+            off.addScaledVector(_a, delta).multiplyScalar(left);
+            offV.addScaledVector(_a, -w * delta).multiplyScalar(left);
+        }
+        _b.set(x, y, z).add(off);
+        v.subVectors(_b, last).multiplyScalar(1 / delta);
+        last.copy(_b);
+        this.toModel(position, sin, cos, _b.x, _b.z, i);
+        this.lift[i] += off.y;
+    }
+
+    /** Foot `i`'s footfall planned, for gait `stride` (m), and the arc over the nosings on the way; `under`: stopping, put down about there. */
     private plan(step: FootStep, i: number, position: THREE.Vector3, sin: number, cos: number, cx: number, stride: number,
-        footGround: FootGround): void {
+        footGround: FootGround, under = NaN): void {
+        const stopping = Number.isFinite(under);
         step.planStride = stride;
         this.foundTread = NaN;
         const liftAlong = (step.liftX - position.x) * sin + (step.liftW - position.z) * cos;
@@ -555,17 +686,30 @@ export class PilotFootPlacer {
         // walker's line as the clip has it.
         const fromAlong = (step.fromX - position.x) * sin + (step.fromZ - position.z) * cos;
         const ref = Math.max(position.y, step.fromY);
-        // A tread ahead is looked for about where the stair's slope (as measured) has it: from the
-        // tread the foot left, going down, the one it lands on can be out of reach.
-        const slope = (this.down ? -1 : 1) * this.riser / Math.max(this.tread, TREAD_MIN_M);
-        const aim = (along: number) => position.y + slope * along;
-        let z = this.treadMiddle(position, sin, cos, cx, liftAlong + stride, aim(liftAlong + stride), footGround);
+        // A tread ahead is looked for by following the floor there: from the tread the foot left,
+        // going down, the one it lands on can be out of reach.
+        const aim = (along: number) => this.floorAlong(position, sin, cos, cx, along + FOOT_SOLE_M, footGround);
+        const goal = stopping ? under : liftAlong + stride;
+        let z = this.treadMiddle(position, sin, cos, cx, goal, aim(goal), footGround);
         // ... never on the other foot's tread (nor short of it): a tread a step, in turn.
         const other = this.steps[1 - i];
-        if (other.mode !== StepMode.None) {
+        if (other.mode !== StepMode.None && !stopping) {
             const otherAlong = (other.x - position.x) * sin + (other.z - position.z) * cos;
             if (z - otherAlong < this.tread / 2) {
                 z = this.treadMiddle(position, sin, cos, cx, otherAlong + this.tread, aim(otherAlong + this.tread), footGround);
+            }
+        }
+        // ... nor two risers up or down from it: onto a stair by its first tread.
+        if (other.mode !== StepMode.None && !stopping) {
+            const otherAlong = (other.x - position.x) * sin + (other.z - position.z) * cos + FOOT_SOLE_M;
+            let h = other.y, risers = 0;
+            for (let d = otherAlong + SCAN_STEP_M; d < z + FOOT_SOLE_M; d += SCAN_STEP_M) {
+                const next = this.floorAt(position, sin, cos, cx, d, h, footGround);
+                if (Math.abs(next - h) > RISER_MIN_M && ++risers === 2) {
+                    z = this.treadMiddle(position, sin, cos, cx, d - 2 * SCAN_STEP_M - FOOT_SOLE_M, h, footGround);
+                    break;
+                }
+                h = next;
             }
         }
         step.x = position.x + cx * cos + z * sin;
@@ -573,15 +717,16 @@ export class PilotFootPlacer {
         step.y = this.floorAt(position, sin, cos, cx, z + FOOT_SOLE_M, aim(z), footGround);
         // The stride trimmed to bring the clip's footfalls onto the planned ones over a few steps: a
         // footfall `err` past the clip's wants the next ones err further, each step half a stride.
-        if (step.mode !== StepMode.Swing) {
+        if (step.mode !== StepMode.Swing && Number.isFinite(this.foundTread) && !stopping) {
             const err = z - (liftAlong + stride);
             this.strideTrim = Math.min(TRIM_MAX_M, Math.max(-TRIM_MAX_M, this.strideTrim + 2 * err / TRIM_STEPS));
         }
         // The stair measured as it is climbed, once a step (a tread's depth is found to the scan's
         // step, so it is averaged: the stride it sets would otherwise wobble).
         if (step.mode !== StepMode.Swing) {
-            const rise = Math.abs(step.y - step.fromY);
-            if (rise > RISER_MIN_M && rise / 2 <= RISER_MAX_M) this.riser += (rise / 2 - this.riser) * MEASURE_RATE;
+            const next = z + FOOT_SOLE_M + (Number.isFinite(this.foundTread) ? this.foundTread : NaN);
+            const rise = Number.isFinite(next) ? Math.abs(this.floorAt(position, sin, cos, cx, next, step.y, footGround) - step.y) : 0;
+            if (rise > RISER_MIN_M && rise <= RISER_MAX_M) this.riser += (rise - this.riser) * (this.riser > 0 ? MEASURE_RATE : 1);
             if (Number.isFinite(this.foundTread)) this.tread += (this.foundTread - this.tread) * MEASURE_RATE;
         }
         // The arc: over the line from tread to tread, high enough that heel and toe clear what lies between.
@@ -601,7 +746,7 @@ export class PilotFootPlacer {
 
     /**
      * The middle of the tread at model-frame (`cx`, `z`) (the ankle's along the heading, m), the
-     * ankle put so its sole is there; `z` itself where no tread is found (a ramp, a deck). Learns
+     * ankle put so its sole is there; `z` where no tread is found (a ramp, a deck), clear of an edge. Learns
      * the tread's depth.
      */
     private treadMiddle(position: THREE.Vector3, sin: number, cos: number, cx: number, z: number, ref: number,
@@ -621,7 +766,13 @@ export class PilotFootPlacer {
             if (!Number.isNaN(back) && !Number.isNaN(front)) break;
         }
         const depth = front - back;
-        if (!(depth >= TREAD_MIN_M && depth <= TREAD_MAX_M)) return z;
+        if (!(depth >= TREAD_MIN_M && depth <= TREAD_MAX_M)) {
+            // A floor with an edge by the sole (before the first riser, past the last): clear of it.
+            const toe = SOLE_TOE_M - FOOT_SOLE_M + EDGE_CLEAR_M, heel = SOLE_HEEL_M - FOOT_SOLE_M - EDGE_CLEAR_M;
+            if (front < toe) return z + front - toe;
+            if (back > heel) return z + back - heel;
+            return z;
+        }
         this.foundTread = depth;
         return z + (back + front) / 2;
     }
@@ -631,6 +782,14 @@ export class PilotFootPlacer {
         const dx = x - position.x, dz = z - position.z;
         this.spotX[i] = dx * cos - dz * sin;
         this.spotZ[i] = dx * sin + dz * cos;
+    }
+
+    /** The floor at model-frame (`mx`, `mz`), followed there from under the walker a step at a time. */
+    private floorAlong(position: THREE.Vector3, sin: number, cos: number, mx: number, mz: number, footGround: FootGround): number {
+        const n = Math.max(1, Math.ceil(Math.abs(mz) / FOLLOW_STEP_M));
+        let h = position.y;
+        for (let k = 1; k <= n; k++) h = this.floorAt(position, sin, cos, mx, mz * k / n, h, footGround);
+        return h;
     }
 
     /**

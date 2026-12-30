@@ -68,6 +68,8 @@ export interface ControlSurfaceConfig {
      * turning (a rotodome lowered for parking); it moves by slide * deflection.
      */
     slide?: [number, number, number];
+    /** Not drawn while undeflected: an airbrake whose closed panel is part of the body's skin. */
+    hideAtRest?: boolean;
 }
 
 /** One shock strut of the landing gear, as the model shows it under load (body frame, gear down). */

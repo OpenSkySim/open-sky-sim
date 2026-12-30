@@ -59,7 +59,7 @@ from walker_body import (  # noqa: E402
     ARMPIT, ARM, CROTCH_CENTRE, CROTCH_SIDE, DELTOID, LEG, ROLE_LAYER, SHOULDER, SHOULDER_TOP, TORSO, build_suit,
     triangulate_smooth,
     glove_faces)
-from walker_head import bare_head_faces  # noqa: E402
+from walker_head import HAIR, bare_head_faces  # noqa: E402
 
 FPS = 24
 OUT_BLEND = os.path.join(os.getcwd(), 'blender', 'pilot', 'pilot_walk.blend')
@@ -464,6 +464,61 @@ def triangulate_mirrored(bm):
                 g.normal_flip()
 
 
+def material(name):
+    """The material of that name: a palette category's, or a plain colour's ('#rrggbb'), made on first use."""
+    m = bpy.data.materials.get(name)
+    if m is None:
+        assert name.startswith('#'), name
+        m = bpy.data.materials.new(name)
+        srgb = [int(name[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        m.diffuse_color = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb] + [1.0]
+    return m
+
+
+# Faces meeting at up to this angle are shaded as one curve; sharper edges stay edges.
+SMOOTH_CREASE_COS = math.cos(math.radians(50))
+# How far each corner's normal goes over to its neighbours', and how often: evens out the small facets.
+SMOOTH_EVEN, SMOOTH_ROUNDS = 0.25, 1
+
+
+def smooth_skin(objects, flat):
+    """Shade the bare head smooth: its corners' normals averaged over the faces round them.
+
+    The objects share one frame and are shaded as one surface, so no seam shows between them.
+    Faces of the materials in `flat` (the hair) keep their own normals."""
+    def key(v):
+        return tuple(round(c, 5) + 0.0 for c in v)
+    around, beside = {}, {}
+    for ob in objects:
+        me = ob.data
+        for p in me.polygons:
+            if me.materials[p.material_index].name in flat:
+                continue
+            corners = [me.vertices[i].co for i in p.vertices]
+            for i, v in enumerate(corners):
+                a, b = corners[i - 1] - v, corners[(i + 1) % len(corners)] - v
+                around.setdefault(key(v), []).append((p.normal.copy(), a.angle(b, 0.0)))
+                beside.setdefault(key(v), set()).update((key(corners[i - 1]), key(corners[(i + 1) % len(corners)])))
+
+    def mean(k, n):
+        return sum((m * w for m, w in around[k] if m.dot(n) > SMOOTH_CREASE_COS), n * 1e-6).normalized()
+    for ob in objects:
+        me = ob.data
+        normals = [None] * len(me.loops)
+        for p in me.polygons:
+            p.use_smooth = True
+            for li in p.loop_indices:
+                n = p.normal.copy()
+                if me.materials[p.material_index].name not in flat:
+                    k = key(me.vertices[me.loops[li].vertex_index].co)
+                    n = mean(k, n)
+                    for _ in range(SMOOTH_ROUNDS):
+                        near = sum((mean(o, n) for o in sorted(beside[k])), Vector()) / len(beside[k])
+                        n = n.lerp(near, SMOOTH_EVEN).normalized()
+                normals[li] = n
+        me.normals_split_custom_set(normals)
+
+
 def build_parts(collection, xf, joints):
     """One object per bone, origin at its joint, its mesh at rest; returns parts, pivots and each part's Sit matrix.
 
@@ -521,7 +576,7 @@ def build_parts(collection, xf, joints):
         bm.to_mesh(me)
         bm.free()
         for n in names:
-            me.materials.append(bpy.data.materials[n])
+            me.materials.append(material(n))
         me.validate()
         me.update()
         ob = bpy.data.objects.new(bone, me)
@@ -539,7 +594,7 @@ def build_parts(collection, xf, joints):
         fbm.to_mesh(me)
         fbm.free()
         for n in fnames:
-            me.materials.append(bpy.data.materials[n])
+            me.materials.append(material(n))
         me.validate()
         me.update()
         ob = bpy.data.objects.new(name, me)
@@ -550,6 +605,7 @@ def build_parts(collection, xf, joints):
         pivots[name] = pivots['Head']
         seated_matrix[name] = seated_matrix['Head']
         ob['sit_matrix'] = parts['Head']['sit_matrix']
+    smooth_skin([parts['Head'], parts['Scalp']], {HAIR})
     return parts, pivots, seated_matrix
 
 

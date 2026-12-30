@@ -75,6 +75,8 @@ function addXray(model: Model, material: THREE.Material): THREE.Object3D[] {
             copy.name = `${mesh.name}_xray`;
             // Opaque now: after everything else, so the walls in front are in the depth buffer.
             copy.renderOrder = XRAY_RENDER_ORDER;
+            // Not in a mirror (Renderer.drawMirror).
+            copy.userData.seenThrough = true;
             copy.onBeforeRender = function (this: THREE.Mesh, renderer, scene, camera, geometry, mat, group) {
                 // The suit's geometry is swapped for its skinnable copy after load.
                 this.geometry = mesh.geometry;

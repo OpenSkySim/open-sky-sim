@@ -47,7 +47,13 @@ export class FixedCameraUpdater extends CameraUpdater {
     /** Carry the pose into a re-based frame: same place, same view of it. */
     rebase(shift: FrameShift): void {
         shift.point(this.position);
-        const d = shift.vector(this.direction);
+        this.setLook(this.position, shift.vector(this.direction));
+    }
+
+    /** Stand at `position` looking along the unit vector `d`. */
+    setLook(position: THREE.Vector3, d: THREE.Vector3): void {
+        this.position.copy(position);
+        this.direction.copy(d);
         this.headingDeg = ((Math.atan2(d.x, -d.z) * 180 / Math.PI) + 360) % 360;
         this.pitchDeg = Math.asin(Math.max(-1, Math.min(1, d.y))) * 180 / Math.PI;
     }
@@ -70,6 +76,11 @@ export class FixedCameraUpdater extends CameraUpdater {
     /** Where the camera is, in scene metres. */
     getPosition(out: THREE.Vector3): THREE.Vector3 {
         return out.copy(this.position);
+    }
+
+    /** The unit vector it looks along. */
+    getDirection(out: THREE.Vector3): THREE.Vector3 {
+        return out.copy(this.direction);
     }
 
     /** Degrees clockwise from north. */

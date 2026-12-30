@@ -21,6 +21,21 @@ export const BUILTIN_PACKS: readonly PackEntry[] = [
     // baked from the Global Skies Collection Su-25 mod by tools/mods/build_su25t.sh
     { id: 'su25t', packUrl: 'assets/packs/su25t.aircraft.pack' },
     { id: 'su25utg', packUrl: 'assets/packs/su25utg.aircraft.pack' },
+    // Su-27 Flanker's aircraft, imported by blender/flanker_import (see its README for their origin).
+    { id: 'fl_a50', packUrl: 'assets/packs/fl_a50.aircraft.pack' },
+    { id: 'fl_f15', packUrl: 'assets/packs/fl_f15.aircraft.pack' },
+    { id: 'fl_f16', packUrl: 'assets/packs/fl_f16.aircraft.pack' },
+    { id: 'fl_il76', packUrl: 'assets/packs/fl_il76.aircraft.pack' },
+    { id: 'fl_mig23', packUrl: 'assets/packs/fl_mig23.aircraft.pack' },
+    { id: 'fl_mig27', packUrl: 'assets/packs/fl_mig27.aircraft.pack' },
+    { id: 'fl_mig29', packUrl: 'assets/packs/fl_mig29.aircraft.pack' },
+    { id: 'fl_mig31', packUrl: 'assets/packs/fl_mig31.aircraft.pack' },
+    { id: 'fl_su24', packUrl: 'assets/packs/fl_su24.aircraft.pack' },
+    { id: 'fl_su25', packUrl: 'assets/packs/fl_su25.aircraft.pack' },
+    { id: 'fl_su27', packUrl: 'assets/packs/fl_su27.aircraft.pack' },
+    { id: 'fl_tu142', packUrl: 'assets/packs/fl_tu142.aircraft.pack' },
+    { id: 'fl_tu22', packUrl: 'assets/packs/fl_tu22.aircraft.pack' },
+    { id: 'fl_tu95', packUrl: 'assets/packs/fl_tu95.aircraft.pack' },
 ];
 
 /** The built-in packs plus the modserver's; a pack the server lists replaces the built-in one of that id. */

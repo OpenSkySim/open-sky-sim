@@ -49,8 +49,8 @@ describe('pilotFit', () => {
         assert.ok(Math.abs((box.min.z + box.max.z) / 2 - PILOT_HELMET_CENTER[2]) < 0.02, `centre z ${(box.min.z + box.max.z) / 2}`);
     });
 
-    it('names every material after a pilot palette category, the seat\'s after the seat\'s', () => {
-        assert.deepEqual(glbJson(PILOT_MODEL_URL).materials.map(m => m.name).sort(), [
+    it('names every material after a pilot palette category, or a plain colour of the face\'s, the seat\'s after the seat\'s', () => {
+        assert.deepEqual(glbJson(PILOT_MODEL_URL).materials.map(m => m.name).filter(n => !/^#[0-9a-f]{6}$/.test(n)).sort(), [
             'VEHICLE_PILOT_GEAR', 'VEHICLE_PILOT_HELMET', 'VEHICLE_PILOT_SKIN', 'VEHICLE_PILOT_SUIT', 'VEHICLE_PLANE_INTERIOR',
         ]);
         assert.deepEqual(glbJson(PILOT_SEAT_MODEL_URL).materials.map(m => m.name).sort(), [
