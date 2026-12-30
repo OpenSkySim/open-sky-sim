@@ -10,6 +10,7 @@
  * Body axes (sim THREE.js convention, see utils/math.ts):
  *   +X = RIGHT, +Y = UP, +Z = FORWARD. Right-handed: RIGHT × UP = FORWARD.
  */
+import type { ThrustNozzle } from '../thrustVectoring';
 import {
     FM2_AILERON, FM2_AIRBRAKE_CD, FM2_BODY_CD0, FM2_FCS, FM2_FLAPS, FM2_FOREBODY, FM2_GEAR_CD,
     FM2_GEOMETRY, FM2_INERTIA, FM2_SURFACES, FM2_TRANSONIC_PITCH_DAMP, FM2_WAVE_DRAG,
@@ -436,6 +437,8 @@ export interface Fm2TransonicPitchDampConfig {
 
 /** Everything the FM2 model needs to fly one specific airframe. */
 export interface Fm2AircraftConfig {
+    /** Nozzles that turn the thrust with the stick; the thrust runs straight when absent. */
+    vectoring?: ThrustNozzle[];
     geometry: Fm2GeometryConfig;
     inertia: Fm2InertiaConfig;
     surfaces: Fm2SurfaceSet;

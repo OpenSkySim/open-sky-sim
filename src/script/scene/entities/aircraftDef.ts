@@ -11,6 +11,7 @@ import { Fm2AircraftConfig } from '../../physics/fm2/fm2AircraftConfig';
  *   doors          : canopy and cabin / cargo doors [0,1] (Shift+C, standing still).
  *   flaperonLeft/Right : the F-22's combined flap + roll blend (kept so the
  *                        default aircraft animates exactly as before).
+ *   nozzleLeft/Right     : a vectoring nozzle: pitch, with a little differential roll
  *   stabilatorLeft/Right : an all-moving tail that combines pitch with a
  *                        differential (taileron) roll deflection, so the roll
  *                        the tail actually flies is visible on the model.
@@ -19,7 +20,8 @@ import { Fm2AircraftConfig } from '../../physics/fm2/fm2AircraftConfig';
  *                    (rad/s). Visual only.
  */
 export type ControlAxis = 'pitch' | 'roll' | 'yaw' | 'flaps' | 'slats' | 'airbrake' | 'sweep' | 'fold' | 'doors'
-    | 'flaperonLeft' | 'flaperonRight' | 'stabilatorLeft' | 'stabilatorRight' | 'spin';
+    | 'flaperonLeft' | 'flaperonRight' | 'stabilatorLeft' | 'stabilatorRight'
+    | 'nozzleLeft' | 'nozzleRight' | 'spin';
 
 /**
  * An aircraft's own arrestor hook (body frame, m). The model is drawn about the

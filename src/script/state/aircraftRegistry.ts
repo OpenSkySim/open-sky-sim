@@ -7,6 +7,7 @@
  * tools/pack_aircraft_mods.py and loaded at runtime into the same
  * {@link FlyableAircraftDef} shape.
  */
+import type { ControlAxis } from '../scene/entities/aircraftDef';
 import { Fm2AircraftConfig, configOnLegs, defaultFm2Config, fm2GroundRestHeight } from '../physics/fm2/fm2AircraftConfig';
 import { AircraftTailhookConfig, ControlSurfaceConfig, FlyableAircraftDef, GearStrutConfig, AircraftCollisionMesh, SwingWingsConfig } from '../scene/entities/aircraftDef';
 import { aircraftPackStore, toPackUrl } from './aircraftPack';
@@ -357,6 +358,8 @@ interface AircraftManifest {
     gearSagM?: number;
     /** The wheels stand at different heights as drawn (the legs of `groundRestHeightM` are the mains). */
     gearDrawnHeights?: boolean;
+    /** The `nozzle` surfaces turn the thrust as they are drawn to. */
+    thrustVectoring?: boolean;
     flight?: Fm2AircraftConfig | null;
     /**
      * Skins of a lowpoly-builder pack: the first is the pack's own body, every
@@ -491,6 +494,17 @@ export function ownLegs(
     return configOnLegs(height, sagM, stroke, drawnHeights);
 }
 
+/** The pack's own flight config, with its vectoring nozzles when it has them. */
+export function flightConfig(m: AircraftManifest): Fm2AircraftConfig | undefined {
+    const own = m.flight ?? ownLegs(m.groundRestHeightM, m.gearSagM, m.gearStruts, m.gearDrawnHeights);
+    if (!m.thrustVectoring) return own;
+    const vectoring = m.surfaces
+        .filter(s => s.role.startsWith('nozzle'))
+        .map(({ pivot, axis, control, sign, rangeRad, curve }) =>
+            ({ pivot, axis, control: control as ControlAxis, sign, rangeRad, curve }));
+    return { ...(own ?? defaultFm2Config), vectoring };
+}
+
 function manifestToDef(id: string, m: AircraftManifest): FlyableAircraftDef {
     return {
         id: m.id ?? id,
@@ -510,7 +524,7 @@ function manifestToDef(id: string, m: AircraftManifest): FlyableAircraftDef {
         spawn: m.spawn ?? undefined,
         attachments: m.attachments ?? undefined,
         fx: { wingtips: m.fx?.wingtips ?? null, nozzles: m.fx?.nozzles ?? null, nozzleRadius: m.fx?.nozzleRadius ?? null },
-        flight: m.flight ?? ownLegs(m.groundRestHeightM, m.gearSagM, m.gearStruts, m.gearDrawnHeights),
+        flight: flightConfig(m),
         swingWings: m.swingWings ?? undefined,
         tailhook: m.tailhook ?? undefined,
         surfaces: m.surfaces.map((s): ControlSurfaceConfig => {

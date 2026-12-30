@@ -532,6 +532,69 @@ def ladder():
     lpj.make_surface(bars[0], (x + .15, Y(s), z), (x - .15, Y(s), z), 'ladder', kind='canopy', sign=-1.0, range_deg=LADDER_DEG)
 
 
+# thrust vectoring: each nozzle turns about one hinge canted TVC_CANT from the level, so it goes down and inwards
+# together, or up and outwards. It follows the stabilator on its side (pitch, with the differential for roll).
+TVC_AT, TVC_CANT, TVC_DEG = 19.47, 32, 15
+TVC_BALL = (-23, -12, 0, 9, 18)         # latitudes (deg, aft positive) of the joint's ball collar
+
+
+def vectoring_nozzles():
+    """Cuts each nacelle at the nozzle joint: the petals and everything inside them become a moving part. Its front
+    is a ball centred on the joint: a ball turned about its own centre stays where it is, so the nacelle's rim lies
+    on it at every nozzle angle and no gap can open."""
+    for side, k in (('L', 1), ('R', -1)):
+        nac = bpy.data.objects['Nacelle_' + side]
+        names = [m.name for m in nac.data.materials]
+
+        def moves(f):                                           # aft of the joint, and the pipe and end wall inside
+            s_ = (nac.matrix_world @ f.calc_center_median()).y - Y(0)
+            return s_ > TVC_AT or (s_ > 19.0 and names[f.material_index] in (DARK, PETAL_IN))
+        noz = nac.copy()
+        noz.data = nac.data.copy()
+        nac.users_collection[0].objects.link(noz)
+        for ob, keep in ((nac, False), (noz, True)):
+            bm = bmesh.new()
+            bm.from_mesh(ob.data)
+            bmesh.ops.delete(bm, geom=[f for f in bm.faces if moves(f) != keep], context='FACES')
+            bm.to_mesh(ob.data)
+            bm.free()
+        c = Vector((1.207 * k, Y(TVC_AT), -.089))
+
+        def radial(v):
+            return Vector((v.co.x - c.x, 0, v.co.z - c.z))
+
+        def ring_verts(ob):
+            """Split the cut's edges once (12 corners to 24, the ball's) and return the ring's points."""
+            bm = bmesh.new()
+            bm.from_mesh(ob.data)
+
+            def on_ring(v):
+                return abs(v.co.y - c.y) < .005 and radial(v).length > .55
+            bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if e.is_boundary and all(map(on_ring, e.verts))],
+                                      cuts=1)
+            bm.to_mesh(ob.data)
+            bm.free()
+            return [v for v in ob.data.vertices if on_ring(v)]
+        front = ring_verts(noz)
+        rim = ring_verts(nac)
+        rb = max(radial(v).length for v in rim)
+        angles = sorted(math.atan2(radial(v).z, radial(v).x) for v in rim)
+
+        def at(angle, lat):
+            r = rb * math.cos(lat)
+            return c + Vector((r * math.cos(angle), rb * math.sin(lat), r * math.sin(angle)))
+        for v in rim:                                           # a hair proud, so the two surfaces never flicker
+            v.co = c + radial(v).normalized() * rb * 1.008
+        for v in front:                                         # the petals start on the ball's last ring
+            v.co = at(math.atan2(radial(v).z, radial(v).x), math.radians(TVC_BALL[-1]))
+        rings = [[at(a, math.radians(f)) for a in angles] for f in TVC_BALL]
+        join(noz, [lpj.loft(f'NozzleBall_{side}', rings, METAL, 'Body', False, False, smooth_deg=50)])
+        d = Vector((math.cos(math.radians(TVC_CANT)), 0, -k * math.sin(math.radians(TVC_CANT))))
+        lpj.make_surface(noz, c - d * .6, c + d * .6, 'nozzle' + ('Left' if k > 0 else 'Right'),
+                         control='nozzle' + ('Left' if k > 0 else 'Right'), sign=1, range_deg=TVC_DEG)
+        noz['lpa_curve'] = [0.0, 1.0]                        # full roll on full pitch goes no further
+
+
 def fittings():
     """The small things on the drawing's side view (its item numbers): antennae, probes, sensors, the nose leg's lamps and
     mudguard. Positions are read off that drawing, sizes are estimates."""
@@ -631,6 +694,7 @@ def build():
     booms()
     canopy()
     nacelles()
+    vectoring_nozzles()
     gearboxes()
     louvres()
     refuelling_probe()
@@ -658,7 +722,7 @@ def reduce():
         sys.path.insert(0, HERE)
     import slim
     importlib.reload(slim)
-    slim.SOLID += ('ladder', 'Fit')
+    slim.SOLID += ('ladder', 'Fit', 'nozzle')
     slim.WEIGHT['WheelDoor'] = 5
     slim.slim(lpj, BUDGET)
     return lpj.stats()
@@ -669,6 +733,7 @@ def export(out=os.path.join(REPO, 'data', 'su27kub_export')):
                description='Su-27KUB (Su-33UB), side-by-side two-seat carrier trainer, low-poly: folding wings, canards, slats, '
                            'flaps, airbrake, crew ladder, animated gear and tail hook.', rest_height=2.225, gear_sag=.15)
     tip = (BOOM_TIP[0], Y(BOOM_TIP[1]), BOOM_TIP[2])
+    bpy.context.scene['lpa_thrust_vectoring'] = True             # the nozzles turn the thrust
     bpy.context.scene['lpa_gear_drawn_heights'] = True           # the nose wheel is NOSE_LIFT above the mains
     bpy.context.scene['lpa_wingtips'] = [lpj.to_body(tip), lpj.to_body(flip(tip))]
     return lpj.export(out)

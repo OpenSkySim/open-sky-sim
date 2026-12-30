@@ -16,7 +16,8 @@ import zipfile
 
 PALETTE_HINT = re.compile(r'^(#[0-9a-fA-F]{6}|[A-Z][A-Z0-9_]+)$')
 CONTROLS = {'pitch', 'roll', 'yaw', 'flaps', 'slats', 'airbrake', 'louvres', 'sweep', 'fold', 'doors',
-            'flaperonLeft', 'flaperonRight', 'stabilatorLeft', 'stabilatorRight', 'spin'}
+            'flaperonLeft', 'flaperonRight', 'stabilatorLeft', 'stabilatorRight',
+            'nozzleLeft', 'nozzleRight', 'spin'}
 
 
 def read_glb(data: bytes) -> dict:

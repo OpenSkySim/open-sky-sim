@@ -16,6 +16,7 @@
  *
  * See docs/fm3-physical-flight-model.md.
  */
+import { vectorPitch, vectoredThrust } from '../thrustVectoring';
 import * as THREE from 'three';
 import { WorldQuery } from '../../ai/worldQuery';
 import { clamp, FORWARD, RIGHT } from '../../utils/math';
@@ -59,6 +60,10 @@ export class Fm3FlightModel extends FlightModel {
     private readonly massKg: number;
 
     private thrustN = 0;
+    private readonly vectoring: Fm2AircraftConfig['vectoring'];
+    /** What vectoring nozzles add to the straight thrust, body frame. */
+    private readonly vectorForce = new Float64Array(3);
+    private readonly vectorMoment = new Float64Array(3);
     private stall = -1;
     /** Steps the rigid body's NaN guard has rolled back. */
     nanGuardTrips = 0;
@@ -113,6 +118,7 @@ export class Fm3FlightModel extends FlightModel {
         this.rb.rotorMomentum[2] = this.thrustAxis[2] * h;
 
         this.gear = new Fm3GroundContact(config.gear, this.massKg);
+        this.vectoring = config.vectoring;
         this.obj.up.set(0, 1, 0);
 
         this.wrench = (pos, vel, quat, omega, stage, force, moment) => {
@@ -125,10 +131,11 @@ export class Fm3FlightModel extends FlightModel {
             const t = this.thrustN;
             const ax = this.thrustAxis[0] * t, ay = this.thrustAxis[1] * t, az = this.thrustAxis[2] * t;
             const n = this.nozzle;
-            moment[0] = ma[0] + (n[1] * az - n[2] * ay);
-            moment[1] = ma[1] + (n[2] * ax - n[0] * az);
-            moment[2] = ma[2] + (n[0] * ay - n[1] * ax);
-            rotateBodyToWorld(quat, fa[0] + ax, fa[1] + ay, fa[2] + az, force);
+            const df = this.vectorForce, dm = this.vectorMoment;
+            moment[0] = ma[0] + (n[1] * az - n[2] * ay) + dm[0];
+            moment[1] = ma[1] + (n[2] * ax - n[0] * az) + dm[1];
+            moment[2] = ma[2] + (n[0] * ay - n[1] * ax) + dm[2];
+            rotateBodyToWorld(quat, fa[0] + ax + df[0], fa[1] + ay + df[1], fa[2] + az + df[2], force);
             force[1] -= this.massKg * GRAVITY;
             let gearUp = 0;
             if (this.landingGearDeployed) {
@@ -360,6 +367,12 @@ export class Fm3FlightModel extends FlightModel {
         this.fcs.update(this.fcsInput, delta, this.actuators.command);
         this.actuators.update(delta);
         this.publishSurfaceCommands();
+        if (this.vectoring?.length) {
+            vectoredThrust(this.vectoring,
+                vectorPitch(this.commandedElevator, this.angleOfAttackRad, this.limitersEnabled),
+                this.commandedAileron, this.thrustN,
+                this.vectorForce, this.vectorMoment);
+        }
 
         const vb = this.vb;
         const w = this.rb.omega;
@@ -529,7 +542,9 @@ export class Fm3FlightModel extends FlightModel {
         const samples = this.aero.forceVectorSnapshot(vb[0], vb[1], vb[2]);
         samples.push({
             part: 'engine', kind: 'thrust', origin: [this.nozzle[0], this.nozzle[1], this.nozzle[2]],
-            vec: [this.thrustAxis[0] * this.thrustN, this.thrustAxis[1] * this.thrustN, this.thrustAxis[2] * this.thrustN],
+            vec: [this.thrustAxis[0] * this.thrustN + this.vectorForce[0],
+                this.thrustAxis[1] * this.thrustN + this.vectorForce[1],
+                this.thrustAxis[2] * this.thrustN + this.vectorForce[2]],
         });
         const wgt = this.tmp;
         rotateWorldToBody(this.rb.quat, 0, -this.massKg * GRAVITY, 0, wgt);

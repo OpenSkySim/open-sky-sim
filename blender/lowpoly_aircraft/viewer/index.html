@@ -587,6 +587,8 @@ function surfaceValue(c, s, v) {
     case 'doors': return s * v.doors;
     case 'stabilatorLeft': return s * (v.pitch - ROLL_VIS_TAILERON * v.roll);
     case 'stabilatorRight': return s * (v.pitch + ROLL_VIS_TAILERON * v.roll);
+    case 'nozzleLeft': return s * (v.pitch - 0.2 * v.roll);
+    case 'nozzleRight': return s * (v.pitch + 0.2 * v.roll);
     default: return 0;
   }
 }

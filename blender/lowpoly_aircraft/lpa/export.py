@@ -241,6 +241,8 @@ def export_pack(out_dir: str, pack: bool = True) -> dict:
         manifest['gearSagM'] = round(float(scene['lpa_gear_sag']), 4)
     if scene.get('lpa_gear_drawn_heights'):
         manifest['gearDrawnHeights'] = True
+    if scene.get('lpa_thrust_vectoring'):
+        manifest['thrustVectoring'] = True
     if struts:
         manifest['gearStruts'] = [{'leg': leg, **s} for leg, s in struts.items()]
     if tailhook:

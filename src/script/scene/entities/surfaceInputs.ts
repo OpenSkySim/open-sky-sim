@@ -12,6 +12,11 @@ const FLAPS_EXTENDED_ANGLE = Math.PI / 5;
  */
 const ROLL_VIS_TAILERON = 0.6;
 const ROLL_VIS_AILERON = 0.15;
+/**
+ * Roll share of a vectoring nozzle. Small, because nozzles on canted hinges working against
+ * each other yaw the nose far more than they roll it.
+ */
+const ROLL_NOZZLE = 0.2;
 /** Slats begin deploying above this absolute AoA (rad). */
 const SLAT_AOA_ONSET_RAD = 10 * Math.PI / 180;
 /** Slats reach full extension at this absolute AoA (rad). */
@@ -94,6 +99,10 @@ export function surfaceValue(inp: SurfaceInputs, control: ControlAxis, sign: num
             return sign * (pitch - ROLL_VIS_TAILERON * roll);
         case 'stabilatorRight':
             return sign * (pitch + ROLL_VIS_TAILERON * roll);
+        case 'nozzleLeft':
+            return sign * (pitch - ROLL_NOZZLE * roll);
+        case 'nozzleRight':
+            return sign * (pitch + ROLL_NOZZLE * roll);
         default: return 0;
     }
 }

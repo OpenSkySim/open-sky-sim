@@ -5,7 +5,7 @@ import { defaultFm2Config, fm2GroundRestHeight, gearStance, legSprings } from '.
 import { fitGearPoints, gearForLegs } from '../physics/fm2/gearFit';
 import { Fm2FlightModel } from '../physics/model/fm2FlightModel';
 import { Fm3FlightModel } from '../physics/model/fm3FlightModel';
-import { ownLegs } from './aircraftRegistry';
+import { flightConfig, ownLegs } from './aircraftRegistry';
 
 describe('a pack that says how high it stands', () => {
     it('flies the default aircraft on legs of that length', () => {
@@ -126,4 +126,18 @@ describe('a pack whose nose leg is drawn shorter', () => {
             });
         }
     }
+});
+
+describe('a pack that vectors its thrust', () => {
+    it('flies with its nozzle surfaces as the nozzles', () => {
+        const nozzle = {
+            role: 'nozzleLeft', path: 'n.glb', pivot: [1.2, 0, -8.5], axis: [1, 0, 0],
+            control: 'nozzleLeft', sign: 1, rangeRad: 0.26,
+        };
+        const manifest = { thrustVectoring: true, surfaces: [nozzle, { ...nozzle, role: 'rudderLeft' }] };
+        const config = flightConfig(manifest as unknown as Parameters<typeof flightConfig>[0])!;
+        assert.equal(config.vectoring?.length, 1);
+        assert.equal(config.geometry, defaultFm2Config.geometry);
+        assert.equal(flightConfig({ surfaces: [nozzle] } as unknown as Parameters<typeof flightConfig>[0]), undefined);
+    });
 });

@@ -11,6 +11,7 @@
  *
  * See physics/fm2/* for the building blocks.
  */
+import { vectorPitch, vectoredThrust } from '../thrustVectoring';
 import * as THREE from 'three';
 import {
     MAX_ALTITUDE, MAX_SPEED, PITCH_RATE, PLANE_DISTANCE_TO_GROUND, ROLL_RATE, YAW_RATE,
@@ -73,6 +74,9 @@ interface SurfaceControls {
 
 export class Fm2FlightModel extends FlightModel {
 
+    /** What vectoring nozzles add to the straight thrust, body frame. */
+    private readonly vectorForce = new Float64Array(3);
+    private readonly vectorMoment = new Float64Array(3);
     private readonly config: Fm2AircraftConfig;
     private readonly kinematic: boolean;
 
@@ -475,6 +479,18 @@ export class Fm2FlightModel extends FlightModel {
         const thrustN = this.computeThrustN(this.effectiveThrottle, altitude);
         this.engineThrustN = thrustN;
         this.forceBody.z += thrustN;
+        const vectoring = this.config.vectoring;
+        if (vectoring?.length) {
+            const df = this.vectorForce, dm = this.vectorMoment;
+            vectoredThrust(vectoring, vectorPitch(this.commandedElevator, aoa, this.limitersEnabled),
+                this.commandedAileron, thrustN, df, dm);
+            this.forceBody.x += df[0];
+            this.forceBody.y += df[1];
+            this.forceBody.z += df[2];
+            this.momentBody.x += dm[0];
+            this.momentBody.y += dm[1];
+            this.momentBody.z += dm[2];
+        }
 
         // Landing-gear reactions (computed in world, moment folded into body frame).
         this.computeGearForces();
@@ -989,7 +1005,7 @@ export class Fm2FlightModel extends FlightModel {
         // Thrust acts along the body +Z (nose) through the CG.
         samples.push({
             part: 'engine', kind: 'thrust', origin: [0, 0, 0],
-            vec: [0, 0, this.engineThrustN],
+            vec: [this.vectorForce[0], this.vectorForce[1], this.engineThrustN + this.vectorForce[2]],
         });
 
         // Weight: world-down force rotated into the current body frame.

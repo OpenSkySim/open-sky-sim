@@ -31,7 +31,7 @@ def signs():
     tip = lambda v: max(range(len(v)), key=lambda i: abs(v[i].x))
     want = {'flap': (aft, 2, -1), 'slat': (fore, 2, -1), 'wingFold': (tip, 2, 1), 'elevator': (aft, 2, 1), 'canard': (aft, 2, -1),
             'rudder': (aft, 0, -1), 'aileronLeft': (aft, 2, -1), 'aileronRight': (aft, 2, 1), 'louvre': (aft, 2, 1),
-            'speedbrake': (aft, 2, 1), 'brakeBarrel': (fore, 2, 1), 'brakeRod': (aft, 2, -1), 'ladder': (aft, 2, -1)}
+            'speedbrake': (aft, 2, 1), 'nozzle': (aft, 2, 1), 'brakeBarrel': (fore, 2, 1), 'brakeRod': (aft, 2, -1), 'ladder': (aft, 2, -1)}
     for o in lpj.coll('Surfaces').objects:
         pick, comp, sg = next(v for k, v in want.items() if o.name.startswith(k))
         lpj.preview(o, 0.0)
