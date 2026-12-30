@@ -26,7 +26,8 @@ def centre(P):
 
 
 # where positive control moves each surface's far edge: (role prefix, coordinate, direction)
-WANT = [('aileronLeft', 2, -1), ('aileronRight', 2, 1), ('flap', 2, -1), ('elevator', 2, 1), ('rudder', 0, -1),
+WANT = [('aileronLeft', 2, -1), ('aileronRight', 2, 1), ('flap', 2, -1), ('elevator', 2, 1), ('rudderTab', 0, 1), ('rudder', 0, -1),   # the tabs swing against the rudder
+       
         ('airbrakeUpper', 2, 1), ('airbrakeLower', 2, -1), ('slat', 2, -1), ('wingFold', 2, 1), ('canopy', 0, -1)]
 surfaces = bpy.data.collections['Surfaces'].objects
 for o in surfaces:
@@ -56,7 +57,7 @@ def tree(names):
 
 
 BODY = ['Fuselage', 'Nacelle_L', 'Nacelle_R', 'Glove_L', 'Glove_R', 'Wing_L', 'Wing_R']
-DOORS = ['NoseDoor', 'MainDoor_L', 'MainDoor_R', 'LegDoor_L', 'LegDoor_R']
+DOORS = ['NoseDoorFront', 'NoseDoorRear', *[f'MainDoor{p}_{s}' for p in ('Front', 'Rear', 'Side') for s in 'LR'], 'LegDoor_L', 'LegDoor_R']
 # gear up: from below, a door or the skin is met before any other gear part
 lpj.gear_pose(0.0)
 skin = tree(BODY + DOORS)
@@ -118,6 +119,10 @@ for n in DOORS:
     print('DOOR', n, 'clearance parked', round(parked, 3), 'fully pressed', round(pressed, 3))
     if pressed < .03:
         bad.append(f'{n}: {round(parked, 3)} m above the ground parked, {round(pressed, 3)} m pressed')
+# the reference's nozzles carry a centre cone: not something blocking the engine
+for o in [o for o in bpy.data.objects if o.name.startswith('Nozzle')]:
+    for c in o.users_collection:
+        c.objects.unlink(o)
 for n in ('Nacelle_L', 'Nacelle_R'):
     r = lpj.nacelle_check(bpy.data.objects[n])
     if not r['ok']:

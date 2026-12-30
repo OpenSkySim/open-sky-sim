@@ -163,8 +163,9 @@ NORMAL = {   # y: (x, z) * 8
     .3: [(0, .968), (.16, .924), (.26, .86), (.34, .795), (.45, .43), (.45, -.83), (.36, -.993), (0, -.993)],
     1.4: [(0, .793), (.15, .749), (.25, .69), (.31, .62), (.43, .35), (.43, -.80), (.34, -.956), (0, -.963)],
     2.5: [(0, .641), (.13, .592), (.21, .545), (.28, .456), (.39, .22), (.39, -.65), (.30, -.83), (0, -.867)],
-    6.95: [(0, .178), (.065, .17), (.12, .14), (.15, .105), (.17, .04), (.17, -.11), (.11, -.17), (0, -.20)],
-    7.06: [(0, .08), (.03, .076), (.055, .06), (.072, .042), (.085, .012), (.085, -.042), (.055, -.075), (0, -.095)],
+    6.95: [(0, .19), (.072, .18), (.135, .148), (.17, .11), (.19, .04), (.19, -.11), (.125, -.18), (0, -.21)],
+    7.06: [(0, .13), (.05, .123), (.093, .10), (.117, .072), (.132, .027), (.132, -.073), (.087, -.12), (0, -.14)],
+    7.11: [(0, .07), (.027, .066), (.05, .053), (.063, .038), (.07, .014), (.07, -.04), (.046, -.064), (0, -.075)],
 }
 for _k, _r in M['fuselage'].items():
     _y, _h = _r['y'], _r['hw']
@@ -228,13 +229,22 @@ NAC = [   # y, centre x, centre z, width, height, corner radius (upper, lower)
     (-2.48, .884, -.07, .575, .785, .85, .85), (-2.41, .88, -.075, .655, .885, .85, .85),
     (-2.05, .895, -.15, .68, 1.14, .8, .8), (-1.35, .865, -.225, .68, 1.37, .65, .45),
     (-.6, .855, -.265, .69, 1.39, .5, .3), (.6, .86, -.335, .70, 1.36, .5, .3), (1.5, .89, -.46, .71, 1.31, .65, .6),
-    (2.45, .875, -.545, .70, 1.03, .8, .75), (3.0, .86, -.61, .70, .83, 1.0, 1.0), (3.38, .875, -.63, .70, .78, 1.0, 1.0)]
+    (2.45, .875, -.545, .70, 1.03, .8, .75), (3.0, .83, -.63, .70, .80, 1.0, 1.0), (3.38, .80, -.66, .68, .68, 1.0, 1.0)]
+RAKE = .15                                           # the exit's top edge stands this much further aft, per metre of height
 
 
 def nacelles():
-    st = [{'s': S(y), 'cx': cx, 'cz': cz, 'w': w, 'h': h, 'radii': (ru, min(1.0, rl + .28) if -2.1 < y < 2.0 else rl, rl, ru), 'mat': METAL if y >= 3.0 else GREY}
+    st = [{'s': S(y), 'cx': cx, 'cz': cz, 'w': w, 'h': h, 'radii': (ru, min(1.0, rl + .28) if -2.1 < y < 2.0 else rl, rl, ru), 'mat': GREY}
           for y, cx, cz, w, h, ru, rl in NAC]
-    return lpj.nacelle('Nacelle_L', st, n=16, intake=dict(lip=.018, depth=1.1, face=.8), nozzle=dict(lip=.04, depth=.55, face=.75, cone=.3))
+    ob = lpj.nacelle('Nacelle_L', st, n=16, intake=dict(lip=.018, depth=1.1, face=.8), nozzle=dict(lip=.03, depth=.45, face=.6, cone=.18))
+    y1, x, z = NAC[-1][0], NAC[-1][1], NAC[-1][2]
+    for v in ob.data.vertices:                               # slant the exit
+        if abs(v.co.y - y1) < 1e-3:
+            v.co.y += (v.co.z - z) * RAKE
+    # the big centre cone in the nozzle, its base buried in the engine face
+    circle = lambda rad, y: [V(x + rad * math.sin(math.tau * i / 10), y, z + rad * math.cos(math.tau * i / 10)) for i in range(10)]
+    loft('NozzlePlug_L', [circle(.17, 2.96), circle(.15, 3.05), circle(.06, 3.25), circle(.035, 3.31)], METAL, coll='Body', smooth=None)
+    return ob
 
 
 def fillet():
@@ -372,37 +382,63 @@ FIN_F = (.025, .07, .15, .30, .48, .71, .86, 1.0)          # chord fractions
 FIN_T = [(.9, (.074, .106, .147, .122, .094, .057, .032, .006)), (1.6, (.054, .083, .110, .101, .080, .051, .031, .008)),
          (2.4, (.030, .053, .059, .072, .061, .042, .026, .009)), (3.2, (.015, .028, .042, .050, .044, .030, .019, .008)),
          (3.36, (.010, .018, .030, .040, .040, .032, .026, .012))]
-FIN_Z = (.18, .92, 1.6, 2.01, 2.4, 3.22, 3.36)             # section heights; the tip's rear corner is clipped
+FIN_Z = (.18, .95, 1.6, 2.025, 2.45, 3.22, 3.36)             # section heights
 
 
-def fin_part(name, z0, z1, rudder):
-    """A slice of the fin between heights z0, z1: ahead of the rudder's hinge line, or behind it."""
+def fin_part(name, z0, z1, rudder, drop0=0.0, drop1=0.0, trim=0.0):
+    """A slice of the fin between heights z0, z1: ahead of the rudder's hinge line, or behind it.
+    Behind it the two ends may slope: drop0, drop1 is how far each falls from the hinge to the trailing edge. trim: how much of the trailing edge is left off for the tabs."""
     rings = []
     for z in [z0] + [z for z in FIN_Z if z0 + .01 < z < z1 - .01] + [z1]:
-        le, te = FIN_LE(z), min(FIN_TE(z), interp(z, [(3.22, FIN_TE(3.22)), (3.36, 5.72)]) if z > 3.22 else 9)
+        drop = interp(z, [(z0, drop0), (z1, drop1)])
+        le, te = FIN_LE(z), FIN_TE(z)
         hinge = (FIN_H(z) - le) / (te - le)
-        thick = [interp(z, [(row, t[k]) for row, t in FIN_T]) for k in range(len(FIN_F))]
-        half = lambda f: interp(f, list(zip(FIN_F, thick)))
-        fs = [hinge, .86, 1.0] if rudder else [.025, .07, .15, .30, .48, hinge]
-        side = [(half(f), le + (te - le) * f) for f in fs]
-        ring = [V(x, y, z) for x, y in side] + [V(-x, y, z) for x, y in reversed(side)]
+
+        def point(f, side):
+            zf = z - drop * max(0.0, (f - hinge) / (1 - hinge))
+            thick = [interp(zf, [(row, t[k]) for row, t in FIN_T]) for k in range(len(FIN_F))]
+            if not rudder and z == FIN_Z[-1] and f < hinge - .01:
+                zf += .012                                     # the tip's slight crown
+            return V(side * interp(f, list(zip(FIN_F, thick))), FIN_LE(zf) + (FIN_TE(zf) - FIN_LE(zf)) * f, zf)
+        fs = [hinge, .86, 1 - trim / (te - le)] if rudder else [.025, .07, .15, .30, .48, hinge]
+        ring = [point(f, 1) for f in fs] + [point(f, -1) for f in reversed(fs)]
         rings.append(ring if rudder else [V(0, le, z)] + ring)
     return loft(name, rings)
 
 
+# the rudder. Bottom and the cut between the halves as the reference's mesh has them (which leaves a 3 cm slot there;
+# here they meet). The blueprint draws the short upper half ending at 2.45 m, where the reference has an edge too,
+# and two tabs along the lower half's trailing edge. (role, (bottom, top) at the hinge, fall of each end to the back)
+RUDDER = (('rudderLower', (.95, 2.025), (.071, .048)), ('rudderUpper', (2.025, 2.45), (.048, .04)))
+TAB = .10                                                   # the tabs' chord, ahead of the trailing edge
+# name, (bottom, top), the end of it that stands off the trailing edge
+TABS = (('rudderTabLower', (.877, 1.455), (.88, 1.13)), ('rudderTabUpper', (1.47, 1.975), (1.81, 1.955)))
+
+
+def rudder_tab(role, z0, z1, ends):
+    """A balance tab on the lower rudder: it rides on the rudder and swings the other way."""
+    wide = lambda z: interp(z, [(row, t[-2]) for row, t in FIN_T]) * .4
+    tab = loft(role + '_part', [[V(wide(z), FIN_TE(z) - TAB, z), V(.004, FIN_TE(z), z), V(-.004, FIN_TE(z), z),
+                                 V(-wide(z), FIN_TE(z) - TAB, z)] for z in (z0, z1)], GREY)
+    join(tab, [loft(f'RudderTab{next(PART)}', [[V(.006, FIN_TE(z) - .03, z), V(.006, FIN_TE(z) + .065, z),
+                                                V(-.006, FIN_TE(z) + .065, z), V(-.006, FIN_TE(z) - .03, z)]
+                                               for z in ends], GREY)])
+    lpj.make_surface(tab, (0, FIN_TE(z0) - TAB, z0), (0, FIN_TE(z1) - TAB, z1), role, kind='rudder',
+                     sign=-lpj.SURFACE_TYPES['rudder'][1][0], range_deg=15)
+    tab['lpa_sweep_parent'] = 'rudderLower'
+
+
 def tail():
-    cut = .0008                                            # between the rudder halves and the fixed foot
-    fin = fin_part('Fin', .18, 3.36, False)
-    base = fin_part('FinBase', .18, .92 - cut, True)
-    join(fin, [base])
-    for role, z0, z1, tabs in (('rudderLower', .92, 2.01 - cut, ((.93, 1.13), (1.81, 1.95))),
-                               ('rudderUpper', 2.01 + cut, 3.36, ())):
-        r = fin_part(role + '_part', z0, z1, True)
-        # the two small tabs that stand off the trailing edge
-        join(r, [loft(f'RudderTab{next(PART)}', [[V(.006, FIN_TE(z) - .03, z), V(.006, FIN_TE(z) + .065, z),
-                                                  V(-.006, FIN_TE(z) + .065, z), V(-.006, FIN_TE(z) - .03, z)]
-                                                 for z in ends], GREY) for ends in tabs])
+    cut = -.001                                            # the rudder halves overlap a hair, so no light shows between
+    fin = fin_part('Fin', .18, FIN_Z[-1], False)
+    base = fin_part('FinBase', .18, RUDDER[0][1][0] - cut, True, 0, RUDDER[0][2][0])
+    cap = fin_part('FinCap', RUDDER[-1][1][1] + cut, FIN_Z[-1], True, RUDDER[-1][2][1], .03)    # behind the hinge, above the rudder
+    join(fin, [base, cap])
+    for role, (z0, z1), (drop0, drop1) in RUDDER:
+        r = fin_part(role + '_part', z0 + cut, z1 - cut, True, drop0, drop1, TAB if role == 'rudderLower' else 0)
         lpj.make_surface(r, (0, FIN_H(z0), z0), (0, FIN_H(z1), z1), role, kind='rudder', range_deg=20)
+    for role, (z0, z1), ends in TABS:
+        rudder_tab(role, z0, z1, ends)
     # the keel fairing that carries the hook
     loft('Keel', [[V(.05, y, t), V(.05, y, b + .04), V(.02, y, b), V(-.02, y, b), V(-.05, y, b + .04), V(-.05, y, t)]
                   for y, t, b in ((3.3, -.70, -.75), (4.0, -.62, -.78), (4.85, -.50, -.775), (5.25, -.45, -.50))], GREY)
@@ -697,8 +733,28 @@ def oleo(leg_name, stroke, a, b, slides, up_link, low_link, pins):
 
 # the wheel wells' outlines seen from below (x, y), with the corners the reference's doors have cut off
 NOSE_OUT = [(-.21, -3.62), (-.14, -3.80), (.20, -3.80), (.27, -3.62), (.27, -2.14), (-.21, -2.14)]
-MAIN_OUT = [(.19, -1.36), (1.195, -1.36), (1.195, -.12), (1.12, .02), (.19, .02)]
+MAIN_OUT = [(.19, -1.36), (.62, -1.36), (.68, -1.29), (1.195, -1.29), (1.195, .02), (.19, .02)]    # as the shipped Su-25UTG's
 SLOT_OUT = [(.80, .02), (1.12, .02), (1.12, .40), (.80, .40)]
+# each well is shut by several doors, split and moving as on the shipped Su-25UTG: name -> outline
+NOSE_DOORS = {
+    'NoseDoorFront': [(-.21, -3.62), (-.14, -3.80), (.20, -3.80), (.27, -3.62), (.27, -3.33), (-.21, -3.33)],
+    'NoseDoorRear': [(-.21, -3.33), (.27, -3.33), (.27, -2.14), (-.21, -2.14)],
+}
+MAIN_DOORS = {      # the shipped Su-25UTG's three, in proportion: the front and rear inner doors meet with a jog
+    'MainDoorFront': [(.19, -1.36), (.62, -1.36), (.68, -1.29), (.93, -1.29), (.93, -.61), (.755, -.61), (.68, -.71), (.19, -.71)],
+    'MainDoorRear': [(.19, -.71), (.68, -.71), (.755, -.61), (.93, -.61), (.93, .02), (.19, .02)],
+    'MainDoorSide': [(.93, -1.29), (1.195, -1.29), (1.195, .02), (.93, .02)],
+}
+# name -> (hinge x, turn about +y for the left side (+1 drops the outboard edge), open deg, shuts again when down)
+DOOR_MOVES = {
+    'NoseDoorFront': (.27, -1, 98, False),
+    'NoseDoorRear': (.27, -1, 98, True),
+    'MainDoorFront': (.19, 1, 75, True),
+    'MainDoorRear': (.19, 1, 80, False),
+    'MainDoorSide': (1.195, -1, 90, True),
+}
+DOOR_SETTLE = {'MainDoorRear': 60}                  # swings wide, then settles to this once the leg is down
+DOOR_LIFT = {'MainDoorSide': .12}                   # hinge above the skin, so the door swings clear of the folded tyre
 
 
 def cut(ob, cutter, keep=False, operation='DIFFERENCE'):
@@ -787,8 +843,8 @@ def ribs(door, lines, w=.045, h=.016, n=6):
 def bays():
     """Open the three wheel wells and return the doors (modelled shut)."""
     fus, nac, glv = (bpy.data.objects[n] for n in ('Fuselage', 'Nacelle_L', 'Glove_L'))
-    nose = door_skin('NoseDoor', [fus], NOSE_OUT, -.24, .018)
-    main = door_skin('MainDoor_L', [nac, glv, fus], MAIN_OUT, -.48, .022)
+    nose = [door_skin(n, [fus], o, -.24, .018) for n, o in NOSE_DOORS.items()]
+    main = [door_skin(n + '_L', [nac, glv, fus], o, -.48, .022) for n, o in MAIN_DOORS.items()]
     slot = door_skin('LegDoor_L', [nac, glv], SLOT_OUT, -.56, .015)
     cut(fus, prism(NOSE_OUT, -1.7, -.24, WELL))
     for k in (1, -1):
@@ -796,12 +852,28 @@ def bays():
     for ob in (nac, glv):
         cut(ob, prism(MAIN_OUT, -1.7, -.48, WELL))
         cut(ob, prism(SLOT_OUT, -1.7, -.56, WELL))
-    ribs(nose, rim(NOSE_OUT) + [((-.17, y), (.23, y)) for y in (-3.1, -2.62)])
-    ribs(main, rim(MAIN_OUT) + [((.23, -1.02), (1.155, -1.02)), ((.23, -.26), (1.155, -.26))])      # clear of the folded tyre
+    for door, (n, o) in zip(nose, NOSE_DOORS.items()):
+        ribs(door, rim(o) + ([((-.17, y), (.23, y)) for y in (-3.1, -2.62)] if n == 'NoseDoorRear' else []))
+    cross = {'MainDoorFront': ((.23, -1.02), (.89, -1.02)), 'MainDoorRear': ((.23, -.30), (.89, -.30))}
+    for door, (n, o) in zip(main, MAIN_DOORS.items()):
+        ribs(door, rim(o) + ([cross[n]] if n in cross else []))      # clear of the folded tyre
     return nose, main, slot
 
 
-def nose_gear(door):
+def move_door(door, name, k=1):
+    """Hinge a shut door on its edge along y and key it as DOOR_MOVES says; k -1 for the right side."""
+    x, turn, deg, shuts = DOOR_MOVES[name]
+    lift = DOOR_LIFT.get(name, 0.0)
+    inward = .004 if x < .5 else -.004                      # a point just inside the door, for the hinge's height
+    ys = [(door.matrix_world @ v.co).y for v in door.data.vertices]
+    at = (k * x, (min(ys) + max(ys)) / 2, under_door(door, k * (x + inward)) + lift)
+    keys = lpj.door_keys((0, turn * k, 0), deg, shuts)
+    if name in DOOR_SETTLE:
+        keys[-1] = (keys[-1][0], Quaternion((0, turn * k, 0), math.radians(DOOR_SETTLE[name])))
+    lpj.gear_part(door, at, keys)
+
+
+def nose_gear(doors):
     piv = V(.09, -3.60, -.62)
     knee0, axle0 = V(.09, -3.62, -1.36), V(.09, -3.335, GROUND + .265)
     move = strut_move(piv, knee0, DROOP)
@@ -830,14 +902,14 @@ def nose_gear(door):
     for o in (piston, fork, tyre, hub, *links):
         retract(o, lambda w: DROOP * w)
     cylinder('Nose', strut, (.09, -3.72, -.40), (.09, -3.605, -.95), .036, .018)
-    x = NOSE_OUT[0][0]
-    lpj.gear_part(door, (x, -3.0, under_door(door, x)), lpj.door_keys((0, 1, 0), 98))
+    for door, name in zip(doors, NOSE_DOORS):
+        move_door(door, name)
 
 
-def main_gear(door_l, slot_l):
-    door_r = lpj.mirror_object(door_l, 'MainDoor_R', 'Gear')
+def main_gear(doors_l, slot_l):
+    doors_r = [lpj.mirror_object(d, n + '_R', 'Gear') for d, n in zip(doors_l, MAIN_DOORS)]
     slot_r = lpj.mirror_object(slot_l, 'LegDoor_R', 'Gear')
-    for n, k, door, slot in (('L', 1, door_l, slot_l), ('R', -1, door_r, slot_r)):
+    for n, k, doors, slot in (('L', 1, doors_l, slot_l), ('R', -1, doors_r, slot_r)):
         piv, axle = V(.98 * k, .30, -.76), V(1.57 * k, .625, GROUND + .465)
         stow = V(.675 * k, -.62, -.66)
         v1, off = axle - piv, stow - piv                   # the pressed leg: the unloaded one stows the same
@@ -892,9 +964,21 @@ def main_gear(door_l, slot_l):
         slot.name = f'LegDoor_{n}'
         lpj.gear_part(slot, piv, keys)
         cylinder('Main' + n, leg, (.52 * k, .34, -.52), D(.38), .042, .022)
-        x0 = MAIN_OUT[0][0]
-        door.name = f'MainDoor_{n}'
-        lpj.gear_part(door, (k * x0, -.62, under_door(door, k * (x0 + .004))), lpj.door_keys((0, k, 0), 54))          # clear of the ground with the struts pressed in
+        for door, name in zip(doors, MAIN_DOORS):
+            door.name = f'{name}_{n}'
+            if name != 'MainDoorRear':
+                move_door(door, name, k)
+                continue
+            # a lug near its rear end, and a stay from the leg that meets it when the gear is down
+            tree = BVHTree.FromObject(door, bpy.context.evaluated_depsgraph_get())
+            base = tree.ray_cast(V(.75 * k, -.07, -5), V(0, 0, 1))[0] + V(0, 0, .018)
+            top = base + V(0, 0, .07)
+            join(door, [rods(f'Lug{n}', [('t', [(base, .03), (top, .024)], 6)], GREY)])
+            door.name = f'{name}_{n}'
+            move_door(door, name, k)
+            met = door.location + Quaternion((0, k, 0), math.radians(DOOR_SETTLE[name])) @ (top - door.location)
+            stay = rods(f'MainDoorStay{n}', [('t', [(met, .022), (D(.53), .022)], 6)], GEAR_GREY)
+            lpj.gear_part(stay, piv, keys)
 
 
 def under_door(door, x):
@@ -919,12 +1003,14 @@ def build():
     pitots()
     canopy()
     cockpit()
-    nose_door, main_door, slot = bays()
+    nose_doors, main_doors, slot = bays()
     lpj.mirror_object(bpy.data.objects['Nacelle_L'])
+    for o in [o for o in bpy.data.objects if o.name.startswith('Nozzle') and o.name.endswith('_L')]:
+        lpj.mirror_object(o)
     lpj.mirror_object(bpy.data.objects['Glove_L'])
     lpj.mirror_object(bpy.data.objects['Fillet_L'])
-    nose_gear(nose_door)
-    main_gear(main_door, slot)
+    nose_gear(nose_doors)
+    main_gear(main_doors, slot)
     hook()
     lpj.gear_pose(0.0)
     bpy.context.view_layer.update()
