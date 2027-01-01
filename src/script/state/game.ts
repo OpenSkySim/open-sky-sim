@@ -42,6 +42,7 @@ import { GLOBE_CLOUD_UNIFORMS, cloudHandover, cloudShape, cloudWeather, ecefOfSc
 import { ATMOSPHERE_SHELL_UNIFORMS, SHELL_MAX_AREAS, bakedInsideRadiusM } from '../scene/models/lib/atmosphereShellModelBuilder';
 import { earthMap } from '../scene/earthMap';
 import { GlobeSnowMap } from '../scene/globeSnowMap';
+import { adjustColourInPlace } from '../scene/materials/shaders/colourAdjust';
 import { SPACE_FOG } from '../scene/materials/shaders/spaceFog';
 import { HAZE_UNIFORMS, setScatterSun } from '../scene/materials/shaders/haze';
 import { Model } from '../scene/models/models';
@@ -4399,8 +4400,7 @@ export class Game {
                 // stays on, but only for the globe map where nothing was baked.
                 this.updateAtmosphereShell();
                 ATMOSPHERE_SHELL_UNIFORMS.uMapMode.value = 1;
-                (ATMOSPHERE_SHELL_UNIFORMS.uMapWater.value as THREE.Color)
-                    .set(PaletteColor(this.palette, PaletteCategory.TERRAIN_WATER));
+                this.setShellMapWater();
                 // Never the globe over baked terrain: the map keeps the bake.
                 ATMOSPHERE_SHELL_UNIFORMS.uGlobe.value = 0;
                 SPACE_FOG.scale = 0;
@@ -4648,7 +4648,7 @@ export class Game {
         u.uInsideM.value = Math.min(inside, mapFromM < Infinity ? mapFromM * 0.9 : Infinity);
         u.uRampM.value = EDGE_LIFT_FADE_M;
         u.uRampTopM.value = this.planetTerrain.edgeLiftTopM;
-        (u.uMapWater.value as THREE.Color).set(PaletteColor(this.palette, PaletteCategory.TERRAIN_WATER));
+        this.setShellMapWater();
         const light = this.palette.light ?? [1, 1, 1];
         (u.uFillLight.value as THREE.Vector3).set(light[0], light[1], light[2]);
         u.uSun.value.copy(SUN_DIRECTION);
@@ -4660,6 +4660,13 @@ export class Game {
         // The view ray (rotation, projection, viewport) is set per draw by the
         // shell itself: the fovea and the weapons-target MFD draw it through
         // cameras of their own.
+    }
+
+    /** The globe map's low-altitude sea: the baked sea's colour, with the player's water adjustment on it as there. */
+    private setShellMapWater(): void {
+        const water = ATMOSPHERE_SHELL_UNIFORMS.uMapWater.value as THREE.Color;
+        water.set(PaletteColor(this.palette, PaletteCategory.TERRAIN_WATER));
+        adjustColourInPlace(water, this.configService.colourAdjust.getActive().water);
     }
 
     /** The snow on the ground; made when a date is first set. */
