@@ -378,7 +378,7 @@ interface AircraftManifest {
 }
 
 /** The shipped aircraft the spawn menu and the mission editor offer; the other shipped ones stay loadable by id. */
-export const OFFERED_AIRCRAFT: readonly string[] = ['su25utg_v2', 'su27kub', 'su33_v4', 'mig35', 'lp_ka29', 'lp_yak44'];
+export const OFFERED_AIRCRAFT: readonly string[] = ['f22', 'su25utg_v2', 'su27kub', 'su33_v4', 'mig35', 'lp_ka29', 'lp_yak44'];
 
 /** The aircraft flown when the saved choice is not offered. */
 export const DEFAULT_AIRCRAFT_ID = 'su33_v4';
