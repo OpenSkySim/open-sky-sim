@@ -449,3 +449,27 @@ export function applyArrestorVelocity(
     vel.addScaledVector(deckAxis, -dv);
     return true;
 }
+
+const HOOK_MODEL_FORWARD = new THREE.Vector3(0, 0, 1);
+const hookSwing = new THREE.Quaternion();
+const hookSwung = new THREE.Quaternion();
+
+/**
+ * World attitude of the drawn hook (arm along model +Z). The arm is laid on *downBody* in the aircraft's own
+ * frame and swung from there towards *stowedBody*, then turned with the aircraft, so it keeps the same side
+ * up on every heading and bank (a shortest arc taken in world axes does not).
+ */
+export function arrestorHookQuaternion(
+    aircraft: THREE.Quaternion,
+    downBody: THREE.Vector3,
+    stowedBody: THREE.Vector3,
+    deploy: number,
+    out: THREE.Quaternion,
+): THREE.Quaternion {
+    out.setFromUnitVectors(HOOK_MODEL_FORWARD, downBody);
+    if (deploy < 1) {
+        hookSwing.setFromUnitVectors(downBody, stowedBody);
+        out.premultiply(hookSwung.identity().slerp(hookSwing, 1 - deploy));
+    }
+    return out.premultiply(aircraft);
+}

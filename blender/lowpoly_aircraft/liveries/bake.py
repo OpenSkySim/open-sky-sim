@@ -1,10 +1,11 @@
 """Bake the Hangar's Paint skins into an .aircraft.pack as liveries, for the sim.
 
-    blender -b --factory-startup -P bake.py -- <unpainted.pack> <paint.json> <out dir> [--db viewer/db/aircraft/<id>]
+    blender -b --factory-startup -P bake.py -- <unpainted.pack> <paint.json> <out dir> [--db viewer/db/aircraft/<id>] [--gear-only]
 
 The shapes are cut into the skin by the builder's own lpa/paint.py, in the order the Hangar draws them.
 --db adds what was painted by hand in the Hangar. Writes <out dir>/<id>.aircraft.pack; rerun it after the
 model is rebuilt or a skin is repainted. The default skin stays as built.
+The gear doors take the same shapes, looked up with the doors shut. --gear-only adds just them to a baked pack.
 """
 import json
 import sys
@@ -110,14 +111,34 @@ def pieces_of(ob, tris):
     return out
 
 
-def paint_skin(files, parts, base, regions):
-    """{path: repainted GLB} for the body and every surface that has skin."""
+def closed_pose(data):
+    """The gear GLB posed as its clips start (gear up, doors shut); the pack's own pose is gear down."""
+    js, blob = paint.read_glb(data)
+    for anim in js.get('animations', []):
+        for channel in anim['channels']:
+            node = js['nodes'][channel['target']['node']]
+            first = paint.read_accessor(js, blob, anim['samplers'][channel['sampler']]['output'])[0]
+            node[channel['target']['path']] = list(first)
+    return paint.write_glb(js, blob)
+
+
+def door_meshes(data):
+    js, _ = paint.read_glb(data)
+    return {n['mesh'] for n in js['nodes'] if 'mesh' in n and 'door' in n.get('name', '').lower()}
+
+
+def paint_skin(files, parts, base, regions, gear=None):
+    """{path: repainted GLB} for the body, every surface that has skin and the gear doors (of *gear*)."""
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
     made = []                                                  # (path, key, object, triangles)
-    for path, offset in parts:
+    doors = door_meshes(files[gear]) if gear else set()
+    for path, offset in parts + ([(gear, (0, 0, 0))] if doors else []):
         prims = {}
-        for mi, pi, tri, _ in paint.triangles(files[path], offset, {paint.GREY}):
+        data = closed_pose(files[path]) if path == gear else files[path]
+        for mi, pi, tri, _ in paint.triangles(data, offset, {paint.GREY}):
+            if path == gear and mi not in doors:
+                continue
             prims.setdefault((mi, pi), []).append(tri)
         for key, tris in prims.items():
             made.append((path, key, make_object(f'{path}:{key}', tris), tris))
@@ -130,18 +151,28 @@ def paint_skin(files, parts, base, regions):
     return {path: paint.assemble(*paint.read_glb(files[path]), prims) for path, prims in out.items()}
 
 
-def main(src, paint_json, out_dir, db=None):
+def main(src, paint_json, out_dir, db=None, gear_only=False):
     with zipfile.ZipFile(src) as z:
         files = {n: z.read(n) for n in z.namelist()}
     manifest = json.loads(files['manifest.json'])
     aid = manifest['id']
     parts = [(manifest['body'], (0, 0, 0))] + [(s['path'], tuple(s['pivot'])) for s in manifest['surfaces']]
+    gear = manifest.get('gear')
+    # --gear-only: the pack is baked already; add the painted doors and leave every other model as it is.
+    baked = {e['id']: e for e in manifest.get('liveries', [])}
     liveries = [{'id': 'default', 'name': 'Grey'}]
     counts = {}
     for skin in json.loads(Path(paint_json).read_text(encoding='utf8'))['skins'][1:]:
         lid = skin['id']
         base, regions = with_db(skin, lid, db and Path(db))
-        painted = paint_skin(files, parts, base or '#aeb2b4', regions)
+        painted = paint_skin(files, parts, base or '#aeb2b4', regions, gear)
+        gear_name = f'{aid}_liv_{lid}_gear.glb'
+        if gear in painted:
+            files[gear_name] = stitch.stitch_glb(painted[gear])
+        if gear_only:
+            if gear in painted:
+                baked[lid]['gear'] = gear_name
+            continue
         body = f'{aid}_liv_{lid}.glb'
         files[body] = painted[manifest['body']]
         entry = {'id': lid, 'name': skin['name'], 'body': body}
@@ -151,12 +182,16 @@ def main(src, paint_json, out_dir, db=None):
                 files[surfaces[s['role']]] = painted[s['path']]
         if surfaces:
             entry['surfaces'] = surfaces
+        if gear in painted:
+            entry['gear'] = gear_name
         liveries.append(entry)
         js, _ = paint.read_glb(files[body])
         counts[lid] = sum(js['accessors'][p['indices']]['count'] // 3 for m in js['meshes'] for p in m['primitives'])
-    manifest['liveries'] = liveries
+    if not gear_only:
+        manifest['liveries'] = liveries
     files['manifest.json'] = json.dumps(manifest, indent=1).encode()
-    stitch.stitch_files(files)
+    if not gear_only:
+        stitch.stitch_files(files)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out / f'{aid}.aircraft.pack', 'w', zipfile.ZIP_DEFLATED) as z:
@@ -167,4 +202,5 @@ def main(src, paint_json, out_dir, db=None):
 
 if __name__ == '__main__':
     args = sys.argv[sys.argv.index('--') + 1:]
-    main(args[0], args[1], args[2], args[args.index('--db') + 1] if '--db' in args else None)
+    main(args[0], args[1], args[2], args[args.index('--db') + 1] if '--db' in args else None,
+         '--gear-only' in args)

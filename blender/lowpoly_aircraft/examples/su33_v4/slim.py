@@ -397,6 +397,38 @@ def thicken(ob, t, smooth):
     ob.data.update()
 
 
+# The bare metal of the rear engine bays: from BAY_S aft on top and underneath, from SIDE_S on the flanks.
+BAY_METAL, BAY_S, SIDE_S = '#6d7278', 16.5, 18.5
+
+
+def paint_engine_bays(lpj):
+    """Colours the nacelles' rear skin metal grey. Done after the reduction, which would melt the edge away."""
+    m = lpj.material(BAY_METAL)
+    for ob in [o for o in bpy.data.objects if o.type == 'MESH' and o.name.startswith('Nacelle_')]:
+        inv = ob.matrix_world.inverted()
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        for station in (BAY_S, SIDE_S):
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:],
+                                   plane_co=inv @ Vector((0, lpj.Y(station), 0)),
+                                   plane_no=ob.matrix_world.to_3x3().transposed() @ Vector((0, 1, 0)))
+        if m.name not in ob.data.materials:
+            ob.data.materials.append(m)
+        slot = ob.data.materials.find(m.name)
+        skin = {i for i, x in enumerate(ob.data.materials) if x.name in ('VEHICLE_PLANE_GREY', '#8a8784')}
+        bm.normal_update()
+        turn = ob.matrix_world.to_3x3()
+        for f in bm.faces:
+            if f.material_index not in skin:
+                continue
+            c = ob.matrix_world @ f.calc_center_median()
+            n = turn @ f.normal
+            if c.y - lpj.Y(0) > (SIDE_S if abs(n.x) > abs(n.z) else BAY_S):
+                f.material_index = slot
+        bm.to_mesh(ob.data)
+        bm.free()
+
+
 def slim(lpj, budget, smooth=40):
     obs = parts()
     lines = {o.name: long_lines(o) for o in obs if o.name in LENGTHWISE or o.name.startswith(SPANWISE)}
@@ -459,6 +491,7 @@ def slim(lpj, budget, smooth=40):
         if o.get('thick'):
             thicken(o, o['thick'], smooth)
             del o['thick']
+    paint_engine_bays(lpj)
     bpy.context.view_layer.update()
     return {'before': before, 'seen': seen, 'after': tris(parts()), 'cost': worst, 'halves': [m.ob.name for m in M if m.half],
             'pairs': len(pairs), 'parts': sorted(((tris([m.ob]), m.ob.name) for m in M), reverse=True)}

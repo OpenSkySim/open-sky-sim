@@ -38,6 +38,7 @@ import { PLAYER_SIM_ID } from '../../physics/sim/simIds';
 import {
     arrestorCableStartWorld,
     arrestorHookPlacementForAircraft,
+    arrestorHookQuaternion,
     ArrestorCarrierPose,
     DEFAULT_ARRESTOR_HOOK_BODY,
     DEFAULT_ARRESTOR_HOOK_HINGE,
@@ -267,10 +268,10 @@ export class PlayerEntity implements Entity {
     private readonly _wreckVel = new THREE.Vector3();
     private readonly _hinge = new THREE.Vector3();
     private readonly _hookDir = new THREE.Vector3();
-    private readonly _hookStowedDir = new THREE.Vector3();
     /** Body-frame arm direction with the hook stowed (the aircraft's own, else straight aft). */
     private readonly _hookStowedBody = new THREE.Vector3(0, 0, -1);
-    private readonly _qStowed = new THREE.Quaternion();
+    private readonly _qBodyFromWorld = new THREE.Quaternion();
+    private _hookShownStowed = false;
     private readonly _hookTip = new THREE.Vector3();
     private readonly _hookTipBody = new THREE.Vector3(...DEFAULT_ARRESTOR_HOOK_BODY);
     /** Live carrier pose for latched-hook sheave aiming; falls back to default origin. */
@@ -389,6 +390,7 @@ export class PlayerEntity implements Entity {
 
         const tailhookModel = this.models.getModel(def.tailhook?.model ?? 'lib:tailhook');
         this.modelTailhook = new LODHelper(tailhookModel);
+        this._hookShownStowed = !!def.tailhook?.model;
         this.trackAircraftModel(tailhookModel);
 
         const hook = arrestorHookPlacementForAircraft(def);
@@ -1158,8 +1160,9 @@ export class PlayerEntity implements Entity {
                         targetWidth, camera, palette,
                         SceneLayers.EntityFlats, SceneLayers.EntityVolumes, lists, 0);
                 }
-                // Tailhook only once the pilot lowers it (H); hidden while stowed.
-                const showTailhook = this._showcaseMode
+                // An aircraft with a hook model of its own shows it stowed under the tail as well; the
+                // stand-in hook appears only once the pilot lowers it (H).
+                const showTailhook = this._showcaseMode || this._hookShownStowed
                     || this.hookState !== AircraftDeviceState.RETRACTED;
                 if (showTailhook && this.modelTailhook) {
                     this.renderTailhook(targetWidth, camera, palette, lists);
@@ -1251,16 +1254,10 @@ export class PlayerEntity implements Entity {
                 .applyQuaternion(this.displayQuaternion);
             this._hookDir.normalize();
         }
-        this._q.setFromUnitVectors(FORWARD, this._hookDir);
-
+        // Stowed, the arm lies flush aft along the belly; it swings down from there.
+        this._hookDir.applyQuaternion(this._qBodyFromWorld.copy(this.displayQuaternion).invert());
         const deploy = this._showcaseMode ? 1 : this.hookProgressUnit;
-        if (deploy < 1) {
-            // Stowed arm lies flush aft along the belly; it swings down from there.
-            this._hookStowedDir.copy(this._hookStowedBody).applyQuaternion(this.displayQuaternion);
-            this._qStowed.setFromUnitVectors(FORWARD, this._hookStowedDir);
-            this._qStowed.slerp(this._q, deploy);
-            this._q.copy(this._qStowed);
-        }
+        arrestorHookQuaternion(this.displayQuaternion, this._hookDir, this._hookStowedBody, deploy, this._q);
 
         this.modelTailhook.addToRenderList(
             this._hinge, this._q, this.obj.scale,

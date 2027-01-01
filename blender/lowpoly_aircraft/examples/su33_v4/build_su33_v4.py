@@ -6,6 +6,7 @@ slim(lpj, 5571) from slim.py and export().
 Frame: Blender -Y forward, +X left wing, +Z up; station s = metres aft of the probe tip.
 """
 import itertools
+from mathutils.bvhtree import BVHTree
 import importlib
 import json
 import math
@@ -290,7 +291,7 @@ def weld_close(ob, skin, near=.035):
     mine.free()
 
 
-def skin_door(name, skin, thick):
+def skin_door(name, skin, thick, face=-1):
     """A door from the skin of skin_cut(): its right half is the left one mirrored, as slim.py leaves the hull. Built
     as the bare skin; slim.py thins it like the hull and only then gives it an inner side `thick` up, which so never
     cuts through the outer one. Returns the door and its border edges."""
@@ -310,7 +311,7 @@ def skin_door(name, skin, thick):
         bm.faces.new(vs)
     border = [(e.verts[0].co.copy(), e.verts[1].co.copy()) for e in bm.edges if len(e.link_faces) == 1]
     ob = lpj.mesh_object(name, bm, [GREY], 'Gear', smooth_deg=SMOOTH)
-    if sum(p.normal.z * p.area for p in ob.data.polygons) > 0:       # an open skin: face it down, out of the belly
+    if sum(p.normal.z * p.area for p in ob.data.polygons) * face < 0:  # an open skin: face it out (face: -1 belly, 1 spine)
         ob.data.flip_normals()
     ob['thick'] = thick
     return ob, border
@@ -1120,26 +1121,37 @@ def sec_top(s, x):
 
 BRAKE = [(9.80, .399), (10.1, .46), (10.4, .519), (11.0, .513), (11.5, .508), (12.0, .47), (12.5, .435), (12.94, .394)]   # s, half width
 BRAKE_OPEN = 54
+HAIR = .003
 
 
 def airbrake():
     """A hollow panel over a well in the spine, pushed open by one long jack on the centreline, as in the reference."""
     half = lambda s: float(np.interp(s, *zip(*BRAKE)))
     skin = lambda s, x, off=0.0: Vector((x, Y(s), sec_top(s, abs(x)) + off))
-    # the well: shallow under the panel, with a deep channel for the jack
+    hull = bpy.data.objects['Fuselage']
+    tree = BVHTree.FromObject(hull, bpy.context.evaluated_depsgraph_get())    # the skin as it is, before the well
+    surface = lambda s, x: tree.ray_cast(hull.matrix_world.inverted() @ Vector((x, Y(s), 4)), Vector((0, 0, -1)))[0].z
+    # the well, its rim the panel's own outline: the panel is the very skin cut out of it, so no gap or step is left
     rows = []
-    for s, _ in BRAKE:
-        w = half(s) + .006
+    for s, w in BRAKE:
         rows.append([skin(s, -w, .3), skin(s, -w, -.11), skin(s, 0, -.13), skin(s, w, -.11), skin(s, w, .3)])
-    rows[0], rows[-1] = [p - Vector((0, .012, 0)) for p in rows[0]], [p + Vector((0, .02, 0)) for p in rows[-1]]
-    cut(bpy.data.objects['Fuselage'], lpj.loft('Brake_Cut', rows, RIB, 'Body'))
+    SKIN['brake'] = skin_cut(hull, lpj.loft('Brake_Cut', rows, RIB, 'Body'))
     chan = [[Vector((x, Y(s), z)) for x, z in ((-.11, top), (-.11, low), (.11, low), (.11, top))]
             for s, low, top in ((10.86, 1.12, 1.6), (12.955, .755, 1.35))]
-    cut(bpy.data.objects['Fuselage'], lpj.loft('Channel_Cut', chan, RIB, 'Body'))
-    us = (-1, -.75, -.4, 0, .4, .75, 1)
-    ob = lpj.loft('Airbrake', [[skin(s, u * w, .006) for u in us] + [skin(s, u * w, -.034) for u in reversed(us)] for s, w in BRAKE],
-                  GREY, 'Body', smooth_deg=SMOOTH)
-    ribs = [lpj.loft(f'BrakeRib{next(PART)}', [[skin(s, k * x, z) for x, z in ((.27, -.03), (.31, -.03), (.31, -.08), (.27, -.08))]
+    cut(hull, lpj.loft('Channel_Cut', chan, RIB, 'Body'))
+    ob, rim = skin_door('Airbrake', SKIN.pop('brake'), .03, face=1)
+    SEAMS.append((('Fuselage',), rim, .0015))
+    # a hairline all round: the panel's rim is drawn in by HAIR, so its outline still reads as a panel
+    xs, ys = [p.co.x for p in ob.data.vertices], [p.co.y for p in ob.data.vertices]
+    edge = {tuple(round(c, 4) for c in p) for e in rim for p in e}
+    for v in ob.data.vertices:
+        if tuple(round(c, 4) for c in v.co) in edge:
+            v.co.x -= math.copysign(HAIR, v.co.x) if abs(v.co.x) > .05 else 0
+            v.co.y += HAIR if v.co.y < min(ys) + .02 else -HAIR if v.co.y > max(ys) - .02 else 0
+    SEAMS.append((('speedbrake',), [tuple(Vector((p.x - (math.copysign(HAIR, p.x) if abs(p.x) > .05 else 0),
+                                                   p.y + (HAIR if p.y < min(ys) + .02 else -HAIR if p.y > max(ys) - .02 else 0), p.z))
+                                         for p in e) for e in rim], .0015))
+    ribs = [lpj.loft(f'BrakeRib{next(PART)}', [[Vector((k * x, Y(s), surface(s, k * x) - d)) for x, d in ((.27, .025), (.31, .025), (.31, .075), (.27, .075))]
                                                for s in (10.0, 10.6, 11.2, 11.8, 12.4, 12.8)], GREY, 'Body') for k in (1, -1)]
     eye, foot = Vector((0, Y(10.97), 1.19)), Vector((0, Y(12.80), .86))
     ribs += [lpj.loft(f'BrakeRib{next(PART)}', [[Vector((k * x, y, z)) for x, y, z in ((.03, eye.y - .06, 1.30), (.03, eye.y + .10, 1.29), (.03, eye.y + .03, 1.16), (.03, eye.y - .03, 1.16))],

@@ -3224,7 +3224,7 @@ function paintObjs() {
   for (const s of current.surfaces) if (s.cfg.control !== 'spin') add(s.node, fromS, true);
   // Gear doors take paint in any colour (a mod import's doors keep their own, e.g. the Su-25T's
   // white): they close flush with the hull and are seen with it.
-  const isDoor = o => /GearDoor/i.test(o.name || '') || /GearDoor/i.test((o.parent && o.parent.name) || '');
+  const isDoor = o => /Door(?!Stay)/i.test(o.name || '') || /Door(?!Stay)/i.test((o.parent && o.parent.name) || '');
   add(current.gearScene, fromS, true, isDoor);
   add(current.hook && current.hook.node, fromS, true);
   paintObjsMemo = { key, out };
