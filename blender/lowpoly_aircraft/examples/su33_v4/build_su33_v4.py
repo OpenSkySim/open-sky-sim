@@ -1088,13 +1088,15 @@ def tails():
     pair(tip, (3.2, Y(18.25), -.10), (3.2, Y(20.7), -.10), 'stabFold', 'elevator', control='fold', signs=(1.0, -1.0), range_deg=90)
     F = Rows('fin', (ray_line(1.2, 18.9508, .0972), ray_line(3.1, 19.134, -.087), ray_line(3.6, 18.77, -5.98)))
     fle = ray_line(1.2, 16.0978, .8412)
-    h_r = ray_line(.942, 17.949, .3168)
+    h_line = ray_line(.942, 17.949, .3168)
+    kink = .76                                                   # below it the rudder's front edge drops upright
+    h_r = lambda z: h_line(max(z, kink))
     base = mpanel('FinBase_L', F, (.03, .37), fle, None, us=(0, .12, .5, 1), fin=True)
     for v in base.data.vertices:                                # its hidden foot must not hang into the open wheel bay
         w = base.matrix_world @ v.co
         if w.y < Y(BAY[1]) and w.z < .36:
             v.co.z += .36 - w.z
-    fin = mpanel('Fin_L', F, (.37, 2.66), fle, h_r, us=(0, .15, .5, 1), fin=True)
+    fin = mpanel('Fin_L', F, (.37, kink, 2.66), fle, h_r, us=(0, .15, .5, 1), fin=True)
     tip = mpanel('FinTip_L', F, (2.66, 3.1, 3.545, 3.693), None, None, us=(0, .15, .5, 1), fin=True)
     vent = mpanel('Ventral_L', Rows('ventral', (lambda z: 18.543, ray_line(-1.0, 18.2059, 5.396))), (-.2, -.9375, -1.14), None, None, us=(0, .15, .5, 1), fin=True)
     foot = []                                                    # the fin's foot: as wide as the fin is at its thickest, back to the moving fairing
@@ -1106,8 +1108,8 @@ def tails():
     mir = {o.name: lpj.mirror_object(o) for o in (base, fin, tip, vent, foot)}
     merge_fin((base, fin, tip, foot), 'Fin_L')                   # the fin is one object per side, welded where its pieces meet
     merge_fin(tuple(mir[n] for n in names), 'Fin_R')
-    rud = mpanel('Rudder_L', F, (.37 + G, 2.66 - G), h_r, None, us=(0, .4, 1), fin=True)
-    pair(rud, hinge(F, .4, h_r(.4), True), hinge(F, 2.66, h_r(2.66), True), 'rudder', kind='rudder', range_deg=25)
+    rud = mpanel('Rudder_L', F, (.37 + G, kink, 2.66 - G), h_r, None, us=(0, .4, 1), fin=True)
+    pair(rud, hinge(F, .4, h_line(.4), True), hinge(F, 2.66, h_r(2.66), True), 'rudder', kind='rudder', range_deg=25)
 
 
 def sec_top(s, x):

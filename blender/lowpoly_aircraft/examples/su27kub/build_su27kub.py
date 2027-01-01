@@ -487,13 +487,15 @@ def tails():
          controls=('stabilatorLeft', 'stabilatorRight'), range_deg=20)
     F = Rows('fin', (ray_line(1.2, 18.9508, .0972), ray_line(3.1, 19.134, -.087), ray_line(3.6, 18.77, -5.98)))
     fle = ray_line(1.2, 16.0978, .8412)
-    h_r = ray_line(.942, 17.88, .3168)                           # a little more rudder than the Su-33's
+    h_line = ray_line(.942, 17.88, .3168)                         # a little more rudder than the Su-33's
+    kink = .76                                                   # below it the rudder's front edge drops upright
+    h_r = lambda z: h_line(max(z, kink))
     base = mpanel('FinBase_L', F, (.03, .37), fle, None, us=(0, .12, .5, 1), fin=True)
     for v in base.data.vertices:                                # its hidden foot must not hang into the open wheel bay
         w = base.matrix_world @ v.co
         if w.y < Y(BAY[1]) and w.z < .36:
             v.co.z += .36 - w.z
-    fin = mpanel('Fin_L', F, (.37, 2.66), fle, h_r, us=(0, .15, .5, 1), fin=True)
+    fin = mpanel('Fin_L', F, (.37, kink, 2.66), fle, h_r, us=(0, .15, .5, 1), fin=True)
     tip = mpanel('FinTip_L', F, (2.66, 3.1), None, None, us=(0, .15, .5, 1), fin=True)
     cap = mpanel('FinCap_L', F, (3.1, 3.545, 3.693), None, None, us=(0, .15, .5, 1), fin=True, mat=WHITE)
     vent = mpanel('Ventral_L', Rows('ventral', (lambda z: 18.543, ray_line(-1.0, 18.2059, 5.396))), (-.2, -.9375, -1.14), None, None,
@@ -508,8 +510,8 @@ def tails():
     mir = {o.name: lpj.mirror_object(o) for o in (*pieces, vent)}
     merge_fin(pieces, 'Fin_L')
     merge_fin(tuple(mir[n] for n in names), 'Fin_R')
-    rud = mpanel('Rudder_L', F, (.37 + G, 2.66 - G), h_r, lambda z: RUDDER_TE, us=(0, .4, 1), fin=True)
-    pair(rud, hinge(F, .4, h_r(.4), True), hinge(F, 2.66, h_r(2.66), True), 'rudder', kind='rudder', range_deg=22)
+    rud = mpanel('Rudder_L', F, (.37 + G, kink, 2.66 - G), h_r, lambda z: RUDDER_TE, us=(0, .4, 1), fin=True)
+    pair(rud, hinge(F, .4, h_line(.4), True), hinge(F, 2.66, h_r(2.66), True), 'rudder', kind='rudder', range_deg=22)
 
 
 # ---------------------------------------------------------------- crew ladder
