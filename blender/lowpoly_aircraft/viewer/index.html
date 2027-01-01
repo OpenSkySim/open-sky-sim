@@ -683,7 +683,7 @@ async function showModel(entry, keep = null) {
   for (const seat of manifest.pilotSeats || []) {
     const g = await load('models/pilot.gltf.json');
     if (stale()) return;
-    seatPilot(g);
+    seatPilot(g, THREE.MathUtils.degToRad(manifest.pilotRecline || 0));
     // The figure ships without normals; the game gives it flat face normals, as here.
     g.scene.traverse(o => {
       if (o.isMesh && !o.geometry.getAttribute('normal')) {
@@ -742,7 +742,11 @@ async function showModel(entry, keep = null) {
 // the Rest clip's pose) is bent to them, as the game's pilotBody.ts does. PILOT_BONES: the order _SKIN_BONES counts in.
 const PILOT_BONES = ['Pelvis', 'Torso', 'Head', 'UpperArmL', 'ForearmL', 'UpperArmR', 'ForearmR',
   'ThighL', 'ShinL', 'FootL', 'ThighR', 'ShinR', 'FootR'];
-function seatPilot(g) {
+// A reclined seat (manifest pilotRecline), as the game's pilotRecline.ts: the whole figure leans back about its eye
+// point, its legs turned back about the hips and its arms about the shoulders.
+const RECLINE_LIMBS = { ThighL: 'ThighL', ShinL: 'ThighL', FootL: 'ThighL', ThighR: 'ThighR', ShinR: 'ThighR', FootR: 'ThighR',
+  UpperArmL: 'UpperArmL', ForearmL: 'UpperArmL', UpperArmR: 'UpperArmR', ForearmR: 'UpperArmR' };
+function seatPilot(g, lean = 0) {
   const pose = name => {
     const clip = g.animations.find(c => c.name === name);
     if (!clip) return null;
@@ -760,6 +764,19 @@ function seatPilot(g) {
   for (const n of ['Scalp', 'Hair']) { const o = g.scene.getObjectByName(n); if (o) o.visible = false; }  // under the helmet
   const body = g.scene.getObjectByName('Body'), at = body && body.geometry.attributes;
   if (!at || !at._skin_bones) return;
+  if (lean) {
+    const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean);
+    const part = b => g.scene.getObjectByName(b);
+    const joints = Object.fromEntries(Object.values(RECLINE_LIMBS).map(j => [j, part(j).position.clone()]));
+    for (const [b, j] of Object.entries(RECLINE_LIMBS)) {
+      const o = part(b);
+      o.position.sub(joints[j]).applyQuaternion(turn).add(joints[j]);
+      o.quaternion.premultiply(turn);
+      o.updateMatrix();
+      sit.m[PILOT_BONES.indexOf(b)].copy(o.matrix);
+    }
+    g.scene.rotation.x = -lean;
+  }
   const move = rest.m.map((m, i) => sit.m[i].clone().multiply(m.clone().invert()));
   const p = new THREE.Vector3(), q = new THREE.Vector3(), sum = new THREE.Vector3();
   for (let i = 0; i < at.position.count; i++) {
@@ -3407,7 +3424,9 @@ function paintDraw() {
 function paintFromSet(part = false) {
   const lc = c => String(c || '#aeb2b4').toLowerCase();
   const all = skinsBuilt(PT.file), def = all[0];
-  const own = !part && all.find(s => s.id === PT.skin && PT.bodyFile && PT.bodyFile === skinBodyFile(s.id));
+  // A skin the pack has no body for (paint.json only) is shown on the default body, like one added here.
+  const own = !part && all.find(s => s.id === PT.skin && PT.bodyFile && current && PT.bodyFile !== current.manifest.body
+                                      && PT.bodyFile === skinBodyFile(s.id));
   if (own) return new Set([lc(own.base)]);
   const set = new Set([lc(def && def.base)]);
   // Built without a paint scheme (no paint.json base, e.g. the Yak-44E): the hull keeps the

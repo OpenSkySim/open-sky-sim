@@ -351,6 +351,7 @@ interface AircraftManifest {
     attachments?: { name: string; position: [number, number, number]; forward: [number, number, number]; own?: boolean }[] | null;
     cockpitOffset?: [number, number, number];
     pilotSeats?: [number, number, number][] | null;
+    pilotRecline?: number | null;
     spawn?: { offset?: number; rotation?: number; dotColors?: [number, number, number] };
     groundOffsetY?: number;
     /** Height (m) of the model's origin over the runway on its drawn wheels; the default legs' without it. */
@@ -522,6 +523,7 @@ function manifestToDef(id: string, m: AircraftManifest): FlyableAircraftDef {
         collisionMesh: m.collisionMesh ?? undefined,
         cockpitOffset: m.cockpitOffset ?? [0, 1.0, 6.0],
         pilotSeats: m.pilotSeats ?? undefined,
+        pilotRecline: m.pilotRecline ?? undefined,
         spawn: m.spawn ?? undefined,
         attachments: m.attachments ?? undefined,
         fx: { wingtips: m.fx?.wingtips ?? null, nozzles: m.fx?.nozzles ?? null, nozzleRadius: m.fx?.nozzleRadius ?? null },

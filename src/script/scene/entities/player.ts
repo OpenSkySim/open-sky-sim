@@ -139,6 +139,7 @@ export class PlayerEntity implements Entity {
     private modelPilots: CockpitPilot[] = [];
     /** Where the pilots sit under this airframe's canopy (body frame); none without a canopy to sit under. */
     private pilotSeats: THREE.Vector3[] = [];
+    private pilotRecline = 0;
     private readonly _pilotPos = new THREE.Vector3();
     /** The pilot has climbed out (on foot, Game.onFoot): no seated pilot, and the jet held where it stands. */
     private pilotOut = false;
@@ -355,6 +356,7 @@ export class PlayerEntity implements Entity {
             this.fx.onBodyModelLoaded(model);
             this.trackAircraftModel(model);
             this.pilotSeats = pilotSeatsForBody(model, def, def.body).map(s => new THREE.Vector3(...s));
+            this.pilotRecline = def.pilotRecline ?? 0;
             this.bodyBox = bodyBounds(model);
         }));
         const shadowModel = this.models.getModel(def.shadow);
@@ -1166,6 +1168,7 @@ export class PlayerEntity implements Entity {
                 if (!crashed && !this.pilotOut) {
                     this.pilotSeats.forEach((seat, i) => {
                         this.modelPilots[i] ??= this.newPilotModel();
+                        this.modelPilots[i].recline = this.pilotRecline;
                         this._pilotPos.copy(seat)
                             .multiply(this.obj.scale)
                             .applyQuaternion(this.displayQuaternion).add(this.displayPosition);

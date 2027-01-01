@@ -235,6 +235,8 @@ def export_pack(out_dir: str, pack: bool = True) -> dict:
     }
     if scene.get('lpa_pilot_seats'):
         manifest['pilotSeats'] = [_vec(s) for s in json.loads(scene['lpa_pilot_seats'])]
+    if scene.get('lpa_pilot_recline'):
+        manifest['pilotRecline'] = round(float(scene['lpa_pilot_recline']), 2)
     if scene.get('lpa_rest_height'):
         manifest['groundRestHeightM'] = round(float(scene['lpa_rest_height']), 4)
     if scene.get('lpa_gear_sag'):

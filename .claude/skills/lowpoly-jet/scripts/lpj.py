@@ -1581,11 +1581,12 @@ def stats() -> dict:
 
 # ------------------------------------------------------------------ export
 def finish(aircraft_id: str, name: str, cockpit, pilot_seats=None, description: str | None = None,
-           rest_height: float | None = None, gear_sag: float | None = None) -> None:
+           rest_height: float | None = None, gear_sag: float | None = None, pilot_recline: float | None = None) -> None:
     """Scene properties lpa's export reads (body frame), wing-tip FX points from the widest Body
     vertices, and a ground shadow from the Body footprint. cockpit: Blender point of the eye.
     rest_height: metres from z = 0 down to the tyres' lowest point; without it the sim stands the model on 2.0 m legs.
-    gear_sag: metres the shock struts sink under the parked aircraft (strut_part); stiff legs without it."""
+    gear_sag: metres the shock struts sink under the parked aircraft (strut_part); stiff legs without it.
+    pilot_recline: degrees the ejection seats lean back; the sim leans its pilots about their eye points."""
     sc = bpy.context.scene
     sc['lpa_id'] = aircraft_id
     sc['lpa_name'] = name
@@ -1598,6 +1599,8 @@ def finish(aircraft_id: str, name: str, cockpit, pilot_seats=None, description: 
         sc['lpa_gear_sag'] = gear_sag
     if pilot_seats:
         sc['lpa_pilot_seats'] = json.dumps([to_body(p) for p in pilot_seats])
+    if pilot_recline:
+        sc['lpa_pilot_recline'] = pilot_recline
     verts = [o.matrix_world @ v.co for o in coll('Body').objects if o.type == 'MESH' for v in o.data.vertices]
     left = max(verts, key=lambda v: v.x)
     sc['lpa_wingtips'] = [to_body(left), to_body(Vector((-left.x, left.y, left.z)))]

@@ -92,6 +92,7 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
     private modelPilots: CockpitPilot[] = [];
     /** Where the pilots sit under this airframe's canopy (body frame); none without a canopy to sit under. */
     private pilotSeats: THREE.Vector3[] = [];
+    private pilotRecline = 0;
     private readonly _pilotPos = new THREE.Vector3();
     private gearAnimated = false;
     private gearAnimReady = false;
@@ -231,6 +232,7 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
         this.modelBody = new LODHelper(this.models.getModel(def.body, (_, model) => {
             this.fx.onBodyModelLoaded(model);
             this.pilotSeats = pilotSeatsForBody(model, def, def.body).map(s => new THREE.Vector3(...s));
+            this.pilotRecline = def.pilotRecline ?? 0;
         }));
         this.modelShadow = new LODHelper(this.models.getModel(def.shadow), 5);
 
@@ -656,6 +658,7 @@ export class AiAircraftEntity implements Entity, Combatant, WeaponsTarget {
             if (!crashed) {
                 this.pilotSeats.forEach((seat, i) => {
                     this.modelPilots[i] ??= this.newPilotModel();
+                    this.modelPilots[i].recline = this.pilotRecline;
                     this._pilotPos.copy(seat)
                         .multiply(this.scale)
                         .applyQuaternion(this.displayQuaternion).add(this.displayPosition);

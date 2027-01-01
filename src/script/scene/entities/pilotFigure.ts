@@ -18,6 +18,7 @@ import { CROPPED_HAIR_COLOUR, CrewDress, croppedHair, croppedHead } from './crew
 import { updateUniforms } from '../utils';
 import { DEFAULT_PILOT_LOOK, PILOT_LOOKS, PilotLook, suitTint } from './pilotLook';
 import { PILOT_CLIP_REST, PILOT_CLIP_SIT } from './pilotWalk';
+import { RECLINE_LIMBS, counterLean, reclineQuaternion } from './pilotRecline';
 
 /** The pilot model. */
 export const PILOT_MODEL_URL = 'assets/pilot.glb';
@@ -142,6 +143,31 @@ export class PilotFigure {
         this.skin();
     }
 
+    /** The Sit pose's own limb positions, kept so a new lean starts from them. */
+    private sitLimbs: { part: THREE.Object3D; joint: string; position: THREE.Vector3; quaternion: THREE.Quaternion }[] | undefined;
+
+    /** Sitting in a cockpit, the limbs set for a seat leaning back by `radians` (the caller leans the whole figure). */
+    poseSeated(radians: number): void {
+        if (!this.lod || !this.model) return;
+        if (!this.sitLimbs) {
+            this.poseStill(PILOT_CLIP_SIT);
+            this.sitLimbs = (this.model.lod[0]?.volumes ?? [])
+                .filter(part => RECLINE_LIMBS[partBone(part)] !== undefined)
+                .map(part => ({
+                    part, joint: RECLINE_LIMBS[partBone(part)],
+                    position: part.position.clone(), quaternion: part.quaternion.clone(),
+                }));
+        }
+        const joints = new Map(this.sitLimbs.map(l => [partBone(l.part), l.position]));
+        for (const { part, joint, position, quaternion } of this.sitLimbs) {
+            part.position.copy(position);
+            part.quaternion.copy(quaternion);
+            counterLean(part.position, part.quaternion, joints.get(joint)!, radians);
+            part.updateMatrix();
+        }
+        this.skin();
+    }
+
     private showHead(): void {
         for (const o of this.helmetParts) o.visible = this._helmet;
         for (const o of this.bareParts) o.visible = !this._helmet;
@@ -156,13 +182,25 @@ export class PilotFigure {
 export class CockpitPilot {
     readonly figure: PilotFigure;
     private readonly seat: LODHelper;
+    private lean = 0;
+    private readonly leaned = new THREE.Quaternion();
+    private readonly leanTurn = new THREE.Quaternion();
 
     constructor(models: ModelManager, look: PilotLook = DEFAULT_PILOT_LOOK, onModel?: (model: Model) => void) {
         this.figure = new PilotFigure(models, look, true, f => {
-            f.poseStill(PILOT_CLIP_SIT);
+            f.poseSeated(this.lean);
             if (f.model) onModel?.(f.model);
         });
         this.seat = new LODHelper(models.getModel(PILOT_SEAT_MODEL_URL, (_url, model) => onModel?.(model)));
+    }
+
+    /** How far the seat leans back (degrees, AircraftDef.pilotRecline). */
+    set recline(degrees: number) {
+        const radians = THREE.MathUtils.degToRad(degrees);
+        if (radians === this.lean) return;
+        this.lean = radians;
+        reclineQuaternion(radians, this.leanTurn);
+        this.figure.poseSeated(radians);
     }
 
     addToRenderList(
@@ -170,6 +208,7 @@ export class CockpitPilot {
         targetWidth: number, camera: THREE.Camera, palette: Palette,
         flatsId: string, volumesId: string, lists: Map<string, THREE.Scene>,
     ): void {
+        quaternion = this.leaned.copy(quaternion).multiply(this.leanTurn);
         this.figure.lod?.addToRenderList(position, quaternion, scale, targetWidth, camera, palette, flatsId, volumesId, lists);
         this.seat.addToRenderList(position, quaternion, scale, targetWidth, camera, palette, flatsId, volumesId, lists);
     }
