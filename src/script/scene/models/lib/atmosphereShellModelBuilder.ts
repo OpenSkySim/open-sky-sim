@@ -528,8 +528,7 @@ ${GLOBE_CLOUD_PARS}
       }
     }
 
-    // Only once the dome has all but gone: stars do not show through a daylit sky.
-    vec3 star = vec3(stars(dir)) * smoothstep(0.9, 1.0, uWeight);
+    vec3 star = vec3(stars(dir));
 
     if (discTop <= 0.0) {
       // Misses the shell altogether: only the stars are behind it. A terrain
@@ -655,7 +654,11 @@ ${GLOBE_CLOUD_PARS}
       alpha = 1.0 - mean;
     } else if (!fallback) {
       // Open sky over the limb: the stars shine through what air is in front.
-      emission += star * transmittance;
+      // Lower down, where the sky's exposure is raised, they show wherever it
+      // is dark enough behind them: overhead by day, all over by night.
+      vec3 behind = 1.0 - exp(-radiance * uExposure * uSkyGain);
+      float dark = 1.0 - smoothstep(0.03, 0.2, dot(behind, vec3(0.2126, 0.7152, 0.0722)));
+      emission += star * transmittance * max(dark, smoothstep(0.9, 1.0, uWeight));
       // The shell's own sky takes the place of the dome (crossfaded by
       // uSkyWeight) rather than lying over it, so the dome has nothing left to
       // show when it is switched off.
@@ -704,6 +707,11 @@ ${GLOBE_CLOUD_PARS}
       }
       vec3 surface = mix(albedo, uSurface, water);
       mapWater = water;
+      // The air's own glow over the sea is most of what is seen of it from up
+      // here, and turned it pale: it is thinned over water where the air is
+      // clear, and left whole towards the horizon, where sea and land fade alike.
+      vec3 seaAir = emission * (1.0 - 0.7 * water * dot(transmittance, vec3(1.0 / 3.0)));
+      toned = 1.0 - exp(-seaAir * uExposure);
 
       // The cloud layer's shadow on the map; the scene's ground takes its below.
       float sunShade = 1.0 - groundShadow;
@@ -713,7 +721,7 @@ ${GLOBE_CLOUD_PARS}
       // daylight beside terrain that went black at night.
       vec3 ambient = mix(0.25 * uFillLight, vec3(0.02), uWeight);
       vec3 lit = (transmittance * (surface * (sunT * sunShade * direct * 3.0 + ambient) + sunT * glint * water * step(0.0, mu)));
-      globeColour = vec4(1.0 - exp(-(emission + lit) * uExposure), 1.0);
+      globeColour = vec4(1.0 - exp(-(seaAir + lit) * uExposure), 1.0);
       // Low down the fill outside the areas is drawn as land, so the map's
       // water is painted on it too, in the bake's sea colour like the map mode.
       globeColour.rgb = mix(globeColour.rgb, uMapWater, water * (1.0 - uWeight));
@@ -811,7 +819,8 @@ export const ATMOSPHERE_SHELL_UNIFORMS = {
     uSkyWeight: { value: 0 },
     uSkyGain: { value: 1 },
     uExposure: { value: 4 },
-    uSurface: { value: new THREE.Vector3(0.03, 0.09, 0.22) },
+    // Deep navy: uExposure lifts it about fourfold, and the air adds its own blue.
+    uSurface: { value: new THREE.Vector3(0.002, 0.008, 0.035) },
     uEcefX: { value: new THREE.Vector3(1, 0, 0) },
     uEcefY: { value: new THREE.Vector3(0, 0, -1) },
     uGlobe: { value: 0 },
