@@ -11,6 +11,7 @@ import type { ControlAxis } from '../scene/entities/aircraftDef';
 import { Fm2AircraftConfig, configOnLegs, defaultFm2Config, fm2GroundRestHeight } from '../physics/fm2/fm2AircraftConfig';
 import { AircraftTailhookConfig, ControlSurfaceConfig, FlyableAircraftDef, GearStrutConfig, AircraftCollisionMesh, SwingWingsConfig } from '../scene/entities/aircraftDef';
 import { aircraftPackStore, toPackUrl } from './aircraftPack';
+import { BUILTIN_PACKS } from './builtinPacks';
 
 const HINGE_RANGE = Math.PI / 6;
 
@@ -376,6 +377,22 @@ interface AircraftManifest {
     }[] | null;
 }
 
+/** The shipped aircraft the spawn menu and the mission editor offer; the other shipped ones stay loadable by id. */
+export const OFFERED_AIRCRAFT: readonly string[] = ['su25utg_v2', 'su27kub', 'su33_v4', 'mig35', 'lp_ka29', 'lp_yak44'];
+
+/** The aircraft flown when the saved choice is not offered. */
+export const DEFAULT_AIRCRAFT_ID = 'su33_v4';
+
+const SHIPPED_AIRCRAFT = new Set([
+    ...BUILTIN_PACKS.map(p => p.id), 'f22', 'f22m1', 'f14', 'su33d', 'su33d_v2',
+]);
+
+/** Whether the menus offer `id` (a pack or livery id): the chosen shipped ones, and any pack the player brought. */
+export function isOffered(id: string): boolean {
+    const packId = id.split('~')[0];
+    return OFFERED_AIRCRAFT.includes(packId) || !SHIPPED_AIRCRAFT.has(packId);
+}
+
 /** Spawn-menu id of a pack's extra livery (the first livery keeps the pack id). */
 export function liveryAircraftId(packId: string, liveryId: string): string {
     return `${packId}~${liveryId}`;
@@ -578,6 +595,11 @@ export class AircraftRegistry {
 
     list(): FlyableAircraftDef[] {
         return this.order.map(id => this.defs.get(id)!).filter(Boolean);
+    }
+
+    /** What the menus list (isOffered). */
+    offered(): FlyableAircraftDef[] {
+        return this.list().filter(def => isOffered(def.id));
     }
 
     /** Fetch, unpack, and register a mod pack; resolves to its id (or undefined on failure). */

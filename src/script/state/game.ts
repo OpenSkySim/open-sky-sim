@@ -167,7 +167,7 @@ import {
     fadeOutBootProgress, setBootProgress, setBootStreaming, startStreamHoldBar,
 } from '../osd/bootProgress';
 import { SpawnPanel } from '../osd/spawnPanel';
-import { AircraftRegistry, buildF22Def, groupAircraftByModel } from './aircraftRegistry';
+import { AircraftRegistry, DEFAULT_AIRCRAFT_ID, buildF22Def, groupAircraftByModel, isOffered } from './aircraftRegistry';
 import { mergePackLists, PackEntry } from './builtinPacks';
 import { FlyableAircraftDef } from '../scene/entities/aircraftDef';
 import { flightConfigWithArrestorHook } from '../scene/entities/arrestorCables';
@@ -1637,7 +1637,7 @@ export class Game {
         const settings = loadSettings();
         setBootProgress(5, 'Building scene...');
         await this.setupScene(settings.spawnMode);
-        this.selectAircraftById(settings.aircraftId, 'f22');
+        this.selectAircraftById(isOffered(settings.aircraftId) ? settings.aircraftId : DEFAULT_AIRCRAFT_ID, 'f22');
         setBootProgress(74, 'Loading aircraft...');
         // beginFlight's spawn overwrites this.cameraRoute with the spawn's
         // own pose (see syncSpawnCameraUrl), so the URL's route has to be
@@ -1691,7 +1691,7 @@ export class Game {
     }
 
     private aircraftModelGroups() {
-        return groupAircraftByModel([...this.aircraftRegistry.list()]);
+        return groupAircraftByModel(this.aircraftRegistry.offered());
     }
 
     private selectedAircraftDef(): FlyableAircraftDef | undefined {
@@ -5835,7 +5835,7 @@ export class Game {
         if (!this.missionEditor) {
             // The waypoint editor: its panel in the left pane, its routes over the map.
             const editor = this.missionEditor = new MissionEditor({
-                aircraft: this.aircraftRegistry.list().map(d => ({
+                aircraft: this.aircraftRegistry.offered().map(d => ({
                     id: d.id, name: d.name, model: d.modelName, livery: d.liveryName, pylons: pylonsOf(d),
                 })),
                 defaultAircraftId: this.currentDef.id,
