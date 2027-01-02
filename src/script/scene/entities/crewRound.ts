@@ -88,7 +88,35 @@ export function crewWalks<P extends { x: number; y: number; z: number; heading: 
     return walks;
 }
 
-export class CrewWalk {
+/** Where one who walks is and how they go: a CrewWalk now, or as recorded for a replay. */
+export interface CrewPace {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    speed: number;
+    grade: number;
+    settled: number;
+    walking: boolean;
+    solo?: SoloAct;
+}
+
+/** Floats per recorded CrewPace: x, y, z, heading, speed, grade, settled, walking, stop. */
+export const CREW_PACE_FLOATS = 9;
+const PACE_HEADING = 3;
+/** From here on not blended but taken from the earlier frame. */
+const PACE_STEPPED = 7;
+
+/** Recorded paces `k` (0..1) of the way from `a` to `b`, into `out`. */
+export function blendCrewPaces(a: Float32Array, b: Float32Array, k: number, out: Float32Array): void {
+    for (let i = 0; i < a.length; i++) {
+        const f = i % CREW_PACE_FLOATS;
+        const d = f >= PACE_STEPPED ? 0 : f === PACE_HEADING ? wrap(b[i] - a[i]) : b[i] - a[i];
+        out[i] = a[i] + d * k;
+    }
+}
+
+export class CrewWalk implements CrewPace {
     x: number;
     y: number;
     z: number;
@@ -145,6 +173,19 @@ export class CrewWalk {
     /** What they do at that stop; undefined at the post (its own). */
     get solo(): SoloAct | undefined {
         return this.stops[this.stop].solo;
+    }
+
+    /** As they are now, into the recording's `out` at `o`. */
+    capture(out: Float32Array, o: number): void {
+        out.set([this.x, this.y, this.z, this.heading, this.speed, this.grade, this.settled, this.walking ? 1 : 0, this.stop], o);
+    }
+
+    /** As recorded at `from[o]`; this walk itself stays where it is. */
+    recorded(from: Float32Array, o: number): CrewPace {
+        return {
+            x: from[o], y: from[o + 1], z: from[o + 2], heading: from[o + 3], speed: from[o + 4], grade: from[o + 5], settled: from[o + 6],
+            walking: from[o + 7] !== 0, solo: this.stops[from[o + 8]]?.solo,
+        };
     }
 
     /** `inWay`: someone on foot, whom they wait for rather than walk into; `others` who walk. */

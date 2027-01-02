@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { FrameShift } from '../terrain/geodesy';
 import { FORWARD } from '../utils/math';
+import type { BarricadeReplayState, BarricadeWebState } from '../scene/entities/barricadeEntity';
+import type { CrewSpot } from '../scene/entities/pilotCrew';
+import type { PilotWalkerEntity } from '../scene/entities/pilotWalker';
+import { blendCrewPaces } from '../scene/entities/crewRound';
 import { blendPosition } from './flightRecorder';
 import { newSurfaceInputs, readSurfaceInputs, SURFACE_INPUT_FLOATS, SurfaceInputs, writeSurfaceInputs } from '../scene/entities/surfaceInputs';
 
@@ -18,6 +22,8 @@ export const ROUND_STRIDE = 7;
  * ever applied for under one sample interval, so the error stays a metre.
  */
 const ROUND_REPLAY_SPEED_MPS = 1200;
+/** Webbing that moved less than this (m) anywhere since the last copy kept is the same copy: a net hanging still costs nothing. */
+const WEB_STILL_M = 0.002;
 
 /** One aircraft's state at one instant, as recorded for a replay. */
 export interface ActorState {
@@ -46,6 +52,30 @@ export function newActorState(): ActorState {
     };
 }
 
+/** The pilot walking about, as recorded: in the ship's frame aboard her, else in the scene's. */
+export interface OnFootState {
+    walker: PilotWalkerEntity;
+    onCarrier: boolean;
+    position: THREE.Vector3;
+    heading: number;
+    speedMps: number;
+    grade: number;
+    seated: boolean;
+    indoors: boolean;
+    lampShare: number;
+}
+
+/** Everyone aboard the carrier, and the pilot on foot. */
+export interface CrewState {
+    /** The clock the ship's company go by (s). */
+    clock: number;
+    /** Those who walk, CREW_PACE_FLOATS each (CrewWalk.capture). */
+    paces: Float32Array;
+    /** The other pilots and where each stands; a new array whenever one changes. */
+    pilots: readonly { walker: PilotWalkerEntity; spot: CrewSpot }[];
+    onFoot?: OnFootState;
+}
+
 /** What a frame of the world holds; built by the caller, copied by {@link WorldRecorder.record}. */
 export interface WorldFrameInput {
     /** Stable small integer per aircraft for the whole recording, with its state. */
@@ -53,6 +83,10 @@ export interface WorldFrameInput {
     /** The sim's projectile buffer and how many rounds in it are live. */
     rounds?: { buffer: Float32Array; count: number };
     carrier?: { position: THREE.Vector3; quaternion: THREE.Quaternion };
+    /** The ship's barricade: its rig and webbing, in the ship's frame. */
+    barricade?: BarricadeReplayState;
+    /** Kept as given, not copied. */
+    crew?: CrewState;
 }
 
 interface WorldFrame {
@@ -61,6 +95,9 @@ interface WorldFrame {
     rounds: Float32Array | undefined;
     /** px py pz qx qy qz qw, kept in doubles: the ship is what the deck landing is measured against. */
     carrier: Float64Array | undefined;
+    /** Ship-relative, so a re-base leaves it alone. */
+    barricade: BarricadeReplayState | undefined;
+    crew: CrewState | undefined;
 }
 
 /**
@@ -102,7 +139,23 @@ export class WorldRecorder {
         const carrier = c
             ? Float64Array.of(c.position.x, c.position.y, c.position.z, c.quaternion.x, c.quaternion.y, c.quaternion.z, c.quaternion.w)
             : undefined;
-        this.frames.push({ t, actors, rounds, carrier });
+        const b = input.barricade;
+        const barricade = b && { ...b, web: b.web && this.keepWeb(b.web) };
+        this.frames.push({ t, actors, rounds, carrier, barricade, crew: input.crew });
+    }
+
+    /** A copy of the webbing for the recording, sharing the last frame's positions while it hangs still. */
+    private keepWeb(web: BarricadeWebState): BarricadeWebState {
+        const last = this.length > 0 ? this.frames[this.frames.length - 1].barricade?.web : undefined;
+        const still = last?.generation === web.generation && last.positions.length === web.positions.length
+            && last.positions.every((p, i) => Math.abs(p - web.positions[i]) < WEB_STILL_M);
+        return {
+            generation: web.generation,
+            positions: last && still ? last.positions : web.positions.slice(),
+            body: web.body && Array.from(web.body),
+            bodyBox: web.bodyBox,
+            pendantsHeld: web.pendantsHeld,
+        };
     }
 
     /** Drop every frame older than `t` (the player recorder's start). */
@@ -121,7 +174,7 @@ export class WorldRecorder {
         const p = new THREE.Vector3();
         const q = new THREE.Quaternion();
         for (let f = this.head; f < this.frames.length; f++) {
-            const { actors, rounds, carrier } = this.frames[f];
+            const { actors, rounds, carrier, crew } = this.frames[f];
             for (let o = 0; o < actors.length; o += ACTOR_STRIDE) {
                 shift.point(p.set(actors[o + 1], actors[o + 2], actors[o + 3]));
                 actors[o + 1] = p.x; actors[o + 2] = p.y; actors[o + 3] = p.z;
@@ -137,6 +190,9 @@ export class WorldRecorder {
                     shift.orientation(q.set(rounds[o + 3], rounds[o + 4], rounds[o + 5], rounds[o + 6]));
                     rounds[o + 3] = q.x; rounds[o + 4] = q.y; rounds[o + 5] = q.z; rounds[o + 6] = q.w;
                 }
+            }
+            if (crew?.onFoot && !crew.onFoot.onCarrier) {
+                shift.point(crew.onFoot.position);
             }
             if (carrier) {
                 shift.point(p.set(carrier[0], carrier[1], carrier[2]));
@@ -252,6 +308,76 @@ export class WorldRecorder {
         outQuaternion.copy(_qa).slerp(_qb, k);
         return true;
     }
+
+    /**
+     * The barricade at `t`, its stanchions and webbing blended between the
+     * two frames around it; undefined when none was recorded then. The
+     * webbing's positions are good until the next call.
+     */
+    sampleBarricade(t: number): BarricadeReplayState | undefined {
+        const i = this.frameAt(t);
+        if (i < 0) return undefined;
+        const f0 = this.frames[i];
+        const f1 = this.frames[Math.min(i + 1, this.frames.length - 1)];
+        const b0 = f0.barricade;
+        const b1 = f1.barricade;
+        const dt = f1.t - f0.t;
+        // Fresh webbing (another generation) is a cut, not a movement.
+        if (!b0 || !b1 || dt <= 0 || b0.generation !== b1.generation) return b0;
+        const k = THREE.MathUtils.clamp((t - f0.t) / dt, 0, 1);
+        const raise = b0.raise + (b1.raise - b0.raise) * k;
+        const w0 = b0.web;
+        const w1 = b1.web;
+        if (!w0 || !w1 || w0.positions.length !== w1.positions.length) return { ...b0, raise };
+        let positions = w0.positions;
+        if (w1.positions !== w0.positions) {
+            const n = positions.length;
+            if (this.webBlend.length !== n) this.webBlend = new Float32Array(n);
+            for (let j = 0; j < n; j++) {
+                this.webBlend[j] = w0.positions[j] + (w1.positions[j] - w0.positions[j]) * k;
+            }
+            positions = this.webBlend;
+        }
+        let body = w0.body;
+        if (w0.body && w1.body) {
+            const p0 = w0.body;
+            const p1 = w1.body;
+            _qa.set(p0[3], p0[4], p0[5], p0[6]).slerp(_qb.set(p1[3], p1[4], p1[5], p1[6]), k);
+            body = [
+                p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k, p0[2] + (p1[2] - p0[2]) * k,
+                _qa.x, _qa.y, _qa.z, _qa.w];
+        }
+        return { ...b0, raise, web: { ...w0, positions, body } };
+    }
+    private webBlend = new Float32Array(0);
+
+    /** The crew at `t`, blended; undefined when none was recorded then. Its paces are good until the next call. */
+    sampleCrew(t: number): CrewState | undefined {
+        const i = this.frameAt(t);
+        if (i < 0) return undefined;
+        const f0 = this.frames[i];
+        const f1 = this.frames[Math.min(i + 1, this.frames.length - 1)];
+        const a = f0.crew;
+        const b = f1.crew;
+        const dt = f1.t - f0.t;
+        if (!a || !b || dt <= 0 || a.paces.length !== b.paces.length) return a;
+        const k = THREE.MathUtils.clamp((t - f0.t) / dt, 0, 1);
+        if (this.paceBlend.length !== a.paces.length) this.paceBlend = new Float32Array(a.paces.length);
+        blendCrewPaces(a.paces, b.paces, k, this.paceBlend);
+        let onFoot = a.onFoot;
+        const to = b.onFoot;
+        // Into another pilot's boots, or on or off the ship: a cut.
+        if (onFoot && to && onFoot.walker === to.walker && onFoot.onCarrier === to.onCarrier) {
+            const turn = to.heading - onFoot.heading;
+            onFoot = {
+                ...onFoot,
+                position: onFoot.position.clone().lerp(to.position, k),
+                heading: onFoot.heading + Math.atan2(Math.sin(turn), Math.cos(turn)) * k,
+            };
+        }
+        return { clock: a.clock + (b.clock - a.clock) * k, paces: this.paceBlend, pilots: a.pilots, onFoot };
+    }
+    private paceBlend = new Float32Array(0);
 }
 
 function findActor(actors: Float32Array, id: number): number {

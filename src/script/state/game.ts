@@ -99,9 +99,9 @@ import { CARRIER_CG_ABOVE_HOOK_M, ILS_GLIDESLOPE_TAN } from '../scene/entities/o
 import { ExteriorDataEntity } from '../scene/entities/overlay/exteriorData';
 import { HUDEntity } from '../scene/entities/overlay/hud';
 import { PerfHudEntity } from '../scene/entities/overlay/perfHud';
-import { PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
+import { AircraftDeviceState, PlayerEntity, PlayerSpawnState } from '../scene/entities/player';
 import { CrewGesture, SoloAct, attend, fade, newGesture } from '../scene/entities/crewAct';
-import { CrewWalk, crewWalks } from '../scene/entities/crewRound';
+import { CREW_PACE_FLOATS, CrewPace, CrewWalk, crewWalks } from '../scene/entities/crewRound';
 import { ALL_CREW_POSTS, CrewPost, crewGesture, crewPostInView } from '../scene/entities/shipCrew';
 import { CREW_HALF_DEPTH_M, CREW_HALF_WIDTH_M, CREW_PICK_HEIGHT_M, CrewSpot, KUZ_CREW_SPOTS, pickPoint, pickStandingPilot } from '../scene/entities/pilotCrew';
 import { pilotLook } from '../scene/entities/pilotLook';
@@ -199,7 +199,7 @@ import { HeightFieldSender, MirrorFocus, SerializedHeightField } from '../terrai
 import { rebaseMeshCollider, rebaseRunway, rebaseSkiJump, rebaseSurfacePad } from './worldRebase';
 import { FlightRecorder, ReplayCamera, ReplayPlayer, newReplayCamera, newReplayPose } from './flightRecorder';
 import { downloadBlob, Mp4VideoWriter, videoExportSupported } from './videoWriter';
-import { ActorState, newActorState, WorldRecorder } from './worldRecorder';
+import { ActorState, CrewState, newActorState, WorldRecorder } from './worldRecorder';
 import { copyEffectEvent, EffectEvent, EffectEventLog } from './effectEventLog';
 import { SimAircraftSpawn, SimFlightModelKind, SimGunConfig, SimHitEvent } from '../physics/sim/simTypes';
 import { PLAYER_SIM_ID, WINGMAN_SIM_ID, aiSimId } from '../physics/sim/simIds';
@@ -723,6 +723,8 @@ const SIT_CLICK_REACH_M = 1.8;
 const SEAT_PICK_RADIUS_M = 0.35;
 /** A press and release this close (page px) is a click on a pilot, not a drag. */
 const PILOT_CLICK_SLOP_PX = 5;
+/** A replay that goes on by more than this (s) between two frames has jumped: the crew are there at once. */
+const REPLAY_CREW_MAX_STEP_S = 0.5;
 /** A click on a lift or door counts if nothing of the ship stands in the way up to this short of the face hit (m). */
 const MACHINE_PICK_CLEAR_M = 0.15;
 /** Your own pilot in the cockpit, for the pointer: a ball this big round their eye (m). */
@@ -1043,7 +1045,7 @@ export class Game {
     private readonly outdoorEntities = new Set<Entity>();
     private readonly hangarEntities = new Set<Entity>();
     private readonly unseenBelowDeckFilter = (entity: Entity): boolean =>
-        entity === this.onFootWalker
+        entity === this.walkedFigure
         || !(!this.carrierView.outside && this.outdoorEntities.has(entity))
         && !(!this.carrierView.hangar && this.hangarEntities.has(entity));
     /** F9-toggled live FPS / draw-call / terrain-LOD readout. */
@@ -1392,6 +1394,9 @@ export class Game {
     private replayEffects: EffectFields | undefined;
     /** Replay time the replay's effects have been run up to; undefined to start them over. */
     private replayEffectsAt: number | undefined;
+    /** The crew as the replay shows them now, and the replay time they were last moved to. */
+    private replayCrew: CrewState | undefined;
+    private replayCrewAt: number | undefined;
     /** What the replay moved or hid, as it was live, to put back on exit. */
     private replayLive: {
         carrier?: { position: THREE.Vector3; quaternion: THREE.Quaternion };
@@ -1483,9 +1488,10 @@ export class Game {
         this.cameraUpdaters.set(PlayerViewState.FIXED, this.fixedCameraUpdater);
         this.cameraUpdaters.set(PlayerViewState.CHASE, new ChaseCameraUpdater(this.player, this.playerCamera.main));
         this.cameraUpdaters.set(PlayerViewState.ON_FOOT, this.onFootCameraUpdater = new OnFootCameraUpdater(this.player, this.playerCamera.main,
-            () => this.onFoot && this.onFootWalker
-                ? { position: this.onFootShown(this.onFootWalker), heading: this.onFootWalker.heading }
-                : undefined,
+            () => {
+                const walker = this.walkedFigure;
+                return walker && { position: this.onFootShown(walker), heading: walker.heading };
+            },
             (x, z) => this.onFootCameraGroundAt(x, z),
             (x, z) => this.aircraftTopOver(x, z),
             (from, to) => this.onFootCameraClear(from, to)));
@@ -3123,6 +3129,11 @@ export class Game {
         pose.devices.throttle = this.player.throttleUnit;
         pose.crashed = this.player.isCrashed;
         pose.alive = this.player.isAlive();
+        const gear = this.player.landingGear;
+        pose.devices.gear = gear === AircraftDeviceState.EXTENDED || gear === AircraftDeviceState.EXTENDING;
+        pose.devices.gearShown = this.player.gearShown;
+        pose.devices.hook = this.player.hookShown;
+        pose.arrestorLatch = this.player.arrestorLatch;
         this.player.captureSurfaceInputs(pose.surfaces);
         this.captureReplayCamera(pose.camera);
         if (this.recorder.record(delta, pose)) {
@@ -3174,6 +3185,9 @@ export class Game {
             actors,
             rounds: { buffer: this.combatSim.getProjectileBuffer(), count: this.combatSim.getProjectileCount() },
             carrier: kuz ? { position: kuz.position, quaternion: kuz.quaternion } : undefined,
+            barricade: kuz && this.barricade?.captureReplayState(
+                this.playerBarricadeEngagement() !== BarricadeEngagement.NONE),
+            crew: this.captureCrew(),
         });
         this.worldRecorder.trimBefore(this.recorder.startTime);
         this.effectLog.trimBefore(this.recorder.startTime - REPLAY_EFFECT_LOOKBACK_S);
@@ -3182,7 +3196,7 @@ export class Game {
     /**
      * Put the world where it was at replay time `t`: the other aircraft
      * (hidden when they were not flying then), the rounds in the air, the
-     * ship, and the wrecks only once something has crashed.
+     * ship and its barricade, and the wrecks only once something has crashed.
      */
     private applyWorldReplay(t: number): void {
         if (!this.replayLive) {
@@ -3203,6 +3217,19 @@ export class Game {
         this.worldRecorder.sampleRounds(t, this.replayRounds);
         this.weaponsField?.setReplayRounds(this.replayRounds);
         this.driveReplayEffects(t);
+        const rig = this.worldRecorder.sampleBarricade(t);
+        // The webbing goes with the aircraft where the replay draws it, as it does live.
+        this.barricade?.setReplayState(rig && { ...rig, web: rig.web && { ...rig.web, drawn: this.playerAsDrawn() } });
+        this.replayCrewTo(t);
+    }
+
+    /** The player where it is drawn, for the webbing to go with it (BarricadeEntity.webToDrawn). */
+    private playerAsDrawn(): { position: THREE.Vector3; quaternion: THREE.Quaternion; velocity: THREE.Vector3 } {
+        return {
+            position: this.player.getDisplayPosition(),
+            quaternion: this.player.getDisplayQuaternion(),
+            velocity: this.player.getDisplayVelocity(),
+        };
     }
 
     /** The other aircraft and the ship where they were at `t`. */
@@ -3338,6 +3365,8 @@ export class Game {
             ai.setReplayState(undefined);
         }
         this.weaponsField?.setReplayRounds(undefined);
+        this.barricade?.setReplayState(undefined);
+        this.restoreCrewFromReplay();
         if (this.kuz && live.carrier) {
             this.kuz.position.copy(live.carrier.position);
             this.kuz.quaternion.copy(live.carrier.quaternion);
@@ -5020,8 +5049,8 @@ export class Game {
             this._orbitPivot.copy(f2Subject.getDisplayPosition());
         } else if (this.view === PlayerViewState.CARRIER_OVER_STERN && this.kuz) {
             this._orbitPivot.copy(this.kuz.position);
-        } else if (this.view === PlayerViewState.ON_FOOT && this.onFootWalker) {
-            this._orbitPivot.copy(this.onFootShown(this.onFootWalker));
+        } else if (this.view === PlayerViewState.ON_FOOT && this.walkedFigure) {
+            this._orbitPivot.copy(this.onFootShown(this.walkedFigure));
             this._orbitPivot.y += ON_FOOT_AIM_HEIGHT_M;
         } else {
             this._orbitPivot.copy(this.player.getDisplayPosition());
@@ -9231,7 +9260,7 @@ export class Game {
      * The pilots aboard, once the carrier's floors are in: shown standing at
      * their spots (moving with the ship), and only within sight of it.
      */
-    private syncCrew(delta = 0): void {
+    private syncCrew(delta = 0, replay?: CrewState): void {
         if (!this.carrierWalk) return;
         if (this.crew.length === 0) {
             this.crew = KUZ_CREW_SPOTS.map((spot, i) => {
@@ -9249,7 +9278,8 @@ export class Game {
         }
         const frame = this.carrierWalkFrame;
         const camera = this.playerCamera.main.position;
-        for (const { walker, spot } of this.crew) {
+        // Nobody yet when the recording began: where they are found.
+        for (const { walker, spot } of replay?.pilots.length ? replay.pilots : this.crew) {
             frame.toWorld(this._frameV.set(spot.x, spot.y, spot.z), walker.position);
             frame.toWorld(this._frameV.set(0, 0, 0), walker.floorOrigin);
             walker.heading = spot.heading + frame.yaw();
@@ -9265,7 +9295,100 @@ export class Game {
             else this.hangarEntities.delete(walker);
             walker.still = inHangar && !this.carrierView.hangar || !this.figureInView(spot.x, spot.y, spot.z);
         }
-        this.syncShipCrew(camera, delta);
+        this.syncShipCrew(camera, delta, replay);
+    }
+
+    /** The pilot on foot, drawn: the replay's while one plays. */
+    private get walkedFigure(): PilotWalkerEntity | undefined {
+        return this.replaying ? this.replayCrew?.onFoot?.walker : this.onFoot && this.onFootWalker;
+    }
+
+    /** Everyone aboard, and the pilot on foot, for the recording. */
+    private captureCrew(): CrewState {
+        const paces = new Float32Array(this.crewWalks.length * CREW_PACE_FLOATS);
+        this.crewWalks.forEach((walk, i) => walk.capture(paces, i * CREW_PACE_FLOATS));
+        const w = this.onFootWalker;
+        const frame = this.onFoot?.frame;
+        return {
+            clock: this.crewClock,
+            paces,
+            pilots: this.crew,
+            onFoot: w && frame && {
+                walker: w,
+                onCarrier: frame.onCarrier,
+                position: frame.toLocal(w.position, new THREE.Vector3()),
+                heading: w.heading - frame.yaw(),
+                speedMps: w.speedMps,
+                grade: w.grade,
+                seated: w.seated,
+                indoors: w.indoors,
+                lampShare: w.lampShare,
+            },
+        };
+    }
+
+    /** Everyone aboard, and the pilot on foot, where they were at replay time `t`, moving as they did. */
+    private replayCrewTo(t: number): void {
+        const was = this.replayCrewAt;
+        this.replayCrewAt = t;
+        // A seek (or the loop back to the start) is a jump, not a stretch of walking.
+        const delta = was === undefined || t < was || t - was > REPLAY_CREW_MAX_STEP_S ? 0 : t - was;
+        const crew = this.replayCrew = this.worldRecorder.sampleCrew(t);
+        if (!crew) return;
+        if (this.onFootWalker) this.onFootWalker.enabled = false;
+        for (const { walker } of this.crew) walker.enabled = false;
+        for (const { walker } of crew.pilots) this.castPilot(walker, false);
+        this.syncCrew(delta, crew);
+        const { onFoot } = crew;
+        if (onFoot) {
+            const { walker } = onFoot;
+            const frame = onFoot.onCarrier ? this.carrierWalkFrame : this.sceneWalkFrame;
+            this.castPilot(walker, true);
+            frame.toWorld(onFoot.position, walker.position);
+            frame.toWorld(this._frameV.set(0, 0, 0), walker.floorOrigin);
+            walker.footGround = onFoot.onCarrier
+                ? (x, z, fromY) => this.carrierFloorAt(x, z, fromY)
+                : (x, z) => this.groundHeightAt(x, z);
+            walker.heading = onFoot.heading + frame.yaw();
+            walker.speedMps = onFoot.speedMps;
+            walker.grade = onFoot.grade;
+            walker.seated = onFoot.seated;
+            walker.indoors = onFoot.indoors;
+            walker.lampShare = onFoot.lampShare;
+            walker.still = false;
+            walker.enabled = true;
+        }
+        this.player.setPilotOut(onFoot !== undefined);
+        // The world holds still in a replay (scene.update is not run): these move by its clock.
+        const figures = new Set([...crew.pilots, ...this.crew, ...this.shipCrew].map(m => m.walker));
+        figures.add(onFoot?.walker);
+        for (const walker of figures) {
+            if (walker?.enabled) walker.update(delta);
+        }
+    }
+
+    /** `walker` as the pilot on foot, seen through what hides them, or as one of those standing about. */
+    private castPilot(walker: PilotWalkerEntity, onFoot: boolean): void {
+        walker.xray = onFoot;
+        walker.footGround = onFoot
+            ? (x, z, fromY) => this.onFootFloorAt(x, z, fromY)
+            : (x, z, fromY) => this.carrierFloorAt(x, z, fromY);
+    }
+
+    /** Everyone back in their live parts after a replay; the live flight's next frame places them. */
+    private restoreCrewFromReplay(): void {
+        this.replayCrewAt = undefined;
+        if (!this.replayCrew) return;
+        this.replayCrew = undefined;
+        for (const { walker } of this.crew) this.castPilot(walker, false);
+        if (this.onFootWalker) {
+            this.castPilot(this.onFootWalker, true);
+            this.onFootWalker.enabled = this.onFoot !== undefined;
+            this.onFootWalker.seated = this.onFoot?.seat?.seated === true;
+        }
+        this.player.setPilotOut(this.onFoot !== undefined);
+        this.syncOnFootWalker();
+        this.syncCrew();
     }
 
     /**
@@ -9273,11 +9396,13 @@ export class Game {
      * on the level of the pilot on foot (or the camera, with nobody on foot), and
      * those on the flight deck from anywhere near it.
      */
-    private syncShipCrew(camera: THREE.Vector3, delta: number): void {
-        this.crewClock += delta;
+    private syncShipCrew(camera: THREE.Vector3, delta: number, replay?: CrewState): void {
+        if (!replay) this.crewClock += delta;
+        const clock = replay?.clock ?? this.crewClock;
         const frame = this.carrierWalkFrame;
         const at = this._shipCrewAt;
-        const visitor = this.onFoot?.frame.onCarrier ? this.onFoot.controller : undefined;
+        const live = this.onFoot?.frame.onCarrier ? this.onFoot.controller : undefined;
+        const visitor = replay ? (replay.onFoot?.onCarrier ? replay.onFoot.position : undefined) : live;
         if (visitor) {
             at.set(visitor.x, visitor.y, visitor.z);
         } else {
@@ -9285,8 +9410,12 @@ export class Game {
             at.y -= CREW_PICK_HEIGHT_M;
         }
         for (const member of this.shipCrew) {
-            const { post, walk } = member;
-            if (walk) this.moveCrew(member, walk, delta, visitor);
+            const { post } = member;
+            const walk: CrewPace | undefined = member.walk && replay
+                ? member.walk.recorded(replay.paces, this.crewWalks.indexOf(member.walk) * CREW_PACE_FLOATS)
+                : member.walk;
+            if (member.walk && !replay) this.moveCrew(member, member.walk, delta, visitor);
+            if (walk) this.placeCrew(member, walk);
             const outside = post.room === 'deck';
             const shown = (outside || kuzIndoors(at.x, at.y, at.z)) && crewPostInView(post, at.x, at.y, at.z);
             if (!shown) {
@@ -9322,7 +9451,7 @@ export class Game {
             const near = visitor !== undefined && Math.abs(visitor.y - post.y) < 1
                 && Math.hypot(visitor.x - post.x, visitor.z - post.z) < CREW_NOTICE_WITHIN_M;
             member.noticed = Math.max(0, Math.min(1, member.noticed + (near ? delta : -delta) / CREW_NOTICE_S));
-            walker.gesture = crewGesture(post, this.crewClock, member.gesture);
+            walker.gesture = crewGesture(post, clock, member.gesture);
             if (walk) fade(member.gesture, walk.settled);
             if (visitor) attend(member.gesture, post, visitor.x, visitor.z, member.noticed);
             // The feet go where they walk.
@@ -9344,6 +9473,11 @@ export class Game {
         inWay.length = 0;
         if (visitor && Math.abs(visitor.y - post.y) < 1.2) inWay.push(visitor);
         walk.update(delta, this.crewFloor, inWay, this.crewWalks);
+    }
+
+    /** Their post where they are on their round. */
+    private placeCrew(member: ShipCrewMember, walk: CrewPace): void {
+        const { post } = member;
         post.x = walk.x;
         post.y = walk.y;
         post.z = walk.z;
@@ -9465,8 +9599,7 @@ export class Game {
      * start's (leaveAircraftAboard), and the pilot you were waits there.
      */
     private takeOverCrew(i: number): void {
-        const member = this.crew[i];
-        if (!member) return;
+        if (!this.crew[i]) return;
         if (!this.onFoot) {
             const canClimbOut = this.state === GameState.PLAYER && this.player.isLanded && !this.player.isCrashed
                 && !this.player.hiddenForSequence;
@@ -9484,6 +9617,9 @@ export class Game {
             this.showOnFootHint('Aboard the carrier only', 2);
             return;
         }
+        // Copied, not changed in place: the recording keeps who stood where until now.
+        const member = { ...this.crew[i] };
+        this.crew = this.crew.map((m, k) => k === i ? member : m);
         const c = onFoot.controller;
         // The pilot you were stays where you left them: in their seat, if they sat in one.
         const left: CrewSpot = onFoot.seat?.seated ? { ...onFoot.seat, seated: true } : { x: c.x, y: c.y, z: c.z, heading: c.heading };
@@ -10454,8 +10590,7 @@ export class Game {
             () => this.barricadePose(),
             () => {
                 const w = this.combatSim.getBarricadeWeb();
-                // With the player where it is drawn, for the webbing to go with it (BarricadeEntity.webToDrawn).
-                return w && { ...w, drawn: { position: this.player.getDisplayPosition(), quaternion: this.player.getDisplayQuaternion(), velocity: this.player.getDisplayVelocity() } };
+                return w && { ...w, drawn: this.playerAsDrawn() };
             },
             () => this.barricadeDeckMap(),
         );

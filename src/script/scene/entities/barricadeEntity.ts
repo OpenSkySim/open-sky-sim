@@ -87,6 +87,19 @@ export interface BarricadeWebState {
     pendantsHeld?: readonly boolean[];
 }
 
+/** The rig as a replay records it and draws it again. */
+export interface BarricadeReplayState {
+    /** 0 = flush with the deck, 1 = upright, and where it was heading. */
+    raise: number;
+    target: number;
+    webbing: boolean;
+    expended: boolean;
+    generation: number;
+    /** An aircraft was in the net (HUD label). */
+    engaged: boolean;
+    web?: BarricadeWebState;
+}
+
 /** The solver's net hung and still before anything touched it: what the stanchions swing up and down (see curtain). */
 let restWeb: Float32Array | undefined;
 
@@ -152,6 +165,11 @@ export function stanchionGeometry(inboard: 1 | -1): THREE.BufferGeometry {
     return g;
 }
 
+function rigPhase(raise: number, target: number): BarricadeRigPhase {
+    if (target > 0) return raise >= 1 ? BarricadeRigPhase.RIGGED : BarricadeRigPhase.RAISING;
+    return raise <= 0 ? BarricadeRigPhase.STOWED : BarricadeRigPhase.LOWERING;
+}
+
 export class BarricadeEntity implements Entity {
 
     readonly tags: string[] = [];
@@ -164,6 +182,8 @@ export class BarricadeEntity implements Entity {
     private webbing = false;
     private expended = false;
     private generationCounter = 0;
+    /** What a replay shows instead of the live rig, which waits untouched. */
+    private replay: BarricadeReplayState | undefined;
 
     private readonly root = new THREE.Object3D();
     private readonly straps: RibbonBuffer;
@@ -284,16 +304,42 @@ export class BarricadeEntity implements Entity {
     }
 
     get phase(): BarricadeRigPhase {
-        if (this.target > 0) return this.raise >= 1 ? BarricadeRigPhase.RIGGED : BarricadeRigPhase.RAISING;
-        return this.raise <= 0 ? BarricadeRigPhase.STOWED : BarricadeRigPhase.LOWERING;
+        return rigPhase(this.raise, this.target);
+    }
+
+    /** The live rig, for the recording. The webbing is the sim's own buffer: copy it to keep it. */
+    captureReplayState(engaged: boolean): BarricadeReplayState {
+        const web = this.webbingUp ? this.getWeb() : undefined;
+        return {
+            raise: this.raise,
+            target: this.target,
+            webbing: this.webbing,
+            expended: this.expended,
+            generation: this.generationCounter,
+            engaged,
+            web: web?.generation === this.generationCounter ? web : undefined,
+        };
+    }
+
+    /** The rig on show: the replay's, or the live one. */
+    private get shown(): Pick<BarricadeReplayState, 'raise' | 'target' | 'webbing' | 'expended' | 'generation'> {
+        return this.replay ?? {
+            raise: this.raise, target: this.target, webbing: this.webbing, expended: this.expended, generation: this.generationCounter,
+        };
+    }
+
+    /** Draw a recorded rig instead of the live one; undefined goes back to live. */
+    setReplayState(state: BarricadeReplayState | undefined): void {
+        this.replay = state;
     }
 
     /** HUD device-stack label, undefined while stowed. */
     status(engaged: boolean): string | undefined {
-        if (engaged) return 'BARR ENG';
-        switch (this.phase) {
+        const { raise, target, expended } = this.shown;
+        if (this.replay?.engaged ?? engaged) return 'BARR ENG';
+        switch (rigPhase(raise, target)) {
             case BarricadeRigPhase.RAISING: return 'BARR RIG';
-            case BarricadeRigPhase.RIGGED: return this.expended ? 'BARR SPENT' : 'BARR UP';
+            case BarricadeRigPhase.RIGGED: return expended ? 'BARR SPENT' : 'BARR UP';
             case BarricadeRigPhase.LOWERING: return 'BARR DN';
             default: return undefined;
         }
@@ -367,13 +413,14 @@ export class BarricadeEntity implements Entity {
 
     private rebuild(): void {
         const deck = this.deck = this.getDeck() ?? FLAT_DECK;
-        const stanchions = stanchionPoses(this.raise, deck);
+        const { raise, webbing, expended, generation } = this.shown;
+        const stanchions = stanchionPoses(raise, deck);
         // Rigged, the sim's webbing is the net, from the moment it stands to the moment it is
         // struck: one representation, so nothing changes shape at the catch.
-        const web = this.getWeb();
-        if (web && this.webbingUp && web.generation === this.generationCounter) {
+        const web = this.replay ? this.replay.web : this.getWeb();
+        if (web && raise >= 1 && webbing && web.generation === generation) {
             // Hung and still, untouched: the net the stanchions carry up and down from now on.
-            if (!restWeb && web.warm && !web.body && !this.expended && web.payout?.every(p => Math.abs(p) < 0.01)) {
+            if (!restWeb && web.warm && !web.body && !expended && web.payout?.every(p => Math.abs(p) < 0.01)) {
                 restWeb = web.positions.slice();
             }
             this.lastWebDrawn = this.webToDrawn(web);
@@ -381,11 +428,11 @@ export class BarricadeEntity implements Entity {
             return;
         }
         // Flush, unlaced, or cut away after a catch: the stanchions alone.
-        if (this.raise <= 0 || !this.webbing || this.expended) {
-            this.drawWeb(undefined, stanchions, this.raise);
+        if (raise <= 0 || !webbing || expended) {
+            this.drawWeb(undefined, stanchions, raise);
             return;
         }
-        this.drawWeb(this.curtain(this.raise), stanchions, this.raise);
+        this.drawWeb(this.curtain(raise), stanchions, raise);
     }
 
     /** The solver's rigged net swung with the stanchions to `raise` (see swing). */

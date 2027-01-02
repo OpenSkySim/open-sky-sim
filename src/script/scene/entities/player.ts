@@ -46,6 +46,7 @@ import {
 } from './arrestorCables';
 import { bodyBounds } from '../models/modelBounds';
 import { LAND_WIRE_ID_BASE, LandArrestorWire } from './landArrestorWires';
+import { formatF16ThrottleHud } from '../../physics/f16Engine';
 import { GearStruts } from './gearStruts';
 import { copySurfaceInputs, curvedValue, newSurfaceInputs, slatDeployment, spinAngle, SurfaceInputs, surfaceValue } from './surfaceInputs';
 
@@ -85,6 +86,10 @@ interface PlayerReplayPose {
     crashed?: boolean;
     /** The surfaces as they were; live ones when absent. */
     surfaces?: SurfaceInputs;
+    /** Throttle lever; landing gear commanded down and its swing (0 up, 1 down); the tailhook's (0 stowed, 1 down). */
+    devices: { throttle: number; gear: boolean; gearShown: number; hook: number };
+    /** The arrestor wire on the hook (-1 for none). */
+    arrestorLatch: number;
 }
 
 interface ControlSurfaceDescriptor {
@@ -171,6 +176,8 @@ export class PlayerEntity implements Entity {
     private landingGearProgress = LANDING_GEAR_ANIM_DURATION;
     /** True when the gear model carries a retract clip (doors stay visible when up). */
     private gearAnimated = false;
+    /** Where a replay has the gear clip parked; undefined while it is the live gear's. */
+    private replayGear: number | undefined;
     private gearStruts: GearStruts | undefined;
 
     private flapsState: AircraftDeviceState = AircraftDeviceState.EXTENDED;
@@ -1143,7 +1150,7 @@ export class PlayerEntity implements Entity {
                 // closed in-clip; static gear is simply hidden when up.
                 const showLandingGear = this._showcaseMode
                     || this.gearAnimated
-                    || this.landingGearState !== AircraftDeviceState.RETRACTED;
+                    || this.gearShown > 0;
                 if (replay?.surfaces) {
                     copySurfaceInputs(replay.surfaces, this.surfaceInputs);
                 } else {
@@ -1163,7 +1170,7 @@ export class PlayerEntity implements Entity {
                 // An aircraft with a hook model of its own shows it stowed under the tail as well; the
                 // stand-in hook appears only once the pilot lowers it (H).
                 const showTailhook = this._showcaseMode || this._hookShownStowed
-                    || this.hookState !== AircraftDeviceState.RETRACTED;
+                    || this.hookShown > 0;
                 if (showTailhook && this.modelTailhook) {
                     this.renderTailhook(targetWidth, camera, palette, lists);
                 }
@@ -1227,10 +1234,7 @@ export class PlayerEntity implements Entity {
             .applyQuaternion(this.displayQuaternion)
             .add(this.displayPosition);
 
-        let latch = -1;
-        if (!this._showcaseMode && this.flightModel instanceof SimProxyFlightModel) {
-            latch = this.flightModel.getArrestorLatch();
-        }
+        const latch = this._showcaseMode ? -1 : this.arrestorLatch;
 
         if (latch >= 0) {
             // Shared tip with the bent wire: colinear hinge → tip → left sheave.
@@ -1256,7 +1260,7 @@ export class PlayerEntity implements Entity {
         }
         // Stowed, the arm lies flush aft along the belly; it swings down from there.
         this._hookDir.applyQuaternion(this._qBodyFromWorld.copy(this.displayQuaternion).invert());
-        const deploy = this._showcaseMode ? 1 : this.hookProgressUnit;
+        const deploy = this._showcaseMode ? 1 : this.hookShown;
         arrestorHookQuaternion(this.displayQuaternion, this._hookDir, this._hookStowedBody, deploy, this._q);
 
         this.modelTailhook.addToRenderList(
@@ -1443,7 +1447,36 @@ export class PlayerEntity implements Entity {
      */
     setReplayPose(pose: PlayerReplayPose | undefined): void {
         this.replayPose = pose;
+        this.poseReplayGear(pose?.devices.gearShown);
         this.updateDisplayTransform();
+    }
+
+    /** Park the gear clip at the replay's `shown`; undefined puts it back where the live gear is, still swinging if it was. */
+    private poseReplayGear(shown: number | undefined): void {
+        if (shown === this.replayGear) return;
+        this.replayGear = shown;
+        const gear = this.modelLandingGear;
+        if (!gear || !this.gearAnimated) return;
+        gear.setPlaybackPosition(shown ?? this.gearShown);
+        if (shown !== undefined) return;
+        if (this.landingGearState === AircraftDeviceState.EXTENDING) gear.play();
+        else if (this.landingGearState === AircraftDeviceState.RETRACTING) gear.playBackwards();
+    }
+
+    /** The landing gear as drawn, the replay's while one plays: 0 up to 1 down. */
+    get gearShown(): number {
+        return this.replayPose ? this.replayPose.devices.gearShown : this.landingGearProgress / LANDING_GEAR_ANIM_DURATION;
+    }
+
+    /** The arrestor wire on the hook as drawn, the replay's while one plays: the ship's by index, a land wire by id, -1 for none. */
+    get arrestorLatch(): number {
+        if (this.replayPose) return this.replayPose.arrestorLatch;
+        return this.flightModel instanceof SimProxyFlightModel ? this.flightModel.getArrestorLatch() : -1;
+    }
+
+    /** The tailhook as drawn, the replay's while one plays: 0 stowed to 1 down. */
+    get hookShown(): number {
+        return this.replayPose ? this.replayPose.devices.hook : this.hookProgressUnit;
     }
 
     get controlsEnabled(): boolean {
@@ -1838,7 +1871,9 @@ export class PlayerEntity implements Entity {
         return this.obj.getWorldDirection(v);
     }
 
+    /** The throttle lever, the replay's while one plays. */
     get throttleUnit(): number {
+        if (this.replayPose) return this.replayPose.devices.throttle;
         return this.isWorkerControlled()
             ? this.flightModel.getPilotThrottle()
             : this.throttle;
@@ -1901,6 +1936,10 @@ export class PlayerEntity implements Entity {
     }
 
     get throttleHudText(): string {
+        if (this.replayPose) {
+            const lever = this.replayPose.devices.throttle;
+            return this.useAfterburnerThrottleDetents() ? formatF16ThrottleHud(lever) : `THR ${(100 * lever).toFixed(0)}`;
+        }
         return this.flightModel.getThrottleHudText();
     }
 
@@ -1909,6 +1948,7 @@ export class PlayerEntity implements Entity {
     }
 
     get landingGear(): AircraftDeviceState {
+        if (this.replayPose) return this.replayPose.devices.gear ? AircraftDeviceState.EXTENDED : AircraftDeviceState.RETRACTED;
         return this.landingGearState;
     }
 

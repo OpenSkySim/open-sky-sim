@@ -11,7 +11,6 @@
  */
 import * as THREE from 'three';
 import { Palette, PaletteCategory } from '../../config/palettes/palette';
-import { SimProxyFlightModel } from '../../physics/model/simProxyFlightModel';
 import { CanvasPainter } from '../../render/screen/canvasPainter';
 import { attachToRenderList } from '../../render/renderList';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../materials/materials';
@@ -295,15 +294,8 @@ export class ArrestorCablesEntity implements Entity {
         const pose = this.syncRootPose();
 
         const player = this.getPlayer();
-        const fm = player.getFlightModel();
-        let latch = -1;
-        if (fm instanceof SimProxyFlightModel) {
-            latch = fm.getArrestorLatch();
-            // A wire on land (landArrestorWires.ts) is not one of the ship's.
-            if (latch >= this.cables.length) {
-                latch = -1;
-            }
-        }
+        // A wire on land (landArrestorWires.ts) is not one of the ship's.
+        const latch = player.arrestorLatch < this.cables.length ? player.arrestorLatch : -1;
         // Unlatched cables are static in carrier-local space — the layout and
         // deck heights never change, so the (deck-sampling) rebuild is pure
         // waste. Rebuild only on first build or while a hook is latched.
@@ -312,23 +304,21 @@ export class ArrestorCablesEntity implements Entity {
         }
         this.cablesBuilt = true;
         this.lastRebuiltLatch = latch;
-        if (fm instanceof SimProxyFlightModel) {
-            if (latch >= 0) {
-                // Same tip as the rendered tailhook (hinge → sheave ray), converted
-                // with explicit pose math (matrixWorld invert was placing the apex
-                // in the wrong frame and stretching ribbons across the ocean).
-                player.updateDisplayTransform();
-                player.getArrestorHookHingeBody(this.hingeBody);
-                this.hingeWorld.copy(this.hingeBody)
-                    .applyQuaternion(player.getDisplayQuaternion())
-                    .add(player.getDisplayPosition());
-                arrestorCableStartWorld(latch, pose, this.sheaveWorld);
-                this.fallbackDir.set(0, -1, -1);
-                latchedHookTipWorld(
-                    this.hingeWorld, this.sheaveWorld, this.tipWorld, undefined, this.fallbackDir,
-                );
-                this.worldHookToCarrierLocal(this.tipWorld, pose, this.tipLocal);
-            }
+        if (latch >= 0) {
+            // Same tip as the rendered tailhook (hinge → sheave ray), converted
+            // with explicit pose math (matrixWorld invert was placing the apex
+            // in the wrong frame and stretching ribbons across the ocean).
+            player.updateDisplayTransform();
+            player.getArrestorHookHingeBody(this.hingeBody);
+            this.hingeWorld.copy(this.hingeBody)
+                .applyQuaternion(player.getDisplayQuaternion())
+                .add(player.getDisplayPosition());
+            arrestorCableStartWorld(latch, pose, this.sheaveWorld);
+            this.fallbackDir.set(0, -1, -1);
+            latchedHookTipWorld(
+                this.hingeWorld, this.sheaveWorld, this.tipWorld, undefined, this.fallbackDir,
+            );
+            this.worldHookToCarrierLocal(this.tipWorld, pose, this.tipLocal);
         }
 
         for (let i = 0; i < this.cables.length; i++) {

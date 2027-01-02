@@ -14,10 +14,13 @@ export const RECORD_MAX_SECONDS = 600;
 /** Device animation state worth showing in a replay; all in 0..1 except throttle. */
 export interface ReplayDevices {
     throttle: number;
+    /** Landing gear down or on its way down, and how far it is: 0 up to 1 down. */
     gear: boolean;
+    gearShown: number;
     flaps: boolean;
     airbrakes: boolean;
-    hook: boolean;
+    /** Tailhook, 0 stowed to 1 down. */
+    hook: number;
 }
 
 export interface ReplayPose {
@@ -25,6 +28,8 @@ export interface ReplayPose {
     quaternion: THREE.Quaternion;
     velocity: THREE.Vector3;
     devices: ReplayDevices;
+    /** The arrestor wire on the hook (the ship's by index, a land wire by id); -1 for none. */
+    arrestorLatch: number;
     /** The airframe is in pieces: its wreck is what a replay shows. */
     crashed: boolean;
     /** Not shot down or crashed (a shot-down jet falls trailing smoke). */
@@ -59,9 +64,11 @@ export interface ReplayCamera {
  * samples would sit where the world used to be.
  */
 export class FlightRecorder {
-    // px py pz  qx qy qz qw  vx vy vz  throttle flags  t  (spare)  surfaces  camera: view subject yaw pitch zoom, eye xyz, look xyz
-    private static readonly STRIDE = 14 + SURFACE_INPUT_FLOATS + 11;
+    // px py pz  qx qy qz qw  vx vy vz  throttle flags  t  hook  surfaces  camera: view subject yaw pitch zoom, eye xyz, look xyz  arrestor latch  gear shown
+    private static readonly STRIDE = 14 + SURFACE_INPUT_FLOATS + 11 + 2;
     private static readonly CAMERA = 14 + SURFACE_INPUT_FLOATS;
+    private static readonly LATCH = FlightRecorder.CAMERA + 11;
+    private static readonly GEAR = FlightRecorder.LATCH + 1;
     private readonly capacity: number;
     private readonly data: Float64Array;
     private head = 0; // next write slot
@@ -130,8 +137,11 @@ export class FlightRecorder {
         d[o + 7] = pose.velocity.x; d[o + 8] = pose.velocity.y; d[o + 9] = pose.velocity.z;
         d[o + 10] = pose.devices.throttle;
         d[o + 11] = (pose.devices.gear ? 1 : 0) | (pose.devices.flaps ? 2 : 0)
-            | (pose.devices.airbrakes ? 4 : 0) | (pose.devices.hook ? 8 : 0) | (pose.crashed ? 16 : 0) | (pose.alive ? 0 : 32);
+            | (pose.devices.airbrakes ? 4 : 0) | (pose.crashed ? 16 : 0) | (pose.alive ? 0 : 32);
         d[o + 12] = this.clock;
+        d[o + 13] = pose.devices.hook;
+        d[o + FlightRecorder.LATCH] = pose.arrestorLatch;
+        d[o + FlightRecorder.GEAR] = pose.devices.gearShown;
         writeSurfaceInputs(pose.surfaces, d, o + 14);
         this.storeCamera(o + FlightRecorder.CAMERA, pose.camera);
         this.head = (this.head + 1) % this.capacity;
@@ -200,9 +210,12 @@ export class FlightRecorder {
         out.devices.throttle = d[a + 10] + (d[b + 10] - d[a + 10]) * k;
         const flags = d[a + 11];
         out.devices.gear = (flags & 1) !== 0;
+        const gear = d[a + FlightRecorder.GEAR];
+        out.devices.gearShown = gear + (d[b + FlightRecorder.GEAR] - gear) * k;
         out.devices.flaps = (flags & 2) !== 0;
         out.devices.airbrakes = (flags & 4) !== 0;
-        out.devices.hook = (flags & 8) !== 0;
+        out.devices.hook = d[a + 13] + (d[b + 13] - d[a + 13]) * k;
+        out.arrestorLatch = d[a + FlightRecorder.LATCH];
         out.crashed = (flags & 16) !== 0;
         out.alive = (flags & 32) === 0;
         readSurfaceInputs(d, a + 14, d, b + 14, k, out.surfaces);
@@ -309,7 +322,8 @@ export function newReplayPose(): ReplayPose {
         position: new THREE.Vector3(),
         quaternion: new THREE.Quaternion(),
         velocity: new THREE.Vector3(),
-        devices: { throttle: 0, gear: false, flaps: false, airbrakes: false, hook: false },
+        devices: { throttle: 0, gear: false, gearShown: 0, flaps: false, airbrakes: false, hook: 0 },
+        arrestorLatch: -1,
         crashed: false,
         alive: true,
         surfaces: newSurfaceInputs(),

@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import type { PilotWalkerEntity } from '../scene/entities/pilotWalker';
 import { newActorState, WorldRecorder, ROUND_STRIDE } from './worldRecorder';
 
 function actor(x: number, opts: { vx?: number; crashed?: boolean; gear?: boolean } = {}) {
@@ -22,7 +23,85 @@ function rounds(...xs: number[]) {
     return { buffer, count: xs.length };
 }
 
+function rig(raise: number, y?: number, opts: { expended?: boolean; generation?: number } = {}) {
+    const generation = opts.generation ?? 1;
+    return {
+        raise, target: 1, webbing: true, expended: opts.expended ?? false, generation, engaged: false,
+        web: y === undefined ? undefined : { generation, positions: Float32Array.of(0, y, 0), body: [y, 0, 0, 0, 0, 0, 1] },
+    };
+}
+
 describe('WorldRecorder', () => {
+    it('plays the barricade back as it was, not as it ended', () => {
+        const w = new WorldRecorder();
+        w.record(0, { actors: [], barricade: rig(0) });
+        w.record(1, { actors: [], barricade: rig(0.5) });
+        w.record(2, { actors: [], barricade: rig(1, 6) });
+        w.record(3, { actors: [], barricade: rig(1, 2, { expended: true }) });
+        assert.equal(w.sampleBarricade(0)?.raise, 0);
+        assert.equal(w.sampleBarricade(0.5)?.raise, 0.25);
+        const up = w.sampleBarricade(2);
+        assert.equal(up?.web?.positions[1], 6);
+        assert.equal(up?.expended, false);
+        const caught = w.sampleBarricade(2.5);
+        assert.equal(caught?.web?.positions[1], 4);
+        assert.equal(caught?.web?.body?.[0], 4);
+        assert.equal(w.sampleBarricade(3)?.expended, true);
+    });
+
+    it('plays the crew back where they were', () => {
+        const w = new WorldRecorder();
+        // x, y, z, heading, speed, grade, settled, walking, stop
+        const pace = (x: number, heading: number, walking: number, stop: number) => Float32Array.of(x, 8, 0, heading, 1, 0, 0, walking, stop);
+        const walker = {} as PilotWalkerEntity;
+        const other = {} as PilotWalkerEntity;
+        const onFoot = (who: PilotWalkerEntity, x: number, onCarrier: boolean) => ({
+            walker: who, onCarrier, position: new THREE.Vector3(x, 0, 0), heading: 0,
+            speedMps: 1, grade: 0, seated: false, indoors: false, lampShare: 0,
+        });
+        w.record(0, { actors: [], crew: { clock: 10, paces: pace(0, 3.1, 1, 0), pilots: [], onFoot: onFoot(walker, 0, false) } });
+        w.record(1, { actors: [], crew: { clock: 11, paces: pace(1, -3.1, 0, 1), pilots: [], onFoot: onFoot(walker, 2, false) } });
+        w.record(2, { actors: [], crew: { clock: 12, paces: pace(1, -3.1, 0, 1), pilots: [], onFoot: onFoot(other, 50, true) } });
+        const mid = w.sampleCrew(0.5)!;
+        assert.equal(mid.clock, 10.5);
+        assert.equal(mid.paces[0], 0.5);
+        // The short way round through south, not back through north.
+        assert.ok(Math.abs(Math.abs(mid.paces[3]) - Math.PI) < 1e-3, `${mid.paces[3]}`);
+        assert.equal(mid.paces[7], 1);
+        assert.equal(mid.paces[8], 0);
+        assert.equal(mid.onFoot?.position.x, 1);
+        // Another pilot's boots: a cut.
+        assert.equal(w.sampleCrew(1.9)?.onFoot?.position.x, 2);
+        w.rebase({
+            point: (v: THREE.Vector3) => v.setX(v.x - 1000), orientation: (q: THREE.Quaternion) => q, vector: (v: THREE.Vector3) => v,
+        } as never);
+        assert.equal(w.sampleCrew(0)?.onFoot?.position.x, -1000);
+        assert.equal(w.sampleCrew(2)?.onFoot?.position.x, 50, 'aboard, in the ship\'s frame');
+    });
+
+    it('cuts to fresh barricade webbing instead of blending into it', () => {
+        const w = new WorldRecorder();
+        w.record(0, { actors: [], barricade: rig(1, 2) });
+        w.record(1, { actors: [], barricade: rig(0, undefined, { generation: 2 }) });
+        assert.equal(w.sampleBarricade(0.9)?.raise, 1);
+        assert.equal(w.sampleBarricade(0.9)?.web?.positions[1], 2);
+        assert.equal(w.sampleBarricade(1)?.web, undefined);
+    });
+
+    it('copies the webbing, and keeps one copy while it hangs still', () => {
+        const w = new WorldRecorder();
+        const live = rig(1, 6);
+        w.record(0, { actors: [], barricade: live });
+        live.web!.positions[1] = 6.001;
+        w.record(1, { actors: [], barricade: live });
+        live.web!.positions[1] = 3;
+        w.record(2, { actors: [], barricade: live });
+        const first = w.sampleBarricade(0)?.web?.positions;
+        assert.equal(first?.[1], 6);
+        assert.equal(w.sampleBarricade(0.5)?.web?.positions, first);
+        assert.equal(w.sampleBarricade(2)?.web?.positions[1], 3);
+    });
+
     it('blends the control surface inputs', () => {
         const w = new WorldRecorder();
         const a = actor(0);

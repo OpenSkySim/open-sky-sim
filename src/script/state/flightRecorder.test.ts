@@ -13,6 +13,38 @@ function pose(x: number, yaw = 0) {
 }
 
 describe('FlightRecorder', () => {
+    it('records the gear coming up part way, and the throttle with it', () => {
+        const r = new FlightRecorder(10, 60);
+        for (const [gear, gearShown, throttle] of [[true, 1, 0.5], [false, 0.8, 1], [false, 0, 1]] as const) {
+            const p = pose(0);
+            Object.assign(p.devices, { gear, gearShown, throttle });
+            r.record(0.1, p);
+        }
+        const out = newReplayPose();
+        r.sample(r.startTime + 0.05, out);
+        assert.equal(out.devices.gear, true);
+        assert.ok(Math.abs(out.devices.gearShown - 0.9) < 1e-9);
+        assert.ok(Math.abs(out.devices.throttle - 0.75) < 1e-9);
+        r.sample(r.startTime + 0.15, out);
+        assert.equal(out.devices.gear, false);
+        assert.ok(Math.abs(out.devices.gearShown - 0.4) < 1e-9);
+        assert.equal(out.arrestorLatch, -1);
+    });
+
+    it('records the tailhook swinging down and the wire it takes, and lets go of it again', () => {
+        const r = new FlightRecorder(10, 60);
+        for (const [hook, latch] of [[0, -1], [1, -1], [1, 2], [1, -1]]) {
+            const p = pose(0);
+            p.devices.hook = hook;
+            p.arrestorLatch = latch;
+            r.record(0.1, p);
+        }
+        const out = newReplayPose();
+        const at = (i: number) => (r.sample(r.startTime + i * 0.1 + 1e-9, out), [Math.round(out.devices.hook * 100) / 100, out.arrestorLatch]);
+        assert.deepEqual([0, 0.5, 1, 1.5, 2, 2.5, 3].map(at), [[0, -1], [0.5, -1], [1, -1], [1, -1], [1, 2], [1, 2], [1, -1]]);
+        assert.equal(out.camera.view, -1, 'the camera beside it untouched');
+    });
+
     it('overwrites the camera over a span of samples', () => {
         const r = new FlightRecorder(10, 60);
         for (let i = 0; i < 5; i++) {

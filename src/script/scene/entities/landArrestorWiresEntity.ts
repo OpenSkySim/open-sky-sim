@@ -9,7 +9,6 @@
  */
 import * as THREE from 'three';
 import { Palette, PaletteCategory } from '../../config/palettes/palette';
-import { SimProxyFlightModel } from '../../physics/model/simProxyFlightModel';
 import { CanvasPainter } from '../../render/screen/canvasPainter';
 import { attachToRenderList } from '../../render/renderList';
 import { SceneMaterialManager, SceneMaterialPrimitiveType } from '../materials/materials';
@@ -132,11 +131,7 @@ export class LandArrestorWiresEntity implements Entity {
     /** The latched wire's id and the hook tip it runs to, or -1. */
     private latchedTip(out: THREE.Vector3): number {
         const player = this.getPlayer();
-        const fm = player.getFlightModel();
-        if (!(fm instanceof SimProxyFlightModel)) {
-            return -1;
-        }
-        const id = fm.getArrestorLatch();
+        const id = player.arrestorLatch;
         const view = this.views.find(v => v.wire.id === id);
         if (view === undefined) {
             return -1;
