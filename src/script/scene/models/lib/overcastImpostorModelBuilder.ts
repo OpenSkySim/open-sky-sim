@@ -34,10 +34,32 @@ const LOBE_LOD_M = 40000;
 /** Past this only a third of them. */
 const FAR_LOBE_LOD_M = 80000;
 const SHAPE_CELL_M = [5200, 1900] as const;
+/** Spacing (m) of the grid the clouds' heights are blended on, for the light under them. */
+const COLUMN_GRID_M = IMPOSTOR_CELL_M / 2;
+/** How far (m, one sigma) a cloud's height blends into its neighbours'. */
+const COLUMN_BLEND_M = 1500;
+/** Grid steps past which a cloud no longer counts (4 sigma). */
+const COLUMN_REACH = Math.ceil(4 * COLUMN_BLEND_M / COLUMN_GRID_M);
+/** Grid points from the layout's centre to its edge, and across. */
+const COLUMN_HALF = Math.ceil(IMPOSTOR_RANGE_M / COLUMN_GRID_M) + COLUMN_REACH;
+const COLUMN_SIZE = 2 * COLUMN_HALF + 1;
 const WEATHER_CELL_M = 14000;
 const TYPE_CELL_M = 23000;
 const WEATHER_PLANE = [3.7, 11.3] as const;
 const WEATHER_SPREAD = 1.6;
+
+/** Blended height (m) of the clouds over the base, on a grid round the layout's centre. */
+const columnTexture = new THREE.DataTexture(new Uint16Array(COLUMN_SIZE * COLUMN_SIZE), COLUMN_SIZE, COLUMN_SIZE,
+    THREE.RedFormat, THREE.HalfFloatType);
+columnTexture.magFilter = THREE.LinearFilter;
+columnTexture.minFilter = THREE.LinearFilter;
+
+/** Rewritten with each layout. */
+const COLUMN_UNIFORMS = {
+    uColumnHeight: { value: columnTexture },
+    /** Cloud-space x and z of the grid's centre. */
+    uColumnCentre: { value: new THREE.Vector2() },
+};
 
 /** Written once per frame by the game; shared by reference with both materials. */
 export const IMPOSTOR_UNIFORMS = {
@@ -96,6 +118,9 @@ const COMMON_PARS = /* glsl */`
   uniform mat4 projectionMatrix;
   uniform highp sampler3D uNoise;
   uniform vec3 uAnchor;
+  uniform vec3 uDrift;
+  uniform sampler2D uColumnHeight;
+  uniform vec2 uColumnCentre;
   uniform vec3 uSun;
   uniform vec3 uSunColour;
   uniform vec3 uAmbientTop;
@@ -176,9 +201,14 @@ ${HAZE_PARS_FRAGMENT}
   float columnShade(float aboveM) {
     return clamp(exp(-max(aboveM - ${COLUMN_SHADE_FROM_M.toFixed(1)}, 0.0) / ${COLUMN_SHADE_LENGTH_M.toFixed(1)}), ${COLUMN_SHADE_FLOOR.toFixed(2)}, 1.0);
   }
-  // The cloud's height, from its centre: the layout puts that at 0.3 of it.
-  float clusterHeight() { return max((heightOf(vCluster.xyz) - uBase) / 0.3, 0.0); }
-  float shadeAt(vec3 p) { return columnShade(clusterHeight() - (heightOf(p) - uBase)); }
+  // The height of the clouds round a point, blended from one to the next. Not
+  // the ball's own cloud's: the flat undersides of overlapping clouds lie in
+  // one plane, so a shade per cloud showed as a dark disc with a ragged edge.
+  float columnHeight(vec3 p) {
+    vec2 q = p.xz - uAnchor.xz + uDrift.xz - uColumnCentre;
+    return texture(uColumnHeight, q / ${(COLUMN_SIZE * COLUMN_GRID_M).toFixed(1)} + 0.5).r;
+  }
+  float shadeAt(vec3 p) { return columnShade(columnHeight(p) - (heightOf(p) - uBase)); }
 
   vec3 baseColour(vec3 p) {
     return skyAmbient() * mix(0.42, 0.52, n3((p - uAnchor) / 400.0 + vec3(0.4, 6.6, 2.8)));
@@ -329,7 +359,7 @@ function material(fragment: string, rimPass = 0): THREE.ShaderMaterial {
         glslVersion: THREE.GLSL3,
         vertexShader: VERTEX_PROGRAM,
         fragmentShader: fragment,
-        uniforms: { ...OVERCAST_UNIFORMS, ...HAZE_UNIFORMS, ...IMPOSTOR_UNIFORMS, uRimPass: { value: rimPass } },
+        uniforms: { ...OVERCAST_UNIFORMS, ...HAZE_UNIFORMS, ...IMPOSTOR_UNIFORMS, ...COLUMN_UNIFORMS, uRimPass: { value: rimPass } },
         side: THREE.DoubleSide,
     });
 }
@@ -432,6 +462,43 @@ const REFERENCE_DEPTH_M = 2500;
 
 const _q = new Float64Array(3);
 
+/** The clouds' heights, averaged over the grid with a weight that falls off smoothly from each cloud. */
+class ColumnField {
+    private readonly sum = new Float32Array(COLUMN_SIZE * COLUMN_SIZE);
+    private readonly weight = new Float32Array(COLUMN_SIZE * COLUMN_SIZE);
+    private readonly wx = new Float32Array(2 * COLUMN_REACH + 1);
+
+    /** (cx, cz): the grid's centre, a multiple of its spacing, so a cloud keeps its shade from layout to layout. */
+    constructor(private readonly cx: number, private readonly cz: number) { }
+
+    add(x: number, z: number, height: number): void {
+        const gx = (x - this.cx) / COLUMN_GRID_M + COLUMN_HALF, gz = (z - this.cz) / COLUMN_GRID_M + COLUMN_HALF;
+        const x0 = Math.round(gx) - COLUMN_REACH, z0 = Math.round(gz) - COLUMN_REACH;
+        const fall = -0.5 * (COLUMN_GRID_M / COLUMN_BLEND_M) ** 2;
+        for (let i = 0; i < this.wx.length; i++) {
+            this.wx[i] = Math.exp(fall * (x0 + i - gx) ** 2);
+        }
+        for (let j = Math.max(0, z0); j <= Math.min(COLUMN_SIZE - 1, z0 + 2 * COLUMN_REACH); j++) {
+            const wz = Math.exp(fall * (j - gz) ** 2);
+            for (let i = Math.max(0, x0); i <= Math.min(COLUMN_SIZE - 1, x0 + 2 * COLUMN_REACH); i++) {
+                const w = wz * this.wx[i - x0], at = j * COLUMN_SIZE + i;
+                this.sum[at] += w * height;
+                this.weight[at] += w;
+            }
+        }
+    }
+
+    /** Hands the field to the shaders. */
+    publish(): void {
+        const data = columnTexture.image.data as Uint16Array;
+        for (let i = 0; i < data.length; i++) {
+            data[i] = this.weight[i] > 0 ? THREE.DataUtils.toHalfFloat(this.sum[i] / this.weight[i]) : 0;
+        }
+        columnTexture.needsUpdate = true;
+        COLUMN_UNIFORMS.uColumnCentre.value.set(this.cx, this.cz);
+    }
+}
+
 /** Makes the layout, pausing after every row of cells; the geometry changes only at the end. */
 function* scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, withPuffs: boolean): Generator<void, void> {
     const anchor = OVERCAST_UNIFORMS.uAnchor.value, originAlt = OVERCAST_UNIFORMS.uOriginAlt.value;
@@ -440,6 +507,7 @@ function* scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, 
     const fCentres: number[] = [], fRadii: number[] = [], fClusters: number[] = [];
     const cells = Math.ceil(IMPOSTOR_RANGE_M / IMPOSTOR_CELL_M);
     const gx = Math.round(cx / IMPOSTOR_CELL_M), gz = Math.round(cz / IMPOSTOR_CELL_M);
+    const columns = new ColumnField(gx * IMPOSTOR_CELL_M, gz * IMPOSTOR_CELL_M);
     for (let j = -cells; j <= cells; j++) {
         yield;
         for (let i = -cells; i <= cells; i++) {
@@ -462,6 +530,7 @@ function* scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, 
             const grow = Math.min(1, margin / 0.12);
             const size = (700 + 1100 * grow) * (0.7 + 0.3 * top);
             const height = depth * top * (0.35 + 0.65 * grow);
+            columns.add(x, z, height);
             // A thicker layer stacks more lobes up the cloud, so tall clouds
             // stay as dense as at the default 2500 m layer instead of thinning out.
             const lobes = Math.round((6 + Math.floor(grow * 10)) * Math.max(1, depth / REFERENCE_DEPTH_M));
@@ -519,6 +588,7 @@ function* scatter(cx: number, cz: number, clouds: CloudSettings, cover: number, 
     yield;
     fillQuads(impostorGeometry, centres, radii, clusters);
     fillQuads(fluffGeometry, fCentres, fRadii, fClusters);
+    columns.publish();
     layoutCount = { puffs: radii.length, fluffs: fRadii.length };
 }
 
