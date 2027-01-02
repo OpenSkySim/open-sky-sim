@@ -3,6 +3,7 @@ import { LAMP_PARS_VERTEX } from './lamps';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
 import { SNOW_OBJECT_PARS_VERTEX } from './snow';
 import { TILE_DRAW_PARS_VERTEX, TILE_DRAW_VERTEX } from './tileBatch';
+import { ROOF_TILES_MARK } from '../../../terrain/roofTiles';
 
 /** Size of the VERTEX_TONES colour table (see `vertexTones` in materials.ts). */
 export const VERTEX_TONE_COUNT = 16;
@@ -87,10 +88,14 @@ export const ShadedVertProgram: string = `
   // Along the wall from its start and above the base, the building's seed
   // (+16384 on brick, -1 on roofs and gables) and the wall's length; the
   // eaves. Decimetres in, metres out: windows, doors and bricks in constantFP.
+  // On a tiled roof the seed is ${ROOF_TILES_MARK}, and the first two are the way along the eaves
+  // and up the slope from them, in centimetres.
   attribute vec4 facade;
   attribute float facadeTop;
   varying vec4 vFacade;
   varying float vFacadeTop;
+  // The sun's pull along a tiled roof's eaves, against the light the face gets.
+  varying float vRoofSun;
 #endif
 ${LOG_DEPTH_PARS_VERTEX}
 ${HAZE_PARS_VERTEX}
@@ -108,7 +113,8 @@ ${TILE_DRAW_VERTEX}
       gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
       return;
     }
-    vFacade = vec4(facade.xy * 0.1, facade.z, facade.w * 0.1);
+    bool roofTiles = facade.z < ${(ROOF_TILES_MARK + 0.5).toFixed(1)};
+    vFacade = vec4(facade.xy * (roofTiles ? 0.01 : 0.1), facade.z, facade.w * 0.1);
     vFacadeTop = facadeTop * 0.1;
 #endif
 #ifdef VERTEX_TONES
@@ -155,6 +161,15 @@ ${TILE_DRAW_VERTEX}
     // sun leaves the faces it strikes warmer than the ones it misses. Both
     // tints are luminance-normalised, so this matches shade in brightness.
     vLight = uSunAmbient * skyView * ambientScale + uSunDirect * ndl * directGain;
+
+#ifdef PROMINENCE_CUT
+    // Along the eaves the way buildingBuild.ts measures it. Out with the beam:
+    // at night, and on a face the sun does not reach.
+    vec2 eaves = vec2(worldNormal.z, -worldNormal.x);
+    vRoofSun = roofTiles
+      ? dot(eaves, uSunDir.xz) / max(length(eaves), 1.0e-3) * uSunShade.y * smoothstep(0.0, 0.15, rawNdl) / max(shade, 0.2)
+      : 0.0;
+#endif
 
     vec4 worldPos = modelMatrix * vec4(position, 1.0);
     vWorldY = worldPos.y;

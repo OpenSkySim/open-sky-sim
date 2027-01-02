@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { PtrTile, ROAD_SIDE_BIT } from './ptr';
-import { ROAD_LOD_TOLERANCES_M, RoadLevels, roadLevelFor, roadLevels } from './roadLod';
+import { PtrTile, ROAD_SIDE_BIT, RoadClass } from './ptr';
+import { PATHS_GONE_LEVEL, ROAD_LOD_TOLERANCES_M, RoadLevels, roadLevelFor, roadLevels } from './roadLod';
 
 const UP: [number, number, number] = [0, 1, 0];
 const CLASS = 5;
@@ -58,6 +58,14 @@ describe('road levels', () => {
         assert.equal(levels[0], tile.indices);
         assert.equal(levels[1].length, 6);
         assert.deepEqual(new Set(windings(tile, levels[1])), new Set(windings(tile, tile.indices)));
+    });
+
+    it('draws no paved paths from far off', () => {
+        const tile = stroke(line(5, () => 0));
+        for (let v = 0; v < tile.halfWidths.length; v++) {
+            tile.directions[v * 4 + 3] = RoadClass.Path | (tile.directions[v * 4 + 3] & ROAD_SIDE_BIT);
+        }
+        roadLevels(tile, tile.indices, UP).forEach((level, i) => assert.equal(level.length > 0, i < PATHS_GONE_LEVEL, `level ${i}`));
     });
 
     it('keeps a crest, where the chord would run under the land', () => {

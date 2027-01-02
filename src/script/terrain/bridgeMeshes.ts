@@ -79,6 +79,12 @@ export interface BridgeMeshesOptions {
     trackDetailMaterial?: THREE.Material;
     trackTopMaterial?: THREE.Material;
     onBeforeRender?: THREE.Mesh['onBeforeRender'];
+    /**
+     * A sidecar's vertices with its road decks fitted to the tile's roads
+     * (RoadStrokes.decksOf), or undefined to draw it as baked. Its bridges
+     * are bound once this answers.
+     */
+    fitted?: (meshes: TileMeshes) => Promise<Int16Array | undefined>;
 }
 
 export interface BridgeMeshesStats {
@@ -374,6 +380,7 @@ export class BridgeMeshes {
     private readonly maxZoom: number;
     private readonly materials: BridgeMaterials;
     private readonly onBeforeRender: THREE.Mesh['onBeforeRender'] | undefined;
+    private readonly fitted: BridgeMeshesOptions['fitted'];
     private index: TileIndex | undefined;
     private mode: RoadsMode = RoadsMode.ALL;
     private readonly attached = new Set<BridgeMeshSet>();
@@ -392,6 +399,7 @@ export class BridgeMeshes {
             trackTop: opts.trackTopMaterial,
         };
         this.onBeforeRender = opts.onBeforeRender;
+        this.fitted = opts.fitted;
         this.store = spec === undefined ? undefined : new TileStore<PbrTile>({
             baseUrl: opts.baseUrl,
             url: (id) => bridgeTileUrl(opts.manifest, id.z, id.x, id.y, opts.baseUrl),
@@ -481,7 +489,7 @@ export class BridgeMeshes {
         meshes.bridges = 'pending';
         const cached = this.store.get(id);
         if (cached) {
-            this.bind(meshes, cached);
+            this.fitAndBind(meshes, cached);
             return;
         }
         void this.store.request(id, priority).then(tile => {
@@ -492,7 +500,22 @@ export class BridgeMeshes {
                 meshes.bridges = 'none';
                 return;
             }
+            this.fitAndBind(meshes, tile);
+        });
+    }
+
+    private fitAndBind(meshes: TileMeshes, tile: PbrTile): void {
+        // Without a road deck there is nothing to wait for.
+        if (!this.fitted || !tile.roadEnds) {
             this.bind(meshes, tile);
+            return;
+        }
+        void this.fitted(meshes).then(positions => {
+            // Still 'pending' meanwhile; a release in between sets 'none'.
+            if (meshes.bridges === 'pending') {
+                // A copy: the decoded sidecar is cached and shared.
+                this.bind(meshes, positions?.length === tile.positions.length ? { ...tile, positions } : tile);
+            }
         });
     }
 

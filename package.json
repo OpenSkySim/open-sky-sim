@@ -30,6 +30,8 @@
         "bake:buildings-pbh": "node --import tsx tools/bake_planet_buildings.ts",
         "bake:power": "node tools/run-python.mjs tools/bake_osm_power.py",
         "bake:power-ppl": "node --import tsx tools/bake_planet_power.ts",
+        "bake:tree-rows": "node tools/run-python.mjs tools/bake_osm_tree_rows.py",
+        "bake:tree-rows-ptw": "node --import tsx tools/bake_planet_tree_rows.ts",
         "bake:roof-colours": "node --import tsx tools/py_leaf_pool.ts --stage roofs",
         "bake:roof-shapes": "node --import tsx tools/py_leaf_pool.ts --stage shapes",
         "bake:lod2": "node tools/run-python.mjs tools/import_lod2.py",

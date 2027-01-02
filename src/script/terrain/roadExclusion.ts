@@ -5,18 +5,20 @@
  * rejected when it lies within the road's half-width plus a margin of one.
  */
 
-import { PtrTile } from './ptr';
+import { PtrTile, ROAD_CLASS_MASK, RoadClass } from './ptr';
 
 /** Clear ground kept beyond the road's own half-width, metres (a tree's canopy is ~5 m half-width). */
 const ROAD_TREE_MARGIN_M = 5;
+/** At most this beside a paved path: the trees of a park stand along its paths. */
+const PATH_TREE_MARGIN_M = 0.3;
 const CELL_M = 64;
 
 /** What of a road sidecar the exclusion reads. */
-export type RoadStrokeSource = Pick<PtrTile, 'quantScale' | 'positions' | 'indices' | 'halfWidths'>;
+export type RoadStrokeSource = Pick<PtrTile, 'quantScale' | 'positions' | 'indices' | 'halfWidths' | 'directions'>;
 
 export type RoadExclusion = (x: number, z: number) => boolean;
 
-export function buildRoadExclusion(ptr: RoadStrokeSource): RoadExclusion | undefined {
+export function buildRoadExclusion(ptr: RoadStrokeSource, marginM = ROAD_TREE_MARGIN_M): RoadExclusion | undefined {
     const s = ptr.quantScale;
     const pos = ptr.positions;
     const idx = ptr.indices;
@@ -34,7 +36,8 @@ export function buildRoadExclusion(ptr: RoadStrokeSource): RoadExclusion | undef
                 continue;
             }
             seen.add(k);
-            const reach = Math.max(ptr.halfWidths[a], ptr.halfWidths[b]) / 10 + ROAD_TREE_MARGIN_M;
+            const path = (ptr.directions[a * 4 + 3] & ROAD_CLASS_MASK) === RoadClass.Path;
+            const reach = Math.max(ptr.halfWidths[a], ptr.halfWidths[b]) / 10 + (path ? Math.min(marginM, PATH_TREE_MARGIN_M) : marginM);
             segs.push(pos[a * 3] * s, pos[a * 3 + 2] * s, pos[b * 3] * s, pos[b * 3 + 2] * s, reach);
         }
     }

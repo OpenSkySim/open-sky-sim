@@ -120,6 +120,18 @@ export const enum RoadClass {
     ZoneThrough = 10,
     /** A level crossing's stretch of track (TRACK_CROSSING_CLASS); .rvr only, never drawn. */
     Crossing = 11,
+    /**
+     * `highway=service`: drives, yards, car-park aisles; leaf tiles only
+     * (SERVICE_ROAD_CLASS in tools/osm_common.py). The least of the roads,
+     * though its byte comes last: finished tiles carry the ones before it.
+     */
+    Service = 12,
+    /**
+     * A paved foot or cycle way (PAVED_PATH_CLASS in tools/osm_common.py);
+     * leaf tiles only. No part of the road net: it lies under the roads and
+     * changes nothing about them (roadLayout.ts).
+     */
+    Path = 13,
 }
 
 /** Whether a class byte is a switch-zone polyline rather than anything drawn. */
@@ -136,8 +148,9 @@ export function isRailClass(cls: number): boolean {
  * The order the stroke bake drapes classes in, lowest first, so a full
  * vertex stream drops the last ones. A main line goes after the tertiary
  * roads: it outranks a residential street from the air but not a highway.
- * Service track goes last of all: a yard is a fan of dozens of tracks, and
- * in a full city tile it is what should give.
+ * Service track goes after every street: a yard is a fan of dozens of tracks,
+ * and in a full city tile it should give before them. Service roads go last
+ * of all, by their byte.
  */
 export function roadDrapeRank(cls: number): number {
     if (cls === RoadClass.Rail) {

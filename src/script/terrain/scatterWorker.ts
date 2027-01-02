@@ -50,7 +50,7 @@ function generate(id: number, from: number, to: number, positions?: Int16Array):
             data[at] = rock ? 1 : 0;
             data.set(instance, at + 1);
             at += INSTANCE_FLOATS;
-        }, patch.tile.tests.excluded, patch.tile.tests.lowOnly);
+        }, patch.tile.tests.excluded, patch.tile.tests.lowOnly, Infinity, patch.tile.tests.onGrass);
     }
     // A patch of a tile closed meanwhile has nobody waiting for it.
     return { patch: id, batch: { to, data: data.slice(0, at) } };

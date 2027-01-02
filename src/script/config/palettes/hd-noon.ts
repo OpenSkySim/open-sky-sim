@@ -63,6 +63,9 @@ const colors: PaletteColors = {
 
     [PaletteCategory.SCENERY_ROAD_MAIN]: '#555555',
     [PaletteCategory.SCENERY_ROAD_SECONDARY]: '#5d5d5d',
+    [PaletteCategory.SCENERY_STREET_MAIN]: '#303133',
+    [PaletteCategory.SCENERY_STREET_SECONDARY]: '#343537',
+    [PaletteCategory.SCENERY_STREET_PAINT]: '#d8d8d4',
     [PaletteCategory.SCENERY_RAIL]: '#4a4239',
 
     [PaletteCategory.SCENERY_FIELD_GREEN]: '#3d523f',

@@ -24,8 +24,13 @@ import { RAIL_DETAIL_FADE_M } from '../scene/materials/shaders/depthFP';
 import { RoadsMode } from '../state/gameDefs';
 import { TerrainManifest, roadTileUrl } from './manifest';
 import { PtrTile, ROAD_CLASS_MASK, ROAD_MAJOR_MAX_CLASS, decodePtr, isRailClass } from './ptr';
+import { PbrTile } from './pbr';
 import { ballastGeometry, liftRails, tileRailNetwork } from './ballast';
-import { RoadLevels } from './roadLod';
+import { RoadLayoutClient } from './roadLayoutClient';
+import { LaidRoads } from './roadLayout';
+import { tileSides, tilesUnderDecks } from './roadBorder';
+import { EnuBasis, makeEnuBasis } from './geodesy';
+import { IndexList, RoadLevels } from './roadLod';
 import { TileIndex } from './tileIndex';
 import { TileMeshes } from './tileMesh';
 import { TileStore } from './tileStore';
@@ -61,13 +66,13 @@ export interface RoadMeshes {
     beyondRange?: boolean;
     /**
      * Major and minor roads in one draw, at the level both are drawn at:
-     * the major triangles first, as their own meshes drew, the minor ones
-     * after, coloured per vertex (secondTone). Drawn instead of the two when
+     * the minor triangles first, as their own meshes drew, the major ones
+     * over them, coloured per vertex (secondTone). Drawn instead of the two when
      * every road is shown; the two stay for the MAJOR setting and the levels.
      */
     both?: THREE.Mesh;
     /** The geometry of `both` per pair of major and minor index lists. */
-    bothGeometries?: Map<Uint16Array, Map<Uint16Array, THREE.BufferGeometry>>;
+    bothGeometries?: Map<IndexList, Map<IndexList, THREE.BufferGeometry>>;
     /** Coarser index lists for the road kinds, drawn far off (see roadLod.ts). */
     lod?: RoadLod;
     /** Triangles bound at full detail, for the resident count. */
@@ -83,7 +88,7 @@ interface RoadLod {
         mesh: THREE.Mesh;
         levels: RoadLevels;
         /** A geometry per distinct index list, sharing the full one's vertex buffers. */
-        geometries: Map<Uint16Array, THREE.BufferGeometry>;
+        geometries: Map<IndexList, THREE.BufferGeometry>;
     }>;
 }
 
@@ -124,6 +129,13 @@ export interface RoadStrokesOptions {
      * tracks lie on the land as baked.
      */
     ballastMaterial?: THREE.Material;
+    /**
+     * Tiles whose roads are laid out as one connected, painted net close up
+     * (roadLayout.ts): the leaves. Needs localUp. Absent: none.
+     */
+    layOut?: (id: TileKey) => boolean;
+    /** The tile's bridge sidecar, if any: its road decks are laid out with the roads. */
+    bridgesOf?: (id: TileKey) => Promise<PbrTile | null>;
 }
 
 export interface RoadStrokesStats {
@@ -137,7 +149,8 @@ export interface RoadStrokesStats {
 
 /** The three meshes a sidecar splits into. */
 type StrokeKind = 'major' | 'minor' | 'rail';
-const STROKE_KINDS: readonly StrokeKind[] = ['major', 'minor', 'rail'];
+/** In draw order: a side street's end lies under the main road it joins. */
+const STROKE_KINDS: readonly StrokeKind[] = ['minor', 'major', 'rail'];
 
 /** A material per kind, and the rail stroke's second pass when there is one. */
 export type StrokeMaterials = Readonly<Record<StrokeKind, THREE.Material>>
@@ -231,12 +244,18 @@ function classIndices(tile: PtrTile, kind: StrokeKind): Uint16Array | undefined 
     return out;
 }
 
-export function strokeGeometry(tile: PtrTile, indices: Uint16Array, rail: boolean): THREE.BufferGeometry {
+/** `rail`: with what the track is drawn by. `paint`: with a laid road's paint (roadLayout.ts). */
+export function strokeGeometry(tile: PtrTile, indices: IndexList, rail: boolean, paint?: Uint8Array): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(tile.positions, 3));
     const dirBuffer = new THREE.InterleavedBuffer(tile.directions, 4);
     g.setAttribute('riverDir', new THREE.InterleavedBufferAttribute(dirBuffer, 3, 0, true));
     g.setAttribute('riverHalf', new THREE.BufferAttribute(tile.halfWidths, 1, false));
+    if (paint) {
+        g.setAttribute('roadPaint', new THREE.BufferAttribute(paint, 1, false));
+        g.setAttribute('riverMeta', new THREE.InterleavedBufferAttribute(dirBuffer, 1, 3, false));
+        g.setAttribute('railAlong', new THREE.BufferAttribute(tile.along, 1, false));
+    }
     if (rail) {
         // The track drawn into the stroke (RailVertProgram): which bank a
         // vertex is on rides in the class byte, the sleeper rhythm in `along`.
@@ -259,6 +278,8 @@ export function buildRoadMeshes(
     tile: PtrTile, tileScale: number,
     materials: StrokeMaterials,
     onBeforeRender?: THREE.Mesh['onBeforeRender'],
+    /** The roads laid out; `tile` is then `laid.tile`. */
+    laid?: LaidRoads,
 ): RoadMeshes {
     const group = new THREE.Group();
     group.name = `roads:${tile.id.z}/${tile.id.x}/${tile.id.y}`;
@@ -275,7 +296,8 @@ export function buildRoadMeshes(
         if (!indices) {
             continue;
         }
-        const mesh = new THREE.Mesh(strokeGeometry(tile, indices, kind === 'rail'), materials[kind]);
+        const net = kind === 'rail' ? undefined : laid?.[kind];
+        const mesh = new THREE.Mesh(strokeGeometry(tile, net ?? indices, kind === 'rail', net && laid?.paint), materials[kind]);
         mesh.frustumCulled = false;
         mesh.matrixAutoUpdate = false;
         mesh.renderOrder = ROAD_RENDER_ORDER;
@@ -284,7 +306,7 @@ export function buildRoadMeshes(
         }
         group.add(mesh);
         roads[kind] = mesh;
-        roads.bytes += indices.byteLength;
+        roads.bytes += (net ?? indices).byteLength;
         if (kind === 'rail') {
             // Every bed is opaque and drawn first; the detail passes are
             // transparent, so the renderer puts them after all of them.
@@ -314,21 +336,22 @@ export function buildRoadMeshes(
         // Right after the two, so it draws where they did among the rail passes.
         group.add(mesh);
         group.children.pop();
-        group.children.splice(group.children.indexOf(roads.minor) + 1, 0, mesh);
+        group.children.splice(group.children.indexOf(roads.major) + 1, 0, mesh);
         roads.both = mesh;
         roads.bytes += (mesh.geometry.getIndex()?.array.byteLength ?? 0) + minor.byteLength;
     }
-    roads.bytes += tile.positions.byteLength + tile.directions.byteLength + tile.halfWidths.byteLength;
+    roads.bytes += tile.positions.byteLength + tile.directions.byteLength + tile.halfWidths.byteLength
+        + (laid ? laid.paint.byteLength + tile.along.byteLength : 0);
     return roads;
 }
 
 /**
- * The major and minor index lists one after the other over their shared
- * vertices, cached per pair (RoadMeshes.both).
+ * The minor and major index lists one after the other over their shared
+ * vertices, the major over the minor, cached per pair (RoadMeshes.both).
  */
 function bothGeometry(roads: RoadMeshes, major: THREE.BufferGeometry, minor: THREE.BufferGeometry): THREE.BufferGeometry {
-    const a = major.getIndex()!.array as Uint16Array;
-    const b = minor.getIndex()!.array as Uint16Array;
+    const a = major.getIndex()!.array as IndexList;
+    const b = minor.getIndex()!.array as IndexList;
     const cache = roads.bothGeometries!;
     let byMinor = cache.get(a);
     if (!byMinor) {
@@ -337,9 +360,10 @@ function bothGeometry(roads: RoadMeshes, major: THREE.BufferGeometry, minor: THR
     }
     let g = byMinor.get(b);
     if (!g) {
-        const index = new Uint16Array(a.length + b.length);
-        index.set(a);
-        index.set(b, a.length);
+        const wide = a instanceof Uint32Array || b instanceof Uint32Array;
+        const index = new (wide ? Uint32Array : Uint16Array)(a.length + b.length);
+        index.set(b);
+        index.set(a, b.length);
         g = new THREE.BufferGeometry();
         // Every level shares the full geometry's attributes, secondTone too.
         for (const [name, attribute] of Object.entries(major.attributes)) {
@@ -371,6 +395,13 @@ export class RoadStrokes {
     private readonly onBeforeRender: THREE.Mesh['onBeforeRender'] | undefined;
     private readonly localUp: RoadStrokesOptions['localUp'];
     private readonly ballastMaterial: THREE.Material | undefined;
+    private readonly layOut: RoadStrokesOptions['layOut'];
+    private readonly layouts: RoadLayoutClient | undefined;
+    private readonly bridgesOf: RoadStrokesOptions['bridgesOf'];
+    /** The frame the pyramid was baked in, which every tile's own axes are square to. */
+    private readonly bakedBasis: EnuBasis | undefined;
+    /** Per tile whose roads are being laid out: its bridges' vertices, once they are (decksOf). */
+    private readonly decks = new WeakMap<TileMeshes, Promise<Int16Array | undefined>>();
     /** Tiles that want a road level not built yet; see buildPendingLevel. */
     private readonly lodPending = new Set<RoadMeshes>();
     private index: TileIndex | undefined;
@@ -392,6 +423,11 @@ export class RoadStrokes {
         this.onBeforeRender = opts.onBeforeRender;
         this.localUp = opts.localUp;
         this.ballastMaterial = opts.ballastMaterial;
+        this.layOut = opts.layOut;
+        this.bridgesOf = opts.bridgesOf;
+        const origin = opts.manifest.enuOrigin;
+        this.bakedBasis = opts.layOut && origin ? makeEnuBasis(origin.lat, origin.lon, origin.height) : undefined;
+        this.layouts = opts.layOut && spec ? new RoadLayoutClient() : undefined;
         this.store = spec === undefined ? undefined : new TileStore<PtrTile>({
             baseUrl: opts.baseUrl,
             url: (id) => roadTileUrl(opts.manifest, id.z, id.x, id.y, opts.baseUrl),
@@ -508,8 +544,9 @@ export class RoadStrokes {
                 const kind = roads.lod?.kinds.find(k => k.mesh === mesh);
                 const geometry = kind?.geometries.values().next().value ?? mesh.geometry;
                 const pos = geometry.getAttribute('position');
-                const index = geometry.getIndex();
-                if (pos === undefined || index === null) {
+                // The baked centrelines: a laid-out net has junction surfaces too.
+                const index = kind?.levels.baked ?? geometry.getIndex()?.array;
+                if (pos === undefined || index === undefined) {
                     continue;
                 }
                 // Tile groups keep no matrix of their own (it is set at draw
@@ -526,10 +563,10 @@ export class RoadStrokes {
                 if (sphere.distanceToPoint(p) > radiusM) {
                     continue;
                 }
-                for (let i = 0; i + 2 < index.count; i += 3) {
-                    a.fromBufferAttribute(pos, index.getX(i)).applyMatrix4(world);
-                    b.fromBufferAttribute(pos, index.getX(i + 1)).applyMatrix4(world);
-                    c.fromBufferAttribute(pos, index.getX(i + 2)).applyMatrix4(world);
+                for (let i = 0; i + 2 < index.length; i += 3) {
+                    a.fromBufferAttribute(pos, index[i]).applyMatrix4(world);
+                    b.fromBufferAttribute(pos, index[i + 1]).applyMatrix4(world);
+                    c.fromBufferAttribute(pos, index[i + 2]).applyMatrix4(world);
                     // Strokes are centrelines widened in the shader: a
                     // triangle's corners sit in pairs on the line, so its
                     // non-zero edges are the road's own pieces.
@@ -568,42 +605,76 @@ export class RoadStrokes {
         meshes.roads = 'pending';
         const cached = this.store.get(id);
         if (cached) {
-            this.bind(id, meshes, cached);
+            this.decks.set(meshes, this.bind(id, meshes, cached, priority));
             return;
         }
-        void this.store.request(id, priority).then(tile => {
+        this.decks.set(meshes, this.store.request(id, priority).then(tile => {
             if (meshes.roads !== 'pending') {
-                return;
+                return undefined;
             }
             if (tile === null) {
                 meshes.roads = 'none';
-                return;
+                return undefined;
             }
-            this.bind(id, meshes, tile);
-        });
+            return this.bind(id, meshes, tile, priority);
+        }));
     }
 
-    private bind(id: TileKey, meshes: TileMeshes, tile: PtrTile): void {
-        if (!this.prepare) {
+    /**
+     * The vertices of a tile's bridges with their decks fitted to its roads
+     * (LaidRoads.deckPositions), once the roads are laid out; undefined where
+     * the bridges are to be drawn as baked. After attach.
+     */
+    decksOf(meshes: TileMeshes): Promise<Int16Array | undefined> {
+        return this.decks.get(meshes)?.catch(() => undefined) ?? Promise.resolve(undefined);
+    }
+
+    private async bind(id: TileKey, meshes: TileMeshes, tile: PtrTile, priority: number): Promise<Int16Array | undefined> {
+        const lays = this.layouts !== undefined && this.layOut?.(id) === true;
+        if (!this.prepare && !lays) {
             this.finishBind(meshes, tile);
-            return;
+            return undefined;
         }
         // Still 'pending' meanwhile; a release in between sets 'none'.
-        void this.prepare(id, meshes, tile).catch(() => tile).then(prepared => {
-            if (meshes.roads === 'pending' && !meshes.disposed) {
-                this.finishBind(meshes, prepared);
-            }
+        const gone = () => meshes.roads !== 'pending' || meshes.disposed === true;
+        const prepared = await (this.prepare?.(id, meshes, tile).catch(() => tile) ?? tile);
+        const bridges = lays && !gone() ? await this.bridgesOf?.(id) : undefined;
+        const up = lays && !gone() ? this.localUp?.(meshes) : undefined;
+        const heightM = meshes.centerHeightM ?? 0;
+        // Bridges are never cut at a border: where one ends in the next tile its road is that tile's.
+        const basis = this.bakedBasis;
+        const beyond = up && basis ? await Promise.all(tilesUnderDecks(id, bridges?.roadEnds, heightM, basis)
+            .filter(other => this.has(other.id))
+            .map(async other => ({ offset: other.offset, tile: await this.store!.request(other.id, priority).catch(() => null) }))) : [];
+        const land = up && meshes.landGeometryFaceted?.getAttribute('position').array;
+        const laid = up && await this.layouts?.lay(prepared, up, {
+            bridges: bridges ? {
+                quantScale: bridges.quantScale, positions: bridges.positions, normals: bridges.normals, roadEnds: bridges.roadEnds,
+            } : undefined,
+            // A copy: a worker is sent the whole buffer a view is of.
+            land: land instanceof Int16Array ? { positions: land.slice(), quantScale: meshes.group.scale.x } : undefined,
+            sides: basis && tileSides(id, heightM, basis),
+            beyond: beyond.flatMap(({ offset, tile: roads }) => roads ? [{ offset, tile: roads }] : []),
         });
+        if (!gone()) {
+            this.finishBind(meshes, prepared, laid);
+        }
+        return laid?.deckPositions;
     }
 
-    private finishBind(meshes: TileMeshes, baked: PtrTile): void {
+    private finishBind(meshes: TileMeshes, baked: PtrTile, laid?: LaidRoads): void {
         const up = this.localUp?.(meshes);
         // On its ballast: the track lifted onto the prism's crown.
         const ballasted = up !== undefined && this.ballastMaterial !== undefined;
         const network = ballasted ? tileRailNetwork(baked, up) : undefined;
-        const tile = ballasted ? liftRails(baked, up, network) : baked;
+        let tile = ballasted ? liftRails(baked, up, network) : baked;
+        if (laid) {
+            // The laid roads come after the baked vertices, the track among them.
+            laid.tile.positions.set(tile.positions);
+            tile = laid.tile;
+        }
         const roads = buildRoadMeshes(
-            tile, meshes.group.scale.x, this.materials, this.onBeforeRender,
+            tile, meshes.group.scale.x, this.materials, this.onBeforeRender, laid,
         );
         const railIndex = roads.rail?.geometry.getIndex()?.array;
         if (ballasted && railIndex instanceof Uint16Array) {
@@ -626,11 +697,13 @@ export class RoadStrokes {
             const kinds: RoadLod['kinds'] = [];
             // A rail bed too: its sleeper and rail passes keep the full
             // geometry they were given, and only they read the spacing.
-            for (const mesh of [roads.major, roads.minor, roads.rail]) {
-                const index = mesh?.geometry.getIndex()?.array;
-                if (mesh && index instanceof Uint16Array) {
+            for (const kind of STROKE_KINDS) {
+                const mesh = roads[kind];
+                const index = mesh?.geometry.getIndex()?.array as IndexList | undefined;
+                const strokes = index instanceof Uint16Array ? index : classIndices(baked, kind);
+                if (mesh && index && strokes) {
                     kinds.push({
-                        mesh, levels: new RoadLevels(tile, index, up),
+                        mesh, levels: new RoadLevels(tile, strokes, up, index),
                         geometries: new Map([[index, mesh.geometry]]),
                     });
                 }
@@ -780,7 +853,8 @@ export class RoadStrokes {
             // triangles every fourth frame, and folded tiles in and out.
             const shown = atFullDetail ? mesh !== undefined && this.modeShows(roads, mesh) : mesh?.visible;
             if (mesh && shown) {
-                const full = atFullDetail ? roads.lod?.kinds.find(k => k.mesh === mesh)?.levels.get(0) : undefined;
+                // As baked: laying the streets out is no reason for coarser land.
+                const full = atFullDetail ? roads.lod?.kinds.find(k => k.mesh === mesh)?.levels.baked : undefined;
                 n += (full?.length ?? mesh.geometry.getIndex()?.count ?? 0) / 3;
             }
         }

@@ -67,7 +67,7 @@ describe('terrain workers', () => {
         const keepOff: ScatterKeepOff = {
             road: {
                 quantScale: 1, positions: Int16Array.from([0, 0, 0, 0, 0, 0, 1500, 0, 900, 1500, 0, 900]),
-                indices: Uint16Array.from([0, 1, 2, 1, 3, 2]), halfWidths: Uint16Array.from([200, 200, 200, 200]),
+                indices: Uint16Array.from([0, 1, 2, 1, 3, 2]), halfWidths: Uint16Array.from([200, 200, 200, 200]), directions: new Int8Array(16),
             },
         };
         const manMade = (x: number, z: number) => Math.hypot(x - 400, z - 400) < 90;

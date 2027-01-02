@@ -1,5 +1,6 @@
 import { HAZE_PARS_VERTEX } from './haze';
 import { ALONG_STEP_M } from '../../../terrain/ptr';
+import { ROAD_PAINT_LANES_SHIFT } from '../../../terrain/roadLayout';
 import { LOG_DEPTH_PARS_VERTEX, LOG_DEPTH_VERTEX } from './logDepth';
 import { SNOW_OBJECT_PARS_VERTEX, SNOW_SUN_PARS } from './snow';
 import { TILE_BATCH_PARS_VERTEX, TILE_BATCH_VERTEX } from './tileBatch';
@@ -67,7 +68,7 @@ export const RIVER_MAX_STRETCH = 8.0;
  * to the pixel grid independently collapses it to nothing on some frames and
  * opens it on others: the river itself flickers.
  */
-const riverVert = (rail: boolean): string => `
+const riverVert = (rail: boolean, road = false): string => `
   precision highp float;
 
   uniform float halfWidth;
@@ -98,6 +99,15 @@ const riverVert = (rail: boolean): string => `
   varying vec4 vTrack;
   // The long timbers' reach level (TRACK_FLAG_REACH_*).
   varying float vReach;
+` : '') + (road ? `
+  // As the railway's, and the paint byte (roadLayout.ts ROAD_PAINT_*).
+  attribute float riverMeta;
+  attribute float railAlong;
+  attribute float roadPaint;
+  // Across the drawn stroke in metres, along it in metres, half-width as drawn.
+  varying vec3 vRoad;
+  // The lanes, no edge line on the +side, none on the -side, the class.
+  varying vec4 vRoadPaint;
 ` : '') + `
 
   varying vec3 vPosition;
@@ -171,6 +181,12 @@ ${TILE_BATCH_VERTEX}
     vTrack = vec4(mod(railFlags, 2.0), mod(floor(railFlags / 2.0), 2.0), mod(floor(railFlags / 4.0), 2.0),
         mod(floor(railFlags / 8.0), 2.0));
     vReach = mod(floor(railFlags / 16.0), 16.0);
+` : '') + (road ? `
+    float roadSide = riverMeta >= 64.0 ? -1.0 : 1.0;
+    float roadHalf = halfM * stretch;
+    vRoad = vec3(roadSide * roadHalf, railAlong * ${RAIL_ALONG_STEP_GLSL}, roadHalf);
+    vRoadPaint = vec4(floor(roadPaint / ${(1 << ROAD_PAINT_LANES_SHIFT).toFixed(1)}), mod(roadPaint, 2.0),
+        mod(floor(roadPaint / 2.0), 2.0), mod(riverMeta, 64.0));
 ` : '') + `
 ${LOG_DEPTH_VERTEX}
   }
@@ -184,3 +200,10 @@ export const RiverVertProgram: string = riverVert(false);
  * draw sleepers and rails into it close up.
  */
 export const RailVertProgram: string = riverVert(true);
+
+/**
+ * The same stroke for a road, handing the fragment program where on the road
+ * it is and what is painted there, so RoadDepthFragProgram can draw the lane
+ * and edge lines.
+ */
+export const RoadVertProgram: string = riverVert(false, true);

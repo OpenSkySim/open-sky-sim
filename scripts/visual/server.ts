@@ -15,7 +15,7 @@ const TYPES: Record<string, string> = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp',
 };
 /** Baked files stored gzipped, inflated by the browser (see modserver's setTileHeaders). */
-const GZIPPED = new Set(['.ptm', '.ptx', '.ptr', '.pfl', '.pbh', '.pbd', '.pbr']);
+const GZIPPED = new Set(['.ptm', '.ptx', '.ptr', '.pfl', '.pbh', '.pbd', '.pbr', '.ptw']);
 const TERRAIN = /^\/assets\/(planet|terrain|terrain-[a-z0-9-]+)\//;
 
 export function serveBuild(root: string, dist: string): Promise<{ url: string; close: () => void }> {
