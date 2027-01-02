@@ -6,7 +6,7 @@ import { KernelTask } from '../../core/kernel';
 import { assertExpr } from '../../utils/asserts';
 import { ConstantFragProgram } from './shaders/constantFP';
 import { CUTAWAY_UNIFORMS, noCutawayUniforms } from './shaders/cutaway';
-import { DepthFragProgram, FlatDepthFragProgram, RailDepthFragProgram } from './shaders/depthFP';
+import { DepthFragProgram, FlatDepthFragProgram, RailDepthFragProgram, RoadDepthFragProgram } from './shaders/depthFP';
 import { FlatVertProgram, HighpFlatVertProgram } from './shaders/flatVP';
 import { ImpostorVertProgram } from './shaders/impostorVP';
 import { TreeBillboardFragProgram } from './shaders/treeBillboardFP';
@@ -17,7 +17,7 @@ import { ParticleMeshFragProgram } from './shaders/particlesMeshFP';
 import { ParticleMeshVertProgram } from './shaders/particlesMeshVP';
 import { PointVertProgram } from './shaders/pointVP';
 import { ShadedVertProgram } from './shaders/shadedVP';
-import { RIVER_MAX_STRETCH, RIVER_MIN_HALF_PIXELS, RailVertProgram, RiverVertProgram } from './shaders/riverVP';
+import { RIVER_MAX_STRETCH, RIVER_MIN_HALF_PIXELS, RailVertProgram, RiverVertProgram, RoadVertProgram } from './shaders/riverVP';
 import { TerrainFragProgram } from './shaders/terrainFP';
 import {
     TERRAIN_CLASS_COUNT, TERRAIN_SWATCH_COUNT, TERRAIN_TONE_COUNT, TerrainVertProgram,
@@ -199,6 +199,12 @@ type SceneMaterialMeshProperties = {
              * attributes roadStrokes.ts binds - see RailVertProgram.
              */
             rail?: boolean;
+            /**
+             * With `river`: the stroke is a road, its lane and edge lines
+             * painted in this category where its vertices say so (`roadPaint`,
+             * roadLayout.ts); a mesh without that attribute is bare asphalt.
+             */
+            lanePaint?: PaletteCategory;
             /**
              * With `rail`: a detail pass over beds drawn first, as coverage
              * in alpha - 'sleepers' or 'rails' (see RAIL_FRAGMENT). Built
@@ -428,6 +434,7 @@ export class SceneMaterialManager implements KernelTask {
     private readonly highpFlatProto: THREE.ShaderMaterial;
     private readonly riverProto: THREE.ShaderMaterial;
     private readonly railProto: THREE.ShaderMaterial;
+    private readonly roadProto: THREE.ShaderMaterial;
     private readonly lineProto: THREE.ShaderMaterial;
     private readonly shadedProto: THREE.ShaderMaterial;
     private readonly terrainProto: THREE.ShaderMaterial;
@@ -497,6 +504,14 @@ export class SceneMaterialManager implements KernelTask {
         this.railProto = new THREE.ShaderMaterial({
             vertexShader: RailVertProgram,
             fragmentShader: RailDepthFragProgram,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            userData: {},
+            uniforms: {}
+        });
+        this.roadProto = new THREE.ShaderMaterial({
+            vertexShader: RoadVertProgram,
+            fragmentShader: RoadDepthFragProgram,
             side: THREE.DoubleSide,
             depthWrite: false,
             userData: {},
@@ -595,6 +610,9 @@ export class SceneMaterialManager implements KernelTask {
             // A mesh without the attribute reads it as 0, whatever another
             // program left in that attribute slot.
             (material.defaultAttributeValues as Record<string, number[]>).secondTone = [0];
+        }
+        if (p.type === SceneMaterialPrimitiveType.MESH && !p.shaded && p.lanePaint !== undefined) {
+            (material.defaultAttributeValues as Record<string, number[]>).roadPaint = [0];
         }
         if (p.type === SceneMaterialPrimitiveType.MESH && p.shaded && !p.terrain && p.vertexTones) {
             material.defines = { ...material.defines, VERTEX_TONES: '' };
@@ -782,7 +800,7 @@ export class SceneMaterialManager implements KernelTask {
                 terrain: properties.terrain,
                 vertexTones: properties.vertexTones,
             } : {
-                markCategories: this.markingsOf(properties)?.categories,
+                markCategories: this.markCategoriesOf(properties),
                 secondTone: properties.type === SceneMaterialPrimitiveType.MESH && !properties.shaded
                     ? properties.secondTone : undefined,
             }),
@@ -983,8 +1001,15 @@ export class SceneMaterialManager implements KernelTask {
             : undefined;
     }
 
+    private markCategoriesOf(properties: SceneMaterialProperties): [PaletteCategory, PaletteCategory] | undefined {
+        if (properties.type === SceneMaterialPrimitiveType.MESH && !properties.shaded && properties.lanePaint !== undefined) {
+            return [properties.lanePaint, properties.lanePaint];
+        }
+        return this.markingsOf(properties)?.categories;
+    }
+
     private markColor(properties: SceneMaterialProperties, i: number): THREE.Color {
-        const category = this.markingsOf(properties)?.categories[i];
+        const category = this.markCategoriesOf(properties)?.[i];
         return category === undefined
             ? new THREE.Color()
             : this.colorCache.getColor(PaletteColor(this.palette, category)).clone();
@@ -1102,7 +1127,8 @@ export class SceneMaterialManager implements KernelTask {
             if (properties.shaded) {
                 return properties.terrain ? this.terrainProto.clone() : this.shadedProto.clone();
             } else if (properties.river) {
-                return properties.rail ? this.railProto.clone() : this.riverProto.clone();
+                return (properties.rail ? this.railProto
+                    : properties.lanePaint !== undefined ? this.roadProto : this.riverProto).clone();
             } else if (properties.highp) {
                 return this.highpFlatProto.clone();
             } else {

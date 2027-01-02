@@ -114,6 +114,12 @@ type BuildingStreamManifest = BridgeStreamManifest;
 type PowerStreamManifest = BridgeStreamManifest;
 
 /**
+ * Tree-row sidecars, written by tools/bake_planet_tree_rows.ts. One PTW1 per
+ * leaf tile with a mapped tree row in it (ptw.ts). Absent on a pyramid baked without.
+ */
+type TreeRowStreamManifest = BridgeStreamManifest;
+
+/**
  * Bed sidecars, written by tools/bake_planet_grade.ts: one PBD1 per graded
  * tile with a road or railway bed (z8 up) - the beds for collision and the
  * trees, and the retaining walls. Absent on a pyramid that was not graded.
@@ -228,6 +234,7 @@ export interface TerrainManifest {
     farLand?: FarLandStreamManifest;
     buildings?: BuildingStreamManifest;
     power?: PowerStreamManifest;
+    treeRows?: TreeRowStreamManifest;
     height: HeightStreamManifest;
     flattenPads: FlattenPadManifest[];
     /**
@@ -408,6 +415,17 @@ export function powerTileUrl(
 
 export function powerIndexUrl(manifest: TerrainManifest, base: string): string | undefined {
     return manifest.power ? `${base}/${manifest.power.indexPath}` : undefined;
+}
+
+/** Only meaningful when `manifest.treeRows` is present. */
+export function treeRowTileUrl(
+    manifest: TerrainManifest, z: number, x: number, y: number, base: string,
+): string {
+    return `${base}/${expand(manifest.treeRows!.path, z, x, y)}`;
+}
+
+export function treeRowIndexUrl(manifest: TerrainManifest, base: string): string | undefined {
+    return manifest.treeRows ? `${base}/${manifest.treeRows.indexPath}` : undefined;
 }
 
 /** Only meaningful when `manifest.beds` is present. */

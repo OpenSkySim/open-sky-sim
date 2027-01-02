@@ -1,6 +1,7 @@
 import { buildBuildingExclusion } from './buildingExclusion';
 import { decodePbh } from './pbh';
 import { CoverPlacement } from './coverScatter';
+import { GrassCover, OnGrass, buildOnGrass } from './grassCover';
 import { buildPowerClearance } from './powerClearance';
 import { PplTile } from './ppl';
 import { buildRailBedExclusion } from './railBed';
@@ -18,11 +19,14 @@ export interface ScatterKeepOff {
     buildings?: ArrayBuffer;
     /** Under these only shrubs grow. */
     power?: PplTile;
+    /** On it only rocks lie. */
+    grass?: GrassCover;
 }
 
 export interface ScatterTests {
     excluded?: (x: number, z: number, y: number) => boolean;
     lowOnly?: (x: number, z: number) => boolean;
+    onGrass?: OnGrass;
 }
 
 export function scatterTests(k: ScatterKeepOff): ScatterTests {
@@ -34,6 +38,7 @@ export function scatterTests(k: ScatterKeepOff): ScatterTests {
             ? (x, z, y) => (onRoad?.(x, z) ?? false) || (onBed?.(x, y, z) ?? false) || (onBuilding?.(x, y, z) ?? false)
             : undefined,
         lowOnly: k.power && buildPowerClearance(k.power),
+        onGrass: k.grass && buildOnGrass(k.grass),
     };
 }
 

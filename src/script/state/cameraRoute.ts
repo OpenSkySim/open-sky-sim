@@ -14,6 +14,9 @@
  * The older `?lat=45.93&lng=6.87&alt=2500&hdg=150&pitch=-5` form, pitch
  * being `t - 90`, is still read. The sim stays paused; Escape leaves the
  * view for the spawn menu.
+ *
+ * `&onfoot` beside the view means the pilot was walking aboard the carrier:
+ * a reload starts in the ready room, on foot, not at a held camera.
  */
 export interface CameraRoute {
     lat: number;
@@ -25,6 +28,7 @@ export interface CameraRoute {
 
 /** The older named parameters, still read and dropped when the URL is rewritten. */
 const LEGACY_PARAMS = ['lat', 'lng', 'alt', 'hdg', 'pitch'] as const;
+const ON_FOOT_PARAM = 'onfoot';
 const DEFAULT_ALT_M = 1000;
 const PITCH_LIMIT_DEG = 89;
 
@@ -43,9 +47,9 @@ function params(search: string, hash: string): URLSearchParams {
     return query;
 }
 
-/** A parameter of ours: an `@` view or one of the legacy names. */
+/** A parameter of ours: an `@` view, its on-foot mark or one of the legacy names. */
 function isRouteParam(key: string): boolean {
-    return key.startsWith('@') || (LEGACY_PARAMS as readonly string[]).includes(key);
+    return key.startsWith('@') || key === ON_FOOT_PARAM || (LEGACY_PARAMS as readonly string[]).includes(key);
 }
 
 function num(p: URLSearchParams, key: string): number | undefined {
@@ -138,14 +142,14 @@ export function formatCameraRoute(route: CameraRoute): string {
  * The page's query with the route set, written as-is: `@` and `,` are legal
  * in a query, and a URL that reads like a Maps one is the point, not a
  * percent-encoded one. Other parameters are kept; any earlier route, in
- * either form, is replaced.
+ * either form, is replaced, and its on-foot mark with it.
  */
-export function searchWithCameraRoute(search: string, route: CameraRoute): string {
+export function searchWithCameraRoute(search: string, route: CameraRoute, onFoot = false): string {
     const query = search.startsWith('?') ? search.slice(1) : search;
     const kept = query
         ? query.split('&').filter(p => p.length > 0 && !isRouteParam(decodeKey(p.split('=', 1)[0])))
         : [];
-    return `?${[formatCameraRoute(route), ...kept].join('&')}`;
+    return `?${[formatCameraRoute(route), ...(onFoot ? [ON_FOOT_PARAM] : []), ...kept].join('&')}`;
 }
 
 function decodeKey(key: string): string {
@@ -167,12 +171,12 @@ function withoutRoute(p: URLSearchParams): string {
 }
 
 /** Rewrite the page URL's camera route without a navigation or history entry. */
-export function writeCameraRouteToLocation(route: CameraRoute): void {
+export function writeCameraRouteToLocation(route: CameraRoute, onFoot = false): void {
     if (typeof window === 'undefined') {
         return;
     }
     const { search, hash, pathname } = window.location;
-    const next = searchWithCameraRoute(search, route);
+    const next = searchWithCameraRoute(search, route, onFoot);
     // The fragment form is read too; the query is the one written back.
     const rest = withoutRoute(new URLSearchParams(stripHash(hash)));
     const fragmentHadRoute = [...new URLSearchParams(stripHash(hash)).keys()].some(isRouteParam);
@@ -181,6 +185,16 @@ export function writeCameraRouteToLocation(route: CameraRoute): void {
         return;
     }
     window.history.replaceState(window.history.state, '', `${pathname}${next}${nextHash}`);
+}
+
+/** Whether the URL says the pilot was on foot aboard the carrier. */
+export function parseOnFoot(search: string, hash: string = ''): boolean {
+    return params(search, hash).has(ON_FOOT_PARAM);
+}
+
+/** {@link parseOnFoot} for the current page. */
+export function onFootFromLocation(): boolean {
+    return typeof window !== 'undefined' && parseOnFoot(window.location.search, window.location.hash);
 }
 
 /** The current page's route, if it has one. */

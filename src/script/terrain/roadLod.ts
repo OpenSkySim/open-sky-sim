@@ -17,12 +17,21 @@
  *
  * Junctions, ends, and points where the width, class or track flags change are
  * always kept.
+ *
+ * On a leaf, level 0 is not the baked strokes but the connected net laid out
+ * from them (roadLayout.ts).
  */
 
-import { PtrTile, ROAD_CLASS_MASK, ROAD_SIDE_BIT } from './ptr';
+import { PtrTile, ROAD_CLASS_MASK, ROAD_SIDE_BIT, RoadClass } from './ptr';
 
 /** Metres off the original stroke each level allows, finest first. */
 export const ROAD_LOD_TOLERANCES_M: readonly number[] = [0.25, 1, 4, 16];
+
+/**
+ * From this level on, where a pixel spans two metres, a tile's paved paths are
+ * not drawn: the least width of a stroke in pixels would make a web of them.
+ */
+export const PATHS_GONE_LEVEL = 2;
 
 /** A level is used once its tolerance is at most this share of a pixel. */
 export const ROAD_LOD_MAX_PIXELS = 0.5;
@@ -36,6 +45,9 @@ const DOWN_TOLERANCE_M = 0.02;
  */
 const MIN_SAVING = 0.1;
 
+/** A triangle list; the laid-out net of a dense tile outgrows 16 bits. */
+export type IndexList = Uint16Array | Uint32Array;
+
 /**
  * The levels of one stroke kind of a tile, built on demand: most tiles are
  * only ever drawn at full detail, and a dense one takes milliseconds to
@@ -44,18 +56,23 @@ const MIN_SAVING = 0.1;
  * can compare by reference.
  */
 export class RoadLevels {
-    private graph: StrokeGraph | undefined;
-    private graphBuilt = false;
+    /** The baked list with and without the paths, and the graph of each once asked for. */
+    private readonly sources: Array<{ list: Uint16Array; graph?: StrokeGraph } | undefined> = [];
     /** By level; a level not asked for yet is absent. */
-    private readonly levels: Array<Uint16Array | undefined>;
+    private readonly levels: Array<IndexList | undefined>;
 
-    /** `up` is the local vertical in the tile's axes, unit length. */
+    /**
+     * `up` is the local vertical in the tile's axes, unit length. `full` is
+     * what level 0 draws where that is not the baked `indices` (the laid-out
+     * net of roadLayout.ts); the coarser levels come from the baked strokes.
+     */
     constructor(
         private readonly tile: PtrTile,
-        indices: Uint16Array,
+        readonly baked: Uint16Array,
         private readonly up: readonly [number, number, number],
+        full: IndexList = baked,
     ) {
-        this.levels = Array.from({ length: ROAD_LOD_TOLERANCES_M.length + 1 }, (_, i) => (i === 0 ? indices : undefined));
+        this.levels = Array.from({ length: ROAD_LOD_TOLERANCES_M.length + 1 }, (_, i) => (i === 0 ? full : undefined));
     }
 
     has(level: number): boolean {
@@ -71,19 +88,21 @@ export class RoadLevels {
         if (this.levels[at]) {
             return;
         }
-        if (!this.graphBuilt) {
-            this.graph = strokeGraph(this.tile, this.levels[0]!);
-            this.graphBuilt = true;
+        const far = at >= PATHS_GONE_LEVEL ? 1 : 0;
+        let source = this.sources[far];
+        if (!source) {
+            const list = far ? withoutPaths(this.tile, this.baked) : this.baked;
+            source = this.sources[far] = { list, graph: strokeGraph(this.tile, list) };
         }
         const finer = this.get(at - 1);
-        const next = this.graph
-            ? simplify(this.tile, this.levels[0]!, this.graph, this.up, ROAD_LOD_TOLERANCES_M[at - 1])
-            : finer;
+        const next = source.graph
+            ? simplify(this.tile, source.list, source.graph, this.up, ROAD_LOD_TOLERANCES_M[at - 1])
+            : source.list;
         this.levels[at] = next.length <= finer.length * (1 - MIN_SAVING) ? next : finer;
     }
 
     /** The finest built level at or below `level`. */
-    get(level: number): Uint16Array {
+    get(level: number): IndexList {
         for (let i = Math.min(level, this.levels.length - 1); i > 0; i--) {
             const built = this.levels[i];
             if (built) {
@@ -94,10 +113,19 @@ export class RoadLevels {
     }
 }
 
+function withoutPaths(tile: PtrTile, indices: Uint16Array): Uint16Array {
+    const isPath = (v: number) => (tile.directions[v * 4 + 3] & ROAD_CLASS_MASK) === RoadClass.Path;
+    if (!indices.some(isPath)) {
+        return indices;
+    }
+    // A stroke is all one class, so a triangle's first vertex speaks for it.
+    return indices.filter((_, i) => !isPath(indices[i - i % 3]));
+}
+
 /** Every level of `indices` at once (see RoadLevels). */
 export function roadLevels(
     tile: PtrTile, indices: Uint16Array, up: readonly [number, number, number],
-): Uint16Array[] {
+): IndexList[] {
     const levels = new RoadLevels(tile, indices, up);
     for (let i = 1; i <= ROAD_LOD_TOLERANCES_M.length; i++) {
         levels.build(i);

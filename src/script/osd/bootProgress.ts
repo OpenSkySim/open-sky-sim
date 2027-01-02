@@ -4,6 +4,7 @@ import {
     KeyboardControlAction, KeyboardControlLayoutId, formatControlKey, getKeyboardLayout,
 } from '../input/keyboardLayouts';
 import { BootBarPacer } from './bootBarPacer';
+import { TITLE_END_EVENT } from './titleEnd';
 import { WeldBarLoop, WeldGeometry, WeldMessage, WeldReply } from './weldBar';
 
 const CHEAT_SHEET_ROWS: Record<string, [KeyboardControlAction, KeyboardControlAction]> = {
@@ -197,6 +198,7 @@ export function setBootProgress(percent: number, label: string): void {
 /**
  * Switch the overlay from the opaque boot screen to a blurred pane over the
  * live view, for the streaming hold after boot (see Game.holdUntilStreamed).
+ * On the first load the title scene still covers that (titleSplash.ts).
  * Straight after a boot it carries on the boot's bar; otherwise (a respawn)
  * it is a bar of its own from 0.
  */
@@ -274,6 +276,7 @@ function beginFade(root: HTMLElement): void {
         }
         root.classList.add('hidden');
         root.classList.remove('fading', 'streaming');
+        document.dispatchEvent(new Event(TITLE_END_EVENT));
         stopBar();
     };
     // Only the overlay's own fade: transitionend bubbles, and the bar's width
@@ -287,5 +290,6 @@ function beginFade(root: HTMLElement): void {
     };
     root.addEventListener('transitionend', onEnd);
     // transitionend never fires when the transition is skipped (reduced motion, hidden tab).
-    setTimeout(done, 1100);
+    // Well past the fade's second: on a busy page it starts some 0.25 s late.
+    setTimeout(done, 1600);
 }

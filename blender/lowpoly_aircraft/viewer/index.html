@@ -178,7 +178,8 @@ button.ok { color: var(--ok); }
 .skin-num { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .skin-num input[type="color"] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--line); background: none; flex: none; }
 .paint-col { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-size: 12px; }
-.paint-col input { width: 32px; height: 22px; padding: 0; border: 1px solid var(--line, #ccc); background: none; }
+.num-text { width: 62px; box-sizing: border-box; font: 13px var(--font-mono); color: var(--ink); background: transparent; border: 1px solid var(--line, #ccc); padding: 2px 4px; }
+.paint-col input[type="color"] { width: 32px; height: 22px; padding: 0; border: 1px solid var(--line, #ccc); background: none; }
 .xs-win { position: fixed; z-index: 50; right: 24px; top: 24px; width: min(620px, calc(100vw - 32px)); height: min(600px, calc(100vh - 48px));
   min-width: 300px; min-height: 320px; resize: both; overflow: hidden; display: flex; flex-direction: column;
   background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22); }
@@ -324,6 +325,7 @@ button.ok { color: var(--ok); }
       <div class="ctl"><label for="flaps">Flaps</label><input id="flaps" type="range" min="0" max="1" step="0.01" value="0"><output for="flaps">0</output></div>
       <div class="ctl"><label for="airbrake">Airbrake</label><input id="airbrake" type="range" min="0" max="1" step="0.01" value="0"><output for="airbrake">0</output></div>
       <div class="ctl" id="louvresRow" hidden title="The slatted auxiliary air doors under the intakes"><label for="louvres">Louvres</label><input id="louvres" type="range" min="0" max="1" step="0.01" value="0"><output for="louvres">0</output></div>
+      <div class="ctl" id="sweepRow" hidden title="Swing wings: spread to fully swept (automatic with airspeed in the sim)"><label for="sweep">Wing sweep</label><input id="sweep" type="range" min="0" max="1" step="0.01" value="0"><output for="sweep">0</output></div>
       <div class="ctl"><label for="gear">Gear</label><input id="gear" type="range" min="0" max="1" step="0.01" value="1"><output for="gear">down</output></div>
       <div class="ctl strutRow" hidden title="How far this leg's shock strut is pressed together (gear down)"><label for="strutNose">Nose strut</label><input id="strutNose" type="range" min="0" max="1" step="0.01" value="0"><output for="strutNose">0</output></div>
       <div class="ctl strutRow" hidden title="How far this leg's shock strut is pressed together (gear down)"><label for="strutLeft">Left strut</label><input id="strutLeft" type="range" min="0" max="1" step="0.01" value="0"><output for="strutLeft">0</output></div>
@@ -374,8 +376,17 @@ button.ok { color: var(--ok); }
       <div class="row" style="margin: 0 0 8px"><button type="button" id="paintOn" aria-pressed="false">Paint off</button>
         <label class="paint-col">Colour <input type="color" id="paintColor" value="#7f888f"></label>
         <label class="paint-col">Base <input type="color" id="paintBase" value="#aeb2b4"></label></div>
-      <div class="row" role="group" aria-label="Paint tool" style="margin: 0 0 8px"><button type="button" data-ptool="outline" aria-pressed="true">Outline</button><button type="button" data-ptool="brush" aria-pressed="false">Brush</button><button type="button" data-ptool="line" aria-pressed="false" title="Drag a straight line, as wide as the brush">Line</button><button type="button" data-ptool="erase" aria-pressed="false">Eraser</button><button type="button" id="brushUndo" disabled title="Undo the last brush, line or eraser stroke (Ctrl+Z)">Undo stroke</button></div>
+      <div class="row" role="group" aria-label="Paint tool" style="margin: 0 0 8px"><button type="button" data-ptool="outline" aria-pressed="true">Outline</button><button type="button" data-ptool="brush" aria-pressed="false">Brush</button><button type="button" data-ptool="line" aria-pressed="false" title="Drag a straight line, as wide as the brush">Line</button><button type="button" data-ptool="erase" aria-pressed="false">Eraser</button><button type="button" data-ptool="number" aria-pressed="false" title="Put a tactical number on the model, in a main and an outline colour">Number</button><button type="button" id="brushUndo" disabled title="Undo the last stroke, or the last number placed or moved (Ctrl+Z)">Undo stroke</button></div>
       <div class="xs-ctl" id="brushRow" hidden><label for="brushSize">Size</label><input id="brushSize" type="range" min="0.05" max="4" step="0.01" value="0.6" aria-label="Brush size (diameter, metres)"><input id="brushSizeNum" type="number" min="0.02" max="10" step="0.01" value="0.60" aria-label="Brush size in metres (diameter)"></div>
+      <div id="numRow" hidden>
+        <div class="row" style="margin: 0 0 8px"><label class="paint-col" style="margin-left:0">Text <input type="text" id="numText" class="num-text" inputmode="numeric" maxlength="6" value="21" aria-label="Tactical number (digits)"></label>
+          <label class="paint-col">Main <input type="color" id="numColor" value="#c8202c"></label>
+          <label class="paint-col">Outline <input type="color" id="numOutline" value="#ffffff"></label></div>
+        <div class="xs-ctl"><label for="numSize">Height</label><input id="numSize" type="range" min="0.1" max="3" step="0.01" value="0.7"><output id="numSizeOut" for="numSize"></output></div>
+        <div class="xs-ctl"><label for="numWidth" title="Width of the outline, as a share of the digit height (0: no outline)">Outline</label><input id="numWidth" type="range" min="0" max="10" step="0.5" value="5"><output id="numWidthOut" for="numWidth"></output></div>
+        <div class="xs-ctl"><label for="numRot">Angle</label><input id="numRot" type="range" min="-180" max="180" step="1" value="0"><output id="numRotOut" for="numRot"></output></div>
+        <div class="xs-opts"><label><input type="checkbox" id="numBoth" checked> both sides (each reads the right way round)</label></div>
+      </div>
       <div class="xs-opts">
         <label><input type="checkbox" id="paintShow" checked> show the selected shape's outline</label>
         <label title="In the 3-D view, paint exactly the surface under the brush as you see it. Off: project from the side, top or front view the surface faces most."><input type="checkbox" id="paintExact" checked> 3-D view: paint exactly what is under the brush</label></div>
@@ -585,6 +596,7 @@ function surfaceValue(c, s, v) {
     case 'louvres': return s * v.louvres;
     case 'fold': return s * v.fold;
     case 'doors': return s * v.doors;
+    case 'sweep': return s * v.sweep;
     case 'stabilatorLeft': return s * (v.pitch - ROLL_VIS_TAILERON * v.roll);
     case 'stabilatorRight': return s * (v.pitch + ROLL_VIS_TAILERON * v.roll);
     case 'nozzleLeft': return s * (v.pitch - 0.2 * v.roll);
@@ -630,7 +642,7 @@ async function showModel(entry, keep = null) {
     pivot.position.fromArray(s.pivot);
     pivot.add(g.scene);
     root.add(pivot);
-    surfaces.push({ cfg: s, node: pivot, pivot: new THREE.Vector3().fromArray(s.pivot), axis: new THREE.Vector3().fromArray(s.axis).normalize(), defl: 0 });
+    surfaces.push({ cfg: s, node: pivot, scene: g.scene, file: s.path, pivot: new THREE.Vector3().fromArray(s.pivot), axis: new THREE.Vector3().fromArray(s.axis).normalize(), defl: 0 });
   }
   const mixers = [], actions = [];
   let duration = 0, gearScene = null;
@@ -704,6 +716,7 @@ async function showModel(entry, keep = null) {
   buildChips();
   document.querySelectorAll('.strutRow').forEach(r => { r.hidden = !(manifest.gearStruts || []).length; });
   document.getElementById('louvresRow').hidden = !surfaces.some(s => s.cfg.control === 'louvres');
+  document.getElementById('sweepRow').hidden = !surfaces.some(s => s.cfg.control === 'sweep');
   document.getElementById('doorsRow').hidden = !surfaces.some(s => s.cfg.control === 'doors');
   document.getElementById('spinRow').hidden = !surfaces.some(s => s.cfg.control === 'spin');
   const tris = countTris(root);
@@ -794,7 +807,7 @@ function countTris(obj) {
   return Math.round(n);
 }
 
-const inputs = ['pitch', 'roll', 'yaw', 'flaps', 'airbrake', 'louvres', 'gear', 'strutNose', 'strutLeft', 'strutRight', 'hook', 'doors', 'fold'].map(id => document.getElementById(id));
+const inputs = ['pitch', 'roll', 'yaw', 'flaps', 'airbrake', 'louvres', 'sweep', 'gear', 'strutNose', 'strutLeft', 'strutRight', 'hook', 'doors', 'fold'].map(id => document.getElementById(id));
 function values() {
   return Object.fromEntries(inputs.map(i => [i.id, parseFloat(i.value)]));
 }
@@ -1039,6 +1052,7 @@ function tick(now) {
     set('flaps', (0.5 + 0.5 * Math.sin(t * 0.5)).toFixed(2));
     set('airbrake', Math.max(0, Math.sin(t * 0.6 + 3)).toFixed(2));
     set('louvres', (0.5 - 0.5 * Math.cos(t * 0.8)).toFixed(2));
+    set('sweep', (0.5 - 0.5 * Math.cos(t * 0.45)).toFixed(2));
     set('gear', (0.5 + 0.5 * Math.cos(t * 0.4)).toFixed(2));
     ['strutNose', 'strutLeft', 'strutRight'].forEach((id, k) => set(id, (0.5 - 0.5 * Math.cos(t * 1.6 + k)).toFixed(2)));
     set('doors', (0.5 - 0.5 * Math.cos(t * 0.5)).toFixed(2));
@@ -3168,7 +3182,9 @@ function paintRegions() {
   const out = new Map();
   ((PT.built && PT.built.regions) || []).forEach((r, i) => out.set(r.id || 'r' + i, { ...r, id: r.id || 'r' + i }));
   for (const [id, d] of Object.entries(PT.docs)) if (id !== 'base') out.set(id, { ...(out.get(id) || {}), ...d, id });
-  return [...out.values()].filter(r => !r.removed && Array.isArray(r.pts) && r.pts.length >= 3);
+  const all = [...out.values()].filter(r => !r.removed && Array.isArray(r.pts) && r.pts.length >= 3);
+  // Tactical numbers lie over every other shape, whenever those were painted (as lpa/skins.py flat_regions).
+  return all.filter(r => !r.number).concat(all.filter(r => r.number));
 }
 // No base built in: the hull's own colour when it is a plain one (else the builder's grey).
 const paintHullBase = () => { const h = paintHullMat(); return h && /^#[0-9a-f]{6}$/.test(h.main) ? h.main : '#aeb2b4'; };
@@ -3285,8 +3301,8 @@ function paintPickErase(e) {
   const dirs = paintDirViews().map(v => [v, -n.dot(paintBasis(v).d)]).filter(([, f]) => f > lim).sort((a, b) => b[1] - a[1]);
   for (const [v] of dirs) {
     const uv = paintFromWorld(v, pk.p), mv = paintBasis(v).mirror;
-    const hit = paintRegions().some(x => (x.view === v && paintInside(uv, x.pts))
-      || (x.view === mv && x.mirror !== false && paintInside([-uv[0], uv[1]], x.pts)));
+    const hit = paintRegions().some(x => !x.number && (x.view === v && paintInside(uv, x.pts))
+      || (!x.number && x.view === mv && x.mirror !== false && paintInside([-uv[0], uv[1]], x.pts)));
     if (hit) return v === pk.view ? pk : paintPick(e, v);
   }
   const facing = [['side', Math.abs(n.x)], ['top', n.y], ['bottom', -n.y], ['front', n.z], ['rear', -n.z]]
@@ -3295,7 +3311,7 @@ function paintPickErase(e) {
     const uv = paintFromWorld(v, pk.p);
     const flip = v === 'side' ? uv : v === 'front' || v === 'rear' ? [-uv[0], uv[1]] : [uv[0], -uv[1]];
     const xs = pk.p.x >= 0 ? 1 : -1;
-    const hit = paintRegions().some(x => x.view === v && x.pts.length >= 3
+    const hit = paintRegions().some(x => !x.number && x.view === v && x.pts.length >= 3
       && (v !== 'side' || x.mirror !== false || (x.x_side || 1) === xs)
       && (paintInside(uv, x.pts) || (x.mirror !== false && v !== 'side' && paintInside(flip, x.pts))));
     if (hit) return v === pk.view ? pk : paintPick(e, v);
@@ -3351,7 +3367,7 @@ function paintDrawSoon() {
   if (PT.drawRaf) return;
   PT.drawRaf = requestAnimationFrame(() => { PT.drawRaf = 0; paintDraw(); });
 }
-const paintRegSig = r => JSON.stringify([r.id, r.view, r.color, r.mirror !== false, r.x_side || 0, r.pts]);
+const paintRegSig = r => JSON.stringify([r.id, r.view, r.color, r.mirror !== false, r.x_side || 0, r.pts, r.number || 0]);
 function paintDraw() {
   if (PT.drawRaf) { cancelAnimationFrame(PT.drawRaf); PT.drawRaf = 0; }
   if (PT.on) {
@@ -3398,7 +3414,12 @@ function paintDraw() {
   if (key !== PT.groupKey || !PT.group) {
     paintGroupDrop('group');
     const g = new THREE.Group();
-    for (const r of regs) shape(g, r.pts, r.color, r.mirror !== false, PT.sel === r.id, true);
+    for (const r of regs) {
+      if (!r.number) { shape(g, r.pts, r.color, r.mirror !== false, PT.sel === r.id, true); continue; }
+      // A number: its digits (the Side view looks at the right side, x < 0), and its box when selected.
+      for (const L of r.layers || []) if (view !== 'side' || L.x_side < 0) shape(g, L.pts, L.color, false, false, true);
+      if (lines && PT.sel === r.id) { shape(g, [...r.pts, r.pts[0]], r.color, false, true, false); numNoHandles(g); }
+    }
     g.traverse(o => { o.userData.reference = true; });
     scene.add(g);
     PT.group = g; PT.groupKey = key;
@@ -3574,7 +3595,7 @@ function paintOverlayDir(dops) {
   let order = 0;
   for (const [k, ops] of Object.entries(dops)) {
     order++;
-    const b = paintBasis(k);
+    const num = k.startsWith('num|'), b = paintBasis(num ? k.slice(4) : k);
     let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
     for (const [, pts, flip] of ops) for (const [u, v] of pts) {
       const x = flip ? -u : u;
@@ -3587,7 +3608,8 @@ function paintOverlayDir(dops) {
     if (L && L.box.join() !== box.join()) { paintDirLayerDrop(L); O.dir.delete(k); L = null; }
     if (!L) {
       // About a centimetre per texel: a small patch uploads a small texture on every brush move.
-      const N = Math.min(2048, Math.max(256, 2 ** Math.ceil(Math.log2(size * 100)))), c = document.createElement('canvas');
+      // Numbers get finer texels, for clean edges on thin outlines.
+      const N = Math.min(2048, Math.max(256, 2 ** Math.ceil(Math.log2(size * (num ? 250 : 100))))), c = document.createElement('canvas');
       c.width = c.height = N;
       const tex = new THREE.CanvasTexture(c);
       tex.flipY = false; tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter; tex.colorSpace = THREE.SRGBColorSpace;
@@ -3666,7 +3688,7 @@ const PAINT_OV_KEYS = ['side+', 'side-', 'top', 'bottom', 'front', 'rear'];
 // shapes are painted on the model.
 function paintOverlay(dirOnly = false) {
   // Only the base skin takes shapes, as in the build (glass, markings and dark parts keep theirs).
-  const regs = paintShown().filter(r => !dirOnly || paintIsDir(r.view)), objs = paintObjs().filter(o => o.geometry.attributes.normal);
+  const regs = paintShown().filter(r => !dirOnly || paintIsDir(r.view) || r.number), objs = paintObjs().filter(o => o.geometry.attributes.normal);
   if (!regs.length || !objs.length) { paintOverlayClear(); return; }
   const box = new THREE.Box3();
   for (const o of objs) box.expandByObject(o);
@@ -3757,6 +3779,11 @@ function paintOverlay(dirOnly = false) {
   for (const r of regs) {
     if (r.pts.length < 3) continue;
     const mir = r.mirror !== false;
+    // Numbers are drawn like camera shapes, in layers of their own over all the other paint.
+    if (r.number) {
+      for (const L of r.layers || []) { const [k, pts] = numDir(L); (dops[k] || (dops[k] = [])).push([L.color, pts, 0]); }
+      continue;
+    }
     if (paintIsDir(r.view)) {
       (dops[r.view] || (dops[r.view] = [])).push([r.color, r.pts, 0]);
       if (mir) { const m = paintBasis(r.view).mirror; (dops[m] || (dops[m] = [])).push([r.color, r.pts, 1]); }
@@ -3868,7 +3895,7 @@ function paintDrawFree(lines) {
   const key = selR ? 'free' + paintRegSig(selR) + PT.segOwner : null;
   if (key !== PT.groupKey || (key && !PT.group)) {
     paintGroupDrop('group'); PT.groupKey = key;
-    if (selR) { const g = new THREE.Group(); outline(g, selR.view, selR.pts, paintRegionXs(selR), selR.mirror !== false, 0, true, true); done('group', g); }
+    if (selR) { const g = new THREE.Group(); outline(g, selR.view, selR.pts, paintRegionXs(selR), selR.mirror !== false, 0, true, true); if (selR.number) numNoHandles(g); done('group', g); }
   }
   paintGroupDrop('draftGroup');
   if (lines && PT.draft) { const g = new THREE.Group(); outline(g, PT.draft.view, PT.draft.pts, PT.draft.xs || 1, false, 0xff8a00, true, false); done('draftGroup', g); }
@@ -3880,13 +3907,14 @@ function paintUi() {
     const b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('aria-pressed', PT.sel === r.id);
-    b.innerHTML = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;background:${r.color}"></span>${paintIsDir(r.view) ? '3D view' : r.view} · ${r.pts.length} points${r.mirror === false ? '' : ' · mirrored'}`;
-    b.addEventListener('click', () => { PT.sel = r.id; $('paintColor').value = r.color; if (paintIsDir(r.view) ? viewName !== 'persp' : viewName !== r.view) setView(paintIsDir(r.view) ? 'persp' : r.view); paintUi(); paintDraw(); });
+    b.innerHTML = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;background:${r.color}"></span>${r.number ? 'number ' + r.number.text + ' · ' : ''}${paintIsDir(r.view) ? '3D view' : r.view}${r.number ? '' : ` · ${r.pts.length} points`}${r.mirror === false ? '' : r.number ? ' · both sides' : ' · mirrored'}`;
+    b.addEventListener('click', () => { PT.sel = r.id; $('paintColor').value = r.color; if (r.number) brushTool('number'); if (r.number && paintFree()) { /* stays in the 3-D view */ } else if (paintIsDir(r.view) ? viewName !== 'persp' : viewName !== r.view) setView(paintIsDir(r.view) ? 'persp' : r.view); paintUi(); paintDraw(); });
     list.appendChild(b);
   }
   $('paintFinish').disabled = !(PT.draft && PT.draft.pts.length >= 3);
   $('paintDel').disabled = !PT.sel;
   $('paintBase').value = paintBase();
+  numUi();
   skinUi();
   const n = Object.keys(PT.docs).length + Object.keys(PT.skinDocs).length;
   const sk = skinCur();
@@ -3916,6 +3944,31 @@ function skinUi() {
 function skinBodyFile(sid) {
   const liv = current && (current.manifest.liveries || []).find(l => l.id === sid);
   return sid === SKIN0 || !liv || !liv.body ? (current ? current.manifest.body : null) : liv.body;
+}
+// A livery may also repaint the surfaces and the gear; skins without those show the default ones.
+async function skinShowParts() {
+  if (!current || !PT.entry) return;
+  const at = current, base = `models/${PT.entry.id}/`;
+  const liv = PT.skin !== SKIN0 && (at.manifest.liveries || []).find(l => l.id === PT.skin);
+  const fetchPart = async p => { const g = await load(base + p.replace(/\.glb$/, '.gltf.json')); restyle(g.scene); return g.scene; };
+  for (const s of at.surfaces) {
+    const want = (liv && liv.surfaces && liv.surfaces[s.cfg.role]) || s.cfg.path;
+    if (want === s.file) continue;
+    const scene = await fetchPart(want);
+    if (current !== at) return;
+    s.node.remove(s.scene);
+    s.node.add(scene);
+    s.scene = scene; s.file = want;
+  }
+  const gear = (liv && liv.gear) || at.manifest.gear;
+  if (!at.gearScene || gear === (at.gearFile || at.manifest.gear)) return;
+  const scene = await fetchPart(gear);
+  if (current !== at) return;
+  // The gear's animations are bound to its nodes, so only the looks are copied, mesh by mesh.
+  const meshes = root => { const out = []; root.traverse(o => { if (o.isMesh) out.push(o); }); return out; };
+  const from = meshes(scene);
+  meshes(at.gearScene).forEach((m, i) => { if (from[i]) { m.geometry = from[i].geometry; m.material = from[i].material; } });
+  at.gearFile = gear;
 }
 // The body model of the skin shown: its own one when the build made it, else the default body.
 async function skinShowBody() {
@@ -4005,7 +4058,7 @@ async function skinSelect(sid) {
   PT.built = skinsBuilt(PT.file).find(s => s.id === PT.skin) || null;
   PT.docs = PT.allDocs[skinCol(PT.skin)] || (PT.allDocs[skinCol(PT.skin)] = {});
   try { localStorage.setItem('hangar.skin.' + (PT.entry && PT.entry.id), sk ? sk.id : SKIN0); } catch (e) {}
-  try { await skinShowBody(); } catch (e) { $('paintState').textContent = 'Skin body failed to load: ' + e.message; }
+  try { await skinShowParts(); await skinShowBody(); } catch (e) { $('paintState').textContent = 'Skin body failed to load: ' + e.message; }
   paintUi(); paintDraw();
 }
 async function paintModelChanged(entry, stale) {
@@ -4067,6 +4120,7 @@ const paintIsBuilt = id => ((PT.built && PT.built.regions) || []).some((r, i) =>
 function paintSet(id, patch) {
   const cur = paintRegions().find(r => r.id === id) || {};
   const { id: _, ...rest } = { ...cur, ...patch };
+  if (rest.number) Object.assign(rest, numShapes(rest));
   PT.docs[id] = { ...rest, t: new Date().toISOString() };
   paintSave(id);
 }
@@ -4104,7 +4158,7 @@ function paintSetOn(on) {
   controls.enableRotate = !on || !paintView();
   renderer.domElement.style.cursor = on ? 'crosshair' : '';
   stage.querySelector('.hint').textContent = on ? paintHint() : 'Drag to rotate, scroll to zoom, right-drag to pan';
-  if (!on) brushCursor(null);
+  if (!on) { brushCursor(null); numGhost(null); }
   paintUi(); paintDraw();
 }
 $('skinSel').addEventListener('change', e => { skinSelect(e.target.value); });
@@ -4204,6 +4258,7 @@ stage.addEventListener('pointerdown', e => {
   if (!PT.on || e.button !== 0 || e.target !== renderer.domElement) return;
   const r = renderer.domElement.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
   const near = (view, p, xs, px = 9) => { const s = paintScreen(view, p, xs); return Math.hypot(s[0] - mx, s[1] - my) < px; };
+  if (PB.tool === 'number') { numDown(e); return; }
   if (PB.tool !== 'outline' && !e.shiftKey) {
     const pk = PB.tool === 'erase' ? paintPickErase(e) : paintPick(e);
     if (!pk) return;   // beside the model (free view): the view turns
@@ -4217,7 +4272,7 @@ stage.addEventListener('pointerdown', e => {
     paintUi(); brushPreview();
     return;
   }
-  const selR = paintRegions().find(x => x.id === PT.sel && (paintFree() || x.view === paintView()));
+  const selR = paintRegions().find(x => x.id === PT.sel && !x.number && (paintFree() || x.view === paintView()));
   // A point of the selected shape to drag?
   if (selR && !PT.draft) {
     const k = selR.pts.findIndex(p => near(selR.view, p, paintFree() ? paintRegionXs(selR) : -1));
@@ -4310,7 +4365,7 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   if (t && (t.tagName === 'INPUT' && t.type !== 'checkbox' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) { if (PB.undo.length) { e.preventDefault(); brushUndo(); } return; }
-  if ((e.key === '[' || e.key === ']') && PB.tool !== 'outline') { e.preventDefault(); brushSetSize(brushR() * 2 * (e.key === ']' ? 1.25 : 0.8)); return; }
+  if ((e.key === '[' || e.key === ']') && brushOn()) { e.preventDefault(); brushSetSize(brushR() * 2 * (e.key === ']' ? 1.25 : 0.8)); return; }
   if (e.key === 'Enter' && PT.draft) { e.preventDefault(); paintFinish(); }
   else if (e.key === 'Escape' && PT.draft) { PT.draft = null; paintUi(); paintDraw(); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && PT.sel && !PT.draft) { e.preventDefault(); paintDelete(); }
@@ -4323,9 +4378,11 @@ document.addEventListener('keydown', e => {
 // touches; the eraser cuts the stroke out of every shape it touches in that view. A hole is kept
 // by going round it and back along a zero-width cut (the build's inside test is even-odd).
 const PB = { tool: 'outline', stroke: null, live: [], hide: new Set(), raf: 0, cursor: null, lastPk: null, undo: [] };
+const brushOn = () => PB.tool !== 'outline' && PB.tool !== 'number';
 const brushR = () => Math.max(0.01, (parseFloat($('brushSize').value) || 0.6) / 2);
 function paintShown() { return paintRegions().filter(r => !PB.hide.has(r.id)).concat(PB.live); }
 function paintHint() {
+  if (PB.tool === 'number') return 'Number: click the model to place it, drag a number to move it, Delete removes the selected one';
   if (PB.tool !== 'outline') {
     const what = PB.tool === 'erase' ? 'erase' : 'paint';
     if (PB.tool === 'line') return 'Line: drag from start to end, [ ] width, scroll to zoom, right-drag to pan';
@@ -4462,6 +4519,7 @@ function brushResult(S, maxCells, regsIn = null) {
   const flipErase = x => S.erase && mir(x) && view !== 'side' && (!isDir || x.view === mview);
   const direct = x => x.view === view;
   const cands = (regsIn || paintRegions()).filter(x => {
+    if (x.number) return false;   // numbers stay whole: the brush and the eraser leave them alone
     if (x.view !== view && !(isDir && S.erase && mir(x) && x.view === mview)) return false;
     if (view === 'side' && !mir(x) && (x.x_side || 1) !== S.xs) return false;   // the other side
     if (!S.erase && (lc(x.color) !== lc(S.color) || mir(x) !== S.mirror)) return false;
@@ -4578,7 +4636,7 @@ function brushUndo() {
 function brushCursor(pk) {
   if (PB.cursor) { PB.cursor.removeFromParent(); PB.cursor.geometry.dispose(); PB.cursor.material.dispose(); PB.cursor = null; }
   PB.lastPk = pk;
-  if (!pk || !pk.p || !PT.on || PB.tool === 'outline' || !current) return;
+  if (!pk || !pk.p || !PT.on || !brushOn() || !current) return;
   const r = brushR(), view = pk.view, p = pk.p;
   const depth = paintIsDir(view) ? p.clone().sub(new THREE.Vector3(...PT.shift)).dot(paintBasis(view).d)
     : paintFree() ? (view === 'side' ? p.x : view === 'front' || view === 'rear' ? p.z : p.y) : paintPlane(view);
@@ -4603,7 +4661,9 @@ function brushSetSize(d) {
 function brushTool(t) {
   PB.tool = t;
   document.querySelectorAll('[data-ptool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.ptool === t));
-  $('brushRow').hidden = t === 'outline';
+  $('brushRow').hidden = !brushOn();
+  $('numRow').hidden = t !== 'number';
+  numGhost(null);
   PT.draft = null;
   brushCursor(null);
   if (t !== 'outline' && !PT.on) paintSetOn(true);
@@ -4615,7 +4675,7 @@ $('brushSizeNum').addEventListener('change', e => brushSetSize(parseFloat(e.targ
 $('brushUndo').addEventListener('click', brushUndo);
 try { const d = parseFloat(localStorage.getItem('hangar.brushSize')); if (d > 0) brushSetSize(d); } catch (e) {}
 renderer.domElement.addEventListener('pointermove', e => {
-  if (!PT.on || PB.tool === 'outline') { if (PB.cursor) brushCursor(null); return; }
+  if (!PT.on || !brushOn()) { if (PB.cursor) brushCursor(null); return; }
   const S = PB.stroke;
   const pk = paintPick(e, S ? S.view : null);
   brushCursor(pk);
@@ -4646,6 +4706,193 @@ const brushEnd = () => {
 };
 renderer.domElement.addEventListener('pointerup', brushEnd);
 renderer.domElement.addEventListener('pointercancel', brushEnd);
+// ---- Tactical numbers: digits with an outline, painted like the other shapes. ----
+// A number is one shape doc: number = { text, size (digit height, m), rot (degrees, anticlockwise as
+// read), at [u, v] in its view, outline, outline_w (share of the height) }, color = the main colour,
+// pts = the box round it (to select it by), and layers = the flat shapes the build cuts into the
+// skin, the outline's first. Each side has its own layers, as a mirrored number would read backwards.
+// Digits on a cell 1 high: the outer contour, then the holes, all anticlockwise; w = the width.
+const NUM_GLYPHS = (() => {
+  const W = 0.58, s = 0.15, c = 0.13, k = 0.07, R = W - s;
+  const oct = [[c, 0], [W - c, 0], [W, c], [W, 1 - c], [W - c, 1], [c, 1], [0, 1 - c], [0, c]];
+  const low = [[s + k, s], [R - k, s], [R, s + k], [R, 0.425], [s, 0.425], [s, s + k]];
+  const turn = P => P.map(([x, y]) => [W - x, 1 - y]);
+  const six = [[c, 0], [W - c, 0], [W, c], [W, 0.575 - c], [W - c, 0.575], [s, 0.575], [s, 1 - s - k], [s + k, 1 - s], [R - k, 1 - s],
+               [R, 1 - s - k], [R, 0.78], [W, 0.78], [W, 1 - c], [W - c, 1], [c, 1], [0, 1 - c], [0, c]];
+  const bowl = [[s + k, s], [R - k, s], [R, s + k], [R, 0.425 - k], [R - k, 0.425], [s, 0.425], [s, s + k]];
+  // A point given twice (an arm ending where its corner cut starts) would make an edge without a direction.
+  const g = (w, ...loops) => ({ w, loops: loops.map(P => P.filter((p, i) => { const q = P[(i + 1) % P.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6; })) });
+  return {
+    0: g(W, oct, [[s + k, s], [R - k, s], [R, s + k], [R, 1 - s - k], [R - k, 1 - s], [s + k, 1 - s], [s, 1 - s - k], [s, s + k]]),
+    1: g(0.37, [[0.22, 0], [0.37, 0], [0.37, 1], [0.25, 1], [0.05, 0.82], [0.05, 0.64], [0.22, 0.78]]),
+    2: g(W, [[0, 0], [W, 0], [W, s], [0.2, s], [W, 0.585], [W, 1 - c], [W - c, 1], [c, 1], [0, 1 - c], [0, 0.78], [s, 0.78],
+             [s, 1 - s - k], [s + k, 1 - s], [R - k, 1 - s], [R, 1 - s - k], [R, 0.64], [0, 0.17]]),
+    3: g(W, [[c, 0], [W - c, 0], [W, c], [W, 0.43], [W - 0.05, 0.5], [W, 0.57], [W, 1 - c], [W - c, 1], [c, 1], [0, 1 - c], [0, 0.78],
+             [s, 0.78], [s, 1 - s - k], [s + k, 1 - s], [R - k, 1 - s], [R, 1 - s - k], [R, 0.575 + k], [R - k, 0.575], [0.2, 0.575],
+             [0.2, 0.425], [R - k, 0.425], [R, 0.425 - k], [R, s + k], [R - k, s], [s + k, s], [s, s + k], [s, 0.22], [0, 0.22], [0, c]]),
+    4: g(W, [[0.31, 0], [0.46, 0], [0.46, 0.2], [W, 0.2], [W, 0.35], [0.46, 0.35], [0.46, 1], [0.29, 1], [0, 0.36], [0, 0.2], [0.31, 0.2]],
+         [[0.16, 0.35], [0.31, 0.35], [0.31, 0.68]]),
+    5: g(W, [[c, 0], [W - c, 0], [W, c], [W, 0.6 - c], [W - c, 0.6], [s, 0.6], [s, 1 - s], [W, 1 - s], [W, 1], [0, 1], [0, 0.45],
+             [R - k, 0.45], [R, 0.45 - k], [R, s + k], [R - k, s], [s + k, s], [s, s + k], [s, 0.22], [0, 0.22], [0, c]]),
+    6: g(W, six, bowl),
+    7: g(W, [[0.1, 0], [0.27, 0], [W, 0.82], [W, 1], [0, 1], [0, 1 - s], [0.4, 1 - s]]),
+    8: g(W, oct, low, turn(low)),
+    9: g(W, turn(six), turn(bowl)),
+  };
+})();
+const NUM_GAP = 0.17;
+// A contour moved outwards by d (inwards when negative), corners kept sharp; null when it closes up.
+function numGrow(P, d) {
+  if (!d) return P;
+  const n = P.length, N = P.map((p, i) => { const q = P[(i + 1) % n], L = Math.hypot(q[0] - p[0], q[1] - p[1]); return [(q[1] - p[1]) / L, (p[0] - q[0]) / L]; });
+  const Q = P.map((p, i) => { const a = N[(i + n - 1) % n], b = N[i], f = d / (1 + a[0] * b[0] + a[1] * b[1]); return [p[0] + (a[0] + b[0]) * f, p[1] + (a[1] + b[1]) * f]; });
+  const ok = P.every((p, i) => { const j = (i + 1) % n; return (P[j][0] - p[0]) * (Q[j][0] - Q[i][0]) + (P[j][1] - p[1]) * (Q[j][1] - Q[i][1]) > 0; });
+  return ok ? Q : null;
+}
+// The number's digits grown by d, centred on (0, 0), x to the right as read, y up, in digit heights.
+function numDigits(text, d) {
+  const list = [...text].map(ch => NUM_GLYPHS[ch]).filter(Boolean);
+  const w = list.reduce((t, g) => t + g.w, 0) + NUM_GAP * (list.length - 1), out = [];
+  let x = -w / 2;
+  for (const g of list) {
+    const loops = g.loops.map((P, i) => { const Q = numGrow(P, i ? -d : d); return Q && (i ? Q.slice().reverse() : Q); }).filter(Boolean);
+    for (const P of brushPolys(loops, 0)) out.push(P.map(([u, v]) => [u + x, v - 0.5]));
+    x += g.w + NUM_GAP;
+  }
+  return { polys: out, w };
+}
+// { pts, layers } of a number shape.
+function numShapes(r) {
+  const n = r.number, view = r.view, xs = r.x_side || 1, grow = n.outline && n.outline_w > 0 ? +n.outline_w : 0;
+  const place = (flip, [x, y]) => {
+    const a = (flip ? -1 : 1) * n.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const R = (x * c - y * s) * n.size, U = (x * s + y * c) * n.size, [p, q] = n.at;
+    // Right and up as read from outside; x is the left wing, z the nose. Top and bottom: up = forward.
+    const P = view === 'side' ? [p - (flip ? -xs : xs) * R, q + U]
+      : view === 'front' ? [(flip ? -p : p) + R, q + U] : view === 'rear' ? [(flip ? -p : p) - R, q + U]
+      : [p + U, (flip ? -q : q) + (view === 'top' ? -R : R)];
+    return P.map(paintRound);
+  };
+  const main = numDigits(n.text, 0), hw = main.w / 2 + grow + 0.03, hh = 0.5 + grow + 0.03;
+  const pts = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(p => place(false, p));
+  // Across the centre line of a top, bottom or front view the two would overlap: one is enough.
+  const off = view === 'front' || view === 'rear' ? 0 : 1;
+  const both = r.mirror !== false && (view === 'side' || pts.every(p => p[off] > 0) || pts.every(p => p[off] < 0));
+  const layers = [];
+  for (const flip of both ? [false, true] : [false]) {
+    const put = (polys, color) => { for (const P of polys) layers.push({ view, color, mirror: false, ...(view === 'side' ? { x_side: flip ? -xs : xs } : {}), pts: P.map(p => place(flip, p)) }); };
+    if (grow) put(numDigits(n.text, grow).polys, n.outline);
+    put(main.polys, r.color);
+  }
+  return { pts, layers };
+}
+// A number's layer as a camera shape along its axis: [overlay layer key, points].
+function numDir(L) {
+  const dir = { side: L.x_side < 0 ? '1,0,0' : '-1,0,0', top: '0,-1,0', bottom: '0,1,0', front: '0,0,-1', rear: '0,0,1' }[L.view];
+  return ['num|dir:' + dir, L.pts.map(([u, v]) => paintFromWorld('dir:' + dir, paintToWorld(L.view, u, v, 0)))];
+}
+// A number moves as a whole: its box has no corner points to drag.
+function numNoHandles(g) { for (const o of g.children.filter(c => c.isPoints)) { o.removeFromParent(); o.geometry.dispose(); o.material.dispose(); } }
+const numSel = () => paintRegions().find(r => r.id === PT.sel && r.number);
+const numValues = () => ({ color: $('numColor').value, mirror: $('numBoth').checked,
+  number: { text: $('numText').value.replace(/[^0-9]/g, ''), size: +$('numSize').value, rot: +$('numRot').value,
+            outline: $('numOutline').value, outline_w: +$('numWidth').value / 100 } });
+function numUi() {
+  const r = numSel();
+  if (r) {
+    const n = r.number, set = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
+    set('numText', n.text); set('numColor', r.color); set('numOutline', n.outline); set('numSize', n.size);
+    set('numWidth', n.outline_w * 100); set('numRot', n.rot); $('numBoth').checked = r.mirror !== false;
+  }
+  $('numSizeOut').textContent = (+$('numSize').value).toFixed(2) + ' m';
+  $('numWidthOut').textContent = +$('numWidth').value ? (+$('numWidth').value * $('numSize').value).toFixed(1) + ' cm' : 'none';
+  $('numRotOut').textContent = $('numRot').value + '°';
+}
+for (const id of ['numText', 'numColor', 'numOutline', 'numSize', 'numWidth', 'numRot', 'numBoth']) $(id).addEventListener('input', () => {
+  const r = numSel(), v = numValues();
+  if (id === 'numText' && $(id).value !== v.number.text) $(id).value = v.number.text;
+  if (r && v.number.text) paintSet(r.id, { ...v, number: { ...r.number, ...v.number } });   // the selected one changes live
+  else numUi();
+});
+$('numText').addEventListener('blur', numUi);   // left empty: the selected number's digits come back
+// Under the pointer: paintPick in the axis view the surface faces, sideways preferred (a fuselage
+// side that leans in still takes its number from the side).
+function numPick(e) {
+  const pk = paintPick(e);
+  if (!pk || paintView()) return pk;
+  const a = [Math.abs(pk.n.x), Math.abs(pk.n.y), Math.abs(pk.n.z)];
+  const view = a[0] >= 0.6 * Math.max(a[1], a[2]) ? 'side' : paintViewOfNormal(pk.n);
+  return { ...pk, view, uv: paintFromWorld(view, pk.p) };
+}
+// A point of a mirrored number's other copy, as the point of the number itself.
+const numFlip = (view, [u, v]) => view === 'side' ? [u, v] : view === 'front' || view === 'rear' ? [-u, v] : [u, -v];
+function numDown(e) {
+  const pk = numPick(e);
+  if (!pk) return;   // beside the model (free view): the view turns
+  e.stopPropagation();
+  numGhost(null);
+  const same = r => r.number && r.view === pk.view && (r.view !== 'side' || r.mirror !== false || (r.x_side || 1) === pk.xs);
+  let flip = false;
+  const hit = paintRegions().filter(same).reverse().find(r => {
+    if (paintInside(pk.uv, r.pts)) { flip = false; return true; }
+    flip = r.mirror !== false && paintInside(numFlip(r.view, pk.uv), r.pts);
+    return flip;
+  });
+  const v = numValues();
+  if (!hit && !v.number.text) { $('numText').focus(); e.preventDefault(); return; }
+  const id = hit ? hit.id : 'p-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const undo = { entry: PT.entry && PT.entry.id, col: skinCol(PT.skin), prev: { [id]: PT.docs[id] ? JSON.parse(JSON.stringify(PT.docs[id])) : null } };
+  const at = hit ? hit.number.at : pk.uv, uv = flip ? numFlip(pk.view, pk.uv) : pk.uv;
+  PB.num = { id, view: pk.view, flip, off: [at[0] - uv[0], at[1] - uv[1]], undo, x: e.clientX, y: e.clientY, moved: !hit };
+  if (!hit) {
+    const doc = { view: pk.view, ...v, number: { ...v.number, at: pk.uv }, ...(pk.view === 'side' ? { x_side: pk.xs } : {}) };
+    PT.docs[id] = { ...doc, ...numShapes(doc), t: new Date().toISOString() };
+  }
+  PT.sel = id;
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // Delete and Ctrl+Z reach the number
+  renderer.domElement.setPointerCapture(e.pointerId);
+  paintUi(); paintDraw();
+}
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!PT.on || PB.tool !== 'number') return;
+  const D = PB.num;
+  if (!D) { numGhost(e.buttons ? null : numPick(e)); return; }
+  if (!D.moved && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return;   // a click only selects
+  const pk = paintPick(e, D.view), r = pk && paintRegions().find(x => x.id === D.id);
+  if (!r) return;
+  D.moved = true;
+  const uv = D.flip ? numFlip(D.view, pk.uv) : pk.uv;
+  const { id: _, ...doc } = { ...r, number: { ...r.number, at: [paintRound(uv[0] + D.off[0]), paintRound(uv[1] + D.off[1])] } };
+  PT.docs[D.id] = { ...doc, ...numShapes(doc) };
+  paintDrawSoon();
+});
+const numUp = () => {
+  const D = PB.num;
+  PB.num = null;
+  if (!D || !D.moved) return;
+  PB.undo.push(D.undo);
+  if (PB.undo.length > 50) PB.undo.shift();
+  $('brushUndo').disabled = false;
+  if (PT.docs[D.id]) PT.docs[D.id].t = PT.docs[D.id].t || new Date().toISOString();
+  paintSave(D.id);
+};
+renderer.domElement.addEventListener('pointerup', numUp);
+renderer.domElement.addEventListener('pointercancel', numUp);
+renderer.domElement.addEventListener('pointerleave', () => numGhost(null));
+// The number to be placed, as thin lines under the pointer.
+function numGhost(pk) {
+  if (PB.ghost) { PB.ghost.removeFromParent(); PB.ghost.geometry.dispose(); PB.ghost.material.dispose(); PB.ghost = null; }
+  const v = numValues();
+  if (!pk || !current || !v.number.text) return;
+  const { layers } = numShapes({ view: pk.view, x_side: pk.xs, ...v, mirror: false, number: { ...v.number, at: pk.uv, outline_w: 0 } });
+  const depth = !paintFree() ? paintPlane(pk.view) : pk.view === 'side' ? pk.p.x : pk.view === 'front' || pk.view === 'rear' ? pk.p.z : pk.p.y;
+  const P = [];
+  for (const L of layers) L.pts.forEach((p, i) => { const q = L.pts[(i + 1) % L.pts.length]; P.push(paintToWorld(pk.view, p[0], p[1], depth), paintToWorld(pk.view, q[0], q[1], depth)); });
+  const line = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(P), new THREE.LineBasicMaterial({ color: 0xff8a00, depthTest: false, transparent: true }));
+  line.renderOrder = 21; line.raycast = () => {}; line.userData.reference = true;
+  scene.add(line);
+  PB.ghost = line;
+}
 // The shapes and base colour of any skin (the same merge as paint_tool.py from-hangar).
 function skinScheme(sid) {
   const built = skinsBuilt(PT.file).find(s => s.id === sid) || null;
@@ -4655,7 +4902,7 @@ function skinScheme(sid) {
   for (const [id, d] of Object.entries(docs).sort((a, b) => String(a[1].t || '').localeCompare(String(b[1].t || ''))))
     if (id !== 'base') out.set(id, { ...(out.get(id) || {}), ...d });
   const regions = [...out.values()].filter(r => !r.removed && Array.isArray(r.pts) && r.pts.length >= 3)
-    .map(({ view, color, mirror, pts, x_side }) => ({ view, color, mirror: mirror !== false, pts, ...(x_side ? { x_side } : {}) }));
+    .map(({ view, color, mirror, pts, x_side, number, layers }) => ({ view, color, mirror: mirror !== false, pts, ...(x_side ? { x_side } : {}), ...(number ? { number, layers } : {}) }));
   return { base: (docs.base && docs.base.base) || (built && built.base) || (skinsBuilt(PT.file)[0] || {}).base || '#aeb2b4', regions };
 }
 $('paintExport').addEventListener('click', async () => {

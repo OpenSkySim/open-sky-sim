@@ -11,7 +11,8 @@
  * stays all rock, a mildly green one grows mostly shrubs with the odd rock,
  * a more solidly green patch starts mixing in bushes - a step up in size
  * between a shrub and a full tree - and once it leans green enough to read
- * as proper grassland it starts mixing in the occasional full tree too - the
+ * as proper growth it starts mixing in the occasional full tree too (but
+ * nothing at all grows on mapped grass, see growsOnGreen) - the
  * same per-triangle tint used to tint every sprite kind once picked (see
  * tints/groundRatio mixing, shared with treeBillboards.ts). Shrubs, bushes
  * and trees here reuse the exact same Species sprites and tree meshes as
@@ -50,6 +51,18 @@ export const OPEN_GROUND_CLASSES = new Set<number>([
     11, // Moss
     13, // Ground
 ]);
+
+// TerrainClass.Grass, spelled out like the rest.
+const GRASS_CLASS = 3;
+
+/**
+ * Whether open ground of a class grows shrubs, bushes and lone trees where it
+ * is green. Not grass: meadow, lawn, garden and pasture are mapped as that
+ * because nothing else stands on them. Its bare patches keep their rocks.
+ */
+export function growsOnGreen(cls: number): boolean {
+    return cls !== GRASS_CLASS;
+}
 
 /**
  * Every class this file ever scatters onto, exposed so terrainEntity.ts's

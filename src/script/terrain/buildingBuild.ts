@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { buildingTriangles } from './buildingRoofs';
 import { PBH_FLAG_NO_WALLS, PBH_FLAG_ROOF_RGB, PbhTile, buildingProminence, pbhRings } from './pbh';
 import { BUILDING_TONES } from './buildingTones';
+import { sharedCorners, squareHouse } from './squareHouse';
+import { ROOF_TILES_MARK, isTileSlope, isTiledRoof } from './roofTiles';
 import { PaletteCategory } from '../config/palettes/palette';
 /**
  * Patches a side a tile's buildings are split into. Two: the tile under the
@@ -26,7 +28,9 @@ class Soup {
     /**
      * Per vertex: along the wall from its start and above the base (decimetres),
      * the building's seed (+16384 on brick; -1: no facade) and the wall's length
-     * (decimetres); then the wall's top, the eaves (decimetres).
+     * (decimetres); then the wall's top, the eaves (decimetres). On a tiled
+     * roof: along the eaves and up the slope from them (centimetres), then
+     * ROOF_TILES_MARK.
      */
     facade = new Int16Array(12 * 1024);
     facadeTop = new Int16Array(3 * 1024);
@@ -98,12 +102,15 @@ export interface BuildJob {
     soup: Soup;
     prefix: Uint32Array;
     prominence: Float32Array;
+    /** Corners more than one building stands on (squareHouse.ts). */
+    shared: ReadonlySet<number>;
 }
 
 export function newBuildJob(tile: PbhTile): BuildJob {
     return {
         tile, next: 0, soup: new Soup(),
         prefix: new Uint32Array(tile.buildings.length), prominence: new Float32Array(tile.buildings.length),
+        shared: sharedCorners(tile.verts),
     };
 }
 
@@ -141,6 +148,8 @@ export function extrude(job: BuildJob, to: number): void {
     const facade = new Int16Array(12);
     const along = new Float64Array(3);
     let tone = 0;
+    let anchor: readonly [number, number] = [0, 0];
+    let tiled = false;
     // The walls of the building being extruded that get a door: a point on
     // each (its middle) and its direction.
     const doors: Array<[number, number, number, number]> = [];
@@ -179,6 +188,16 @@ export function extrude(job: BuildJob, to: number): void {
             facade[v * 4 + 2] = plain ? -1 : (seed & 0x3fff) + (brick ? 16384 : 0);
             facade[v * 4 + 3] = clampInt16(Math.round(length * 10));
         }
+        if (roof && tiled && isTileSlope(n[2])) {
+            // From a corner of the building, not of the triangle: the waves run
+            // on across a face's triangles.
+            const from = anchor[0] * tu + anchor[1] * tw;
+            for (let v = 0; v < 3; v++) {
+                facade[v * 4] = clampInt16((along[v] - from) * 100);
+                facade[v * 4 + 1] = clampInt16((q[v * 3 + 2] - eaveM) / len * 100);
+                facade[v * 4 + 2] = ROOF_TILES_MARK;
+            }
+        }
         // Negative: this wall has the building's door (or one of them).
         const door = !plain && isDoorWall(q, tu, tw, start, start + length);
         const top = clampInt16(Math.round((eaveM - baseM) * 10)) * (door ? -1 : 1);
@@ -196,12 +215,15 @@ export function extrude(job: BuildJob, to: number): void {
     };
     for (let i = job.next; i < to; i++) {
         const bld = tile.buildings[i];
-        const rings = pbhRings(tile, bld);
+        const baked = pbhRings(tile, bld);
+        const { rings, ridgeAngle } = squareHouse(baked, bld.ridgeAngle, job.shared);
         let area = 0;
         const outer = rings[0] ?? [];
+        anchor = outer[0] ?? [0, 0];
         for (let k = 0, j = outer.length - 1; k < outer.length; j = k++) {
             area += (outer[j][0] - outer[k][0]) * (outer[j][1] + outer[k][1]);
         }
+        tiled = isTiledRoof(bld.roofTone, (bld.flags & PBH_FLAG_ROOF_RGB) !== 0, Math.abs(area / 2));
         job.prominence[i] = buildingProminence(Math.abs(area / 2), bld.ridgeM - bld.baseM);
         // Doors: a house has one, on its longest wall; a big building
         // (over 200 m²) two or three, on its longest walls.
@@ -210,7 +232,9 @@ export function extrude(job: BuildJob, to: number): void {
             const p0 = outer[k], p1 = outer[(k + 1) % outer.length];
             const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
             if (len >= 2.5) {
-                edges.push([len, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len]);
+                // Ranked by the length as baked: squared, a house's two long walls tie.
+                const b0 = baked[0][k], b1 = baked[0][(k + 1) % outer.length];
+                edges.push([Math.hypot(b1[0] - b0[0], b1[1] - b0[1]), (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len]);
             }
         }
         edges.sort((x, y) => y[0] - x[0]);
@@ -221,7 +245,7 @@ export function extrude(job: BuildJob, to: number): void {
         }
         buildingTriangles({
             rings, baseM: bld.baseM, eaveM: bld.eaveM, ridgeM: bld.ridgeM, form: bld.form,
-            ridgeAngle: bld.ridgeAngle, noWalls: (bld.flags & PBH_FLAG_NO_WALLS) !== 0,
+            ridgeAngle, noWalls: (bld.flags & PBH_FLAG_NO_WALLS) !== 0,
         }, (q, n, roof) => emit(q, n, roof, bld.roofTone, bld.wallTone,
             (bld.flags & PBH_FLAG_ROOF_RGB) !== 0 ? bld.roofRgb : -1, bld.baseM, bld.eaveM, i, BUILDING_TONES[bld.wallTone] === PaletteCategory.SCENERY_WALL_BRICK));
         job.prefix[i] = soup.tris;

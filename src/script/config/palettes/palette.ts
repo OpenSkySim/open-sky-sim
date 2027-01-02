@@ -70,6 +70,11 @@ export enum PaletteCategory {
 
     SCENERY_ROAD_MAIN = 'SCENERY_ROAD_MAIN',
     SCENERY_ROAD_SECONDARY = 'SCENERY_ROAD_SECONDARY',
+    /** The asphalt of the world's roads, main and side: darker than an airfield's weathered pavement. */
+    SCENERY_STREET_MAIN = 'SCENERY_STREET_MAIN',
+    SCENERY_STREET_SECONDARY = 'SCENERY_STREET_SECONDARY',
+    /** Lane and edge lines on them. */
+    SCENERY_STREET_PAINT = 'SCENERY_STREET_PAINT',
     /** Railway main lines: the ballast bed, browner and darker than asphalt. */
     SCENERY_RAIL = 'SCENERY_RAIL',
 

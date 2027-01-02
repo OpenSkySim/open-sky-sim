@@ -35,9 +35,11 @@ import { PtmTile } from './ptm';
 import { INSTANCE_FLOATS, ScatterBatch, ScatterTests, ScatterWorkerClient } from './scatterClient';
 import { PatchLayout, ROCK_SIZE_M, layPatches } from './scatterPatches';
 import { EmitInstance, PatchSpec, generateInstances } from './treeGenerate';
+import type { PtwTile } from './ptw';
+import { RowPatch, rowPatches } from './treeRows';
 import { buildStoneQuadGeometry } from './stones';
 import {
-    TREE_MIN_SIZE_PX, TREE_RANGE_UNIFORM, buildTreeQuadGeometry, instancedMeshOver, tileTropicality, treeKeepAt,
+    TREE_MIN_SIZE_PX, TREE_RANGE_UNIFORM, buildTreeQuadGeometry, instancedMeshOver, tileTropicality, treeKeepAt, treeSpacingM,
     writeScaleTranslate,
 } from './treeBillboards';
 
@@ -85,7 +87,8 @@ export interface RemoteScatter {
 
 /** What one tile scatters with: shared by its patches. */
 interface ScatterSource {
-    tile: PtmTile;
+    /** The land it scatters over; a tile's tree rows need none. */
+    tile?: PtmTile;
     materials: SceneMaterialManager;
     textures: ScatterTextures;
     onExcluded?: (x: number, z: number, y: number) => boolean;
@@ -132,6 +135,8 @@ export class ScatterCell {
         /** Metres between the patch's rocks, 0 without any. */
         readonly rockSpacingM: number,
         readonly hasVeg: boolean,
+        /** The trees of mapped rows, planted where they stand in place of a scatter. */
+        private readonly rows?: RowPatch,
     ) {}
 
     /** {@link bounds} in the frame of the tile group `treesGroup` hangs in. */
@@ -189,7 +194,10 @@ export class ScatterCell {
         const { remote, onExcluded, onLowOnly } = this.source;
         const emit: EmitInstance = (rock, ...instance) => (rock ? rocks : veg).push(...instance);
         let i = this.built;
-        if (remote?.worker.working) {
+        if (this.rows) {
+            this.rows.emit(i, n, emit);
+            i = n;
+        } else if (remote?.worker.working) {
             const batch = this.fromWorker;
             this.fromWorker = undefined;
             if (batch) {
@@ -212,7 +220,7 @@ export class ScatterCell {
             const local = remote?.local();
             i = generateInstances(this.spec(), i, n, emit,
                 local?.excluded ? (x, z, y) => local.excluded!(x, z, y) || (onExcluded?.(x, z, y) ?? false) : onExcluded,
-                onLowOnly ?? local?.lowOnly, deadlineMs);
+                onLowOnly ?? local?.lowOnly, deadlineMs, local?.onGrass);
         }
         this.built = i;
         this.coverage = i / Math.max(this.count, 1);
@@ -255,7 +263,7 @@ export class ScatterCell {
     private spec(): PatchSpec {
         const { tile, tropicality, textures } = this.source;
         return {
-            positions: tile.landPositions, attrs: tile.landAttrs, quantScale: tile.quantScale, tris: this.tris, cdf: this.cdf,
+            positions: tile!.landPositions, attrs: tile!.landAttrs, quantScale: tile!.quantScale, tris: this.tris, cdf: this.cdf,
             count: this.count, offset: this.offset, seed: this.seed, tropicality,
             veg: textures.tree !== undefined, rocks: textures.stone !== undefined,
         };
@@ -600,4 +608,24 @@ export function planScatter(
             p.rockSpacingM, p.hasVeg,
         )),
     };
+}
+
+/**
+ * A tile's mapped tree rows as patches beside its scatter, drawn and thinned
+ * like them. Every tree of a row stands whatever the density: only a density
+ * of 0, no trees at all, is the caller's to leave them out for.
+ */
+export function rowCells(
+    tile: PtwTile, cellsPerSide: number, densityScale: number, materials: SceneMaterialManager, textures: ScatterTextures,
+    onExcluded?: (x: number, z: number, y: number) => boolean,
+): ScatterCell[] {
+    if (!textures.tree) {
+        return [];
+    }
+    const tropicality = tileTropicality(tile.id);
+    const source: ScatterSource = { materials, textures, vegSpacingM: treeSpacingM(densityScale), tropicality };
+    return rowPatches(tile, cellsPerSide, tropicality, onExcluded).map(p => new ScatterCell(
+        source, new Uint32Array(0), new Float64Array(0), p.count, 0, 0,
+        new THREE.Sphere(new THREE.Vector3(...p.centre), p.radius), 0, true, p,
+    ));
 }

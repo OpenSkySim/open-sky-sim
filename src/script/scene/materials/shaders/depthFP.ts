@@ -3,7 +3,7 @@ import { HAZE_MATERIAL_PARS_FRAGMENT } from './haze';
 import { DITHER_PARS_FRAGMENT } from './dither';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
 import { SNOW_OBJECT_PARS_FRAGMENT } from './snow';
-import { RAIL_SLEEPER_PITCH_M, TRACK_LONG_TIMBER_EXTRA_M, TRACK_LONG_TIMBER_STEP_M } from '../../../terrain/ptr';
+import { ALONG_WRAP_M, RAIL_SLEEPER_PITCH_M, ROAD_MAJOR_MAX_CLASS, RoadClass, TRACK_LONG_TIMBER_EXTRA_M, TRACK_LONG_TIMBER_STEP_M } from '../../../terrain/ptr';
 
 const glsl = (v: number) => v.toFixed(4);
 
@@ -143,6 +143,64 @@ const RAIL_FRAGMENT = `
 `;
 
 /**
+ * Pixel footprint across the road, metres, over which its paint fades: full
+ * finer than the first, none coarser than the second. Past it the lines are a
+ * few per cent of a pixel each and would only crawl.
+ */
+const PAINT_FADE_M: readonly [number, number] = [0.35, 0.9];
+/** Least strength of a line thinner than a pixel; see RAIL_MIN_STRENGTH. */
+const PAINT_MIN_STRENGTH = 0.5;
+/** How much paler a paved path is than a street. */
+const PATH_PALER = 1.7;
+/** Middle of an edge line from the edge of the asphalt, metres: the strip a verge has outside it. */
+const EDGE_LINE_IN_M = 0.35;
+/** A dash pattern about `m` metres long that runs through the wrap of the distance along. */
+const dashPeriod = (m: number) => ALONG_WRAP_M / Math.round(ALONG_WRAP_M / m);
+
+/**
+ * A road's paint, after the German markings (RMS): white dashed lines between
+ * the lanes, and on the main roads (to ROAD_MAJOR_MAX_CLASS) solid ones along
+ * both edges. A motorway or trunk road has them
+ * wide with 6 m dashes and 12 m gaps, a road out of town 4 and 8, a street 3
+ * and 6. Filtered like the track (RAIL_FRAGMENT), so far lines thin out
+ * instead of flickering. Worn: never quite the full white.
+ */
+const ROAD_FRAGMENT = `
+    // Paving is paler than asphalt.
+    if (vRoadPaint.w > ${glsl(RoadClass.Path - 0.5)}) {
+      diffuse = min(diffuse * ${glsl(PATH_PALER)}, vec3(1.0));
+    }
+    if (vRoadPaint.x > 0.5) {
+      float fpA = max(fwidth(vRoad.x), 1.0e-4);
+      float fpL = max(fwidth(vRoad.y), 1.0e-4);
+      float shown = 1.0 - smoothstep(${glsl(PAINT_FADE_M[0])}, ${glsl(PAINT_FADE_M[1])}, fpA);
+      if (shown > 0.0) {
+        float cls = vRoadPaint.w;
+        bool fast = cls < ${glsl(RoadClass.Trunk + 0.5)};
+        bool street = cls > ${glsl(RoadClass.Tertiary + 0.5)};
+        float lineHalf = fast ? 0.1 : street ? 0.06 : 0.075;
+        float drawnHalf = max(lineHalf, 0.3 * fpA);
+        float strength = max(lineHalf / drawnHalf, ${glsl(PAINT_MIN_STRENGTH)});
+        float lanes = floor(vRoadPaint.x + 0.5);
+        // The edge lines: on the main roads only, and not where a junction opens the side.
+        float open = cls > ${glsl(ROAD_MAJOR_MAX_CLASS + 0.5)} ? 1.0 : vRoad.x > 0.0 ? vRoadPaint.y : vRoadPaint.z;
+        float edge = vRoad.z - ${glsl(EDGE_LINE_IN_M)};
+        float line = boxCoverage(abs(vRoad.x) - edge, drawnHalf, fpA) * (1.0 - step(0.5, open));
+        if (lanes > 1.5) {
+          // The nearest line between two lanes, not the outermost two.
+          float lane = 2.0 * edge / lanes;
+          float k = clamp(floor((vRoad.x + edge) / lane + 0.5), 1.0, lanes - 1.0);
+          float off = vRoad.x + edge - k * lane;
+          float period = fast ? ${glsl(dashPeriod(18))} : street ? ${glsl(dashPeriod(9))} : ${glsl(dashPeriod(12))};
+          float dash = sleeperCoverage(vRoad.y, period, period / 6.0, fpL);
+          line = max(line, boxCoverage(off, drawnHalf, fpA) * dash);
+        }
+        diffuse = mix(diffuse, uMarkColorA, line * strength * shown * 0.85);
+      }
+    }
+`;
+
+/**
  * highp, not lowp: this program writes the logarithmic gl_FragDepth, and the
  * surfaces it draws - road strokes, runways, rivers - lie on the terrain and
  * win or lose the depth test against it by centimetres. Desktop GPUs run lowp
@@ -150,9 +208,10 @@ const RAIL_FRAGMENT = `
  * depth came out coarser than the highp terrain's and every overlay vanished
  * under the ground. The fog distance needs the range too.
  */
-const shader = (kind: 'stroke' | 'flat' | 'rail'): string => {
+const shader = (kind: 'stroke' | 'flat' | 'rail' | 'road'): string => {
   const flat = kind === 'flat';
   const rail = kind === 'rail';
+  const road = kind === 'road';
   return `
   precision highp float;
 
@@ -210,6 +269,11 @@ const shader = (kind: 'stroke' | 'flat' | 'rail'): string => {
   varying vec3 vRail;
   varying vec4 vTrack;
   varying float vReach;
+${BOX_COVERAGE}
+` : '') + (road ? `
+  uniform vec3 uMarkColorA;
+  varying vec3 vRoad;
+  varying vec4 vRoadPaint;
 ${BOX_COVERAGE}
 ` : '') + `
 ${LOG_DEPTH_PARS_FRAGMENT}
@@ -326,7 +390,7 @@ ${SNOW_OBJECT_PARS_FRAGMENT}
       float jointCover = 1.0 - (1.0 - joint.x) * (1.0 - joint.y);
       diffuse *= 1.0 - PLATE_JOINT_DARKEN * jointCover;
     }
-` : '') + (rail ? RAIL_FRAGMENT : '') + `
+` : '') + (rail ? RAIL_FRAGMENT : '') + (road ? ROAD_FRAGMENT : '') + `
     // Real glass gets noticeably more reflective toward a grazing view - a
     // canopy pane read as uniformly dark from every angle otherwise. Blends
     // toward the sun's own colour (rim computed above, alongside the dither
@@ -387,3 +451,5 @@ export const DepthFragProgram: string = shader('stroke');
 export const FlatDepthFragProgram: string = shader('flat');
 /** The same, for a railway stroke: draws the track close up (see RAIL_FRAGMENT). */
 export const RailDepthFragProgram: string = shader('rail');
+/** The same, for a road stroke: paints its lane and edge lines (see ROAD_FRAGMENT). */
+export const RoadDepthFragProgram: string = shader('road');

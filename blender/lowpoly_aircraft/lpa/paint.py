@@ -25,6 +25,7 @@ from mathutils import Vector, noise
 from mathutils.bvhtree import BVHTree
 
 from . import geometry as geo
+from . import skins
 
 # build_aircraft.py --number / --number-color: replaces 'text' / 'color' of every text decal.
 TEXT_OVERRIDE: dict = {}
@@ -168,7 +169,7 @@ def add_decals(hull: bpy.types.Object, decals: list, override: dict | None = Non
 # across x = 0 by default); a front/rear outline is [x, y] seen along z and paints the skin
 # turned forward/aft (a nose, a radome, intakes; mirrored across x = 0). Every outline edge is cut into the faces it crosses, so the colour
 # boundary follows the drawn shape, not the existing triangles. Later regions paint over
-# earlier ones.
+# earlier ones. A tactical number ("number", "layers") is painted from its layers (skins.flat_regions).
 
 def load_pattern(spec: dict, spec_dir: str) -> dict | None:
     """The paint pattern: spec "paint" (a dict, or a file name; default paint.json next to the spec)."""
@@ -308,7 +309,7 @@ def apply_pattern(hull: bpy.types.Object, cfg: dict, others=(), occluder: BVHTre
     xax = geo.to_bl((1, 0, 0)) - geo.to_bl((0, 0, 0))
     yax = geo.to_bl((0, 1, 0)) - geo.to_bl((0, 0, 0))
     painted = 0
-    for region in cfg.get('regions', []):
+    for region in skins.flat_regions(cfg.get('regions', [])):
         ci = slot(region['color'])
         for view, sign, pts in _variants(region):
             if len(pts) < 3:

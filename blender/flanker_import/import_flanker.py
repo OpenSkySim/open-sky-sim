@@ -20,8 +20,8 @@ measures how every part moved, then sorts the parts by what moves them:
     wing sweep + a control   a surface carried by the wing (sweepParent)
     propellers               `spin` surfaces, the two rows turning against each other
 
-What the sim draws itself (afterburner flames, vapour, lamps, brake chute, gun
-flash) and the weapons are left out; flames and weapons only give the nozzle and
+What the sim draws itself (pilots and their seats, afterburner flames, vapour,
+lamps, brake chute, gun flash) and the weapons are left out; flames and weapons only give the nozzle and
 pylon positions. Each surface is checked by posing it the way the sim does
 (wingSweep.ts poseSurface) and comparing it with the .blend.
 
@@ -40,6 +40,9 @@ import zipfile
 
 import bpy  # type: ignore
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from crew import crew_of  # noqa: E402
 
 PREFIX = 'fl_'
 # Blender (-Y forward, +Z up) -> sim body frame (+Z forward, +Y up); +X is left in both.
@@ -387,6 +390,7 @@ class Aircraft:
         self.nozzles(rest)
         self.swing_schedule(rest)
         self.eye(geometry)
+        self.crew()
         self.stand()
         self.check(full)
 
@@ -560,6 +564,18 @@ class Aircraft:
             self.cockpit = np.array([0, pts[:, 1].max() - .3, (pts[:, 2].min() + pts[:, 2].max()) / 2])
             self.notes.append('no pilot in the model: eye point set under the canopy')
 
+    def crew(self) -> None:
+        """Leave the game's pilots and seats out of the body: the sim seats its own at their eye points."""
+        parts = [(m, p, n) for m, ps in self.body.by_material.items() for p, n in ps]
+        crew, self.seats = crew_of(np.concatenate([p for _, p, _ in parts]).reshape(-1, 3, 3), self.cockpit)
+        keep = np.split(np.repeat(~crew, 3), np.cumsum([len(p) for _, p, _ in parts])[:-1])
+        self.body = Tris()
+        for (m, p, n), k in zip(parts, keep):
+            if k.any():
+                self.body.add(m, p[k], n[k])
+        if self.pilots and not self.seats:
+            self.notes.append('its pilots were not found in the body: they stay, and the sim adds none')
+
     def stand(self) -> None:
         """Move the origin so the wheels stand where the sim's legs do, the mains behind it."""
         pts = np.concatenate([p.tris.points() for p in self.gear])
@@ -696,6 +712,8 @@ class Aircraft:
                    'nozzles': [vec(p + self.shift) for p in self.nozzle_points] or None,
                    'nozzleRadius': round(self.nozzle_radius, 3) if self.nozzle_radius else None},
         }
+        if self.seats:
+            m['pilotSeats'] = [vec(s + self.shift) for s in self.seats]
         if self.pylons:
             m['attachments'] = [{'name': 'Station ' + n.split('_station')[1], 'position': vec(p + self.shift),
                                  'forward': [0, 0, 1], 'own': True} for n, p in self.pylons.items()]

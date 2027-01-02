@@ -105,6 +105,15 @@ describe('scatter biomes', () => {
         assert.equal(planScatter(tile({ cls: 0 }), 1, materials, textures).cells.length, 0);
     });
 
+    it('grows no shrub, bush or tree on grass, however green, and leaves its bare patches their rocks', () => {
+        const green: [number, number, number] = [60, 130, 50];
+        assert.equal(built(planScatter(tile({ cls: 3, rgb: green }), 1, materials, textures).cells).length, 0);
+        assert.ok(built(planScatter(tile({ cls: 13, rgb: green }), 1, materials, textures).cells).length > 0);
+        const half = built(planScatter(tile({ cls: 3, rgb: [100, 104, 100] }), 1, materials, textures).cells);
+        assert.equal(half.length, 1);
+        assert.ok(half[0].userData.treeSizeM > 0, 'only rocks');
+    });
+
     it('scatters rocks on bare grey ground, in a mesh of their own', () => {
         const meshes = built(planScatter(tile({ cls: 6, rgb: [128, 128, 128] }), 1, materials, textures).cells);
         assert.equal(meshes.length, 1);

@@ -4,6 +4,7 @@ import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_PARS_FRAGMENT } from './logDepth';
 import { CUTAWAY_PARS_FRAGMENT } from './cutaway';
 import { LAMP_PARS_FRAGMENT } from './lamps';
 import { SNOW_OBJECT_PARS_FRAGMENT } from './snow';
+import { ROOF_COURSE_M, ROOF_TILES_MARK, ROOF_WAVE_M } from '../../../terrain/roofTiles';
 
 export const ConstantFragProgram: string = `
   precision highp float;
@@ -32,6 +33,7 @@ export const ConstantFragProgram: string = `
 #ifdef PROMINENCE_CUT
   varying vec4 vFacade;
   varying float vFacadeTop;
+  varying float vRoofSun;
   float facadeHash(float n) { return fract(sin(n * 12.9898 + 4.1414) * 43758.5453); }
   /**
    * A building's own facade colour: plaster in muted light green, pink, yellow,
@@ -118,6 +120,32 @@ export const ConstantFragProgram: string = `
     if (hw > 0.6 && abs(local.x) < 0.04) glass = vec3(0.85, 0.84, 0.8);
     return vec4(glass, 1.0 - smoothstep(2500.0, 4000.0, vDist));
   }
+  /**
+   * Pantiles: what a tiled roof's colour is multiplied by. Waves side by side
+   * along the eaves, lit on the flank toward the sun and dark in the trough,
+   * in courses up the slope, each with its wavy lower edge throwing a shadow on
+   * the one below. Every part averages 1 and fades out as it nears a pixel, so
+   * a far roof keeps its plain colour and none shimmers.
+   */
+  float roofTiles() {
+    vec2 p = vFacade.xy / vec2(${ROOF_WAVE_M.toFixed(3)}, ${ROOF_COURSE_M.toFixed(3)});
+    vec2 fp = fwidth(p);
+    if (vFacade.z > ${(ROOF_TILES_MARK + 0.5).toFixed(1)}) return 1.0;
+    vec2 seen = 1.0 - smoothstep(vec2(0.2), vec2(0.55), fp);
+    if (seen.x + seen.y <= 0.0) return 1.0;
+    float wave = sin(6.2831853 * p.x);
+    float flank = -cos(6.2831853 * p.x) * vRoofSun * 0.6;
+    float light = 1.0 + (0.16 * wave + clamp(flank, -0.35, 0.35)) * seen.x;
+    // The crest of a tile hangs a little lower than its trough.
+    float y = p.y + 0.09 * wave * seen.x;
+    float up = fract(y);
+    float soft = max(fp.y, 0.02);
+    float lip = 1.0 - smoothstep(0.16 - soft * 0.5, 0.16 + soft * 0.5, 1.0 - up);
+    light *= 1.0 + (0.056 - 0.35 * lip) * seen.y;
+    // No two tiles quite alike.
+    float one = facadeHash(mod(floor(p.x + 0.25), 256.0) + 57.0 * mod(floor(y), 256.0));
+    return light * (1.0 + (one - 0.5) * 0.14 * min(seen.x, seen.y));
+  }
 #endif
 ${LOG_DEPTH_PARS_FRAGMENT}
 ${HAZE_MATERIAL_PARS_FRAGMENT}
@@ -155,6 +183,7 @@ ${SNOW_OBJECT_PARS_FRAGMENT}
     if (shadingType != 0) diffuse = facadeWall(TONE_PRIMARY) * lampLight(vLight);
     vec4 fc = facadeColor(facadeWall(TONE_PRIMARY));
     diffuse = mix(diffuse, fc.rgb * lampLight(vLight), fc.a);
+    diffuse *= roofTiles();
 #endif
 #ifdef GROUND_SNOW
     diffuse = mix(winterColour(diffuse, vWinter), vSnowLit, objectSnow(0.0));

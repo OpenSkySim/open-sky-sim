@@ -30,10 +30,12 @@ import {
     TREE_DENSITY_MULTIPLIER_DEFAULT, TREE_MIN_SIZE_PX, TREE_SCATTER_CLASSES, orderTreesFor, setTreeRangeM, treeInstancesToDraw, treeReorderWanted, clampTreeDensityMultiplier, grazeAt, withinTreeRange,
 } from './treeBillboards';
 import { CLUTTER_ELIGIBLE_CLASSES } from './stones';
+import { grassCoverOf } from './grassCover';
 import {
-    ScatterCell, closeScatter, disposeScatterMesh, mergedTreePoints, planScatter, scatterCellsPerSide,
+    ScatterCell, closeScatter, disposeScatterMesh, mergedTreePoints, planScatter, rowCells, scatterCellsPerSide,
     treePointMaterial, treePointsOf,
 } from './treeScatter';
+import { TreeRowStore } from './treeRows';
 import { behindHorizon, sphereInFrustum } from './culling';
 import { DemTile, decodePdm } from './demTile';
 import {
@@ -52,7 +54,7 @@ import {
 import {
     TerrainManifest, baseUrlOf, heightIndexUrl, heightTileUrl, meshIndexUrl, meshTileUrl,
     textureIndexUrl,
-    bedIndexUrl, bridgeIndexUrl, buildingIndexUrl, powerIndexUrl,
+    bedIndexUrl, bridgeIndexUrl, buildingIndexUrl, powerIndexUrl, treeRowIndexUrl,
     roadIndexUrl,
     farLandIndexUrl,
 } from './manifest';
@@ -447,6 +449,8 @@ export class TerrainEntity implements Entity {
     private buildingMaterial: THREE.Material | undefined;
     /** The bake's road and railway beds and retaining walls (pbd.ts). */
     private readonly beds: BedStore;
+    /** Mapped tree rows (treeRows.ts), planted with the tile's scatter. */
+    private readonly treeRows: TreeRowStore;
     private readonly railWallMaterial: THREE.Material;
     private readonly quadtree: Quadtree;
     private readonly oceans = new Map<string, OceanPatch>();
@@ -668,6 +672,7 @@ export class TerrainEntity implements Entity {
         const pbh = await this.buildings.load(tile.id, 0);
         // Under the power lines only shrubs (powerClearance.ts).
         const ppl = await this.power.load(tile.id, 0);
+        const rows = densityScale > 0 ? await this.treeRows.load(tile.id, 0) : null;
         // Trees keep off the tile's road and railway beds, and their batters.
         const bed = !meshes.disposed ? (await this.railBedJob(tile.id, meshes))?.beds : undefined;
         const onManMade = this.sceneExclusionFor(tile);
@@ -675,9 +680,10 @@ export class TerrainEntity implements Entity {
         const keepOff: ScatterKeepOff = {
             road: ptr ? {
                 quantScale: ptr.quantScale, positions: ptr.positions.slice(), indices: ptr.indices.slice(),
-                halfWidths: ptr.halfWidths.slice(),
+                halfWidths: ptr.halfWidths.slice(), directions: ptr.directions.slice(),
             } : undefined,
             bed, buildings: pbh?.bytes, power: ppl ?? undefined,
+            grass: grassCoverOf(tile),
         };
         // No atlas (e.g. a canvas-less test environment): the tile still
         // draws, it just grows no trees or rocks.
@@ -708,6 +714,10 @@ export class TerrainEntity implements Entity {
                 cellsPerSide, undefined,
                 { worker, tileId: worker.openTile(keepOff), still: layout !== undefined, local: () => tests ??= scatterTests(keepOff) }, layout)
             : { cells: [] };
+        if (rows) {
+            // After the scatter's own: closeScatter goes by the first.
+            plan.cells.push(...rowCells(rows, cellsPerSide, densityScale, materials, { tree }, onManMade));
+        }
         closeScatter(meshes.treeCells);
         if (meshes.treesGroup) {
             meshes.group.remove(meshes.treesGroup);
@@ -964,8 +974,8 @@ export class TerrainEntity implements Entity {
         this.riverMaterial.uniforms.uMinHalfPixels.value = 0;
         trackTerrainMaterial(this.riverMaterial);
 
-        // Roads are the same kind of stroke as a river, in the two road
-        // greys, and railways in their ballast brown: a motorway is not a canal, but the pixel floor that keeps a
+        // Roads are the same kind of stroke as a river, in the two street
+        // greys with their lines painted on, and railways in their ballast brown: a motorway is not a canal, but the pixel floor that keeps a
         // canal readable from altitude is exactly what a road needs too.
         const roadMaterial = (category: PaletteCategory, rail = false, railDetail?: 'sleepers' | 'rails', secondTone?: PaletteCategory, snow: ObjectSnow = RAIL_SNOW) => {
             const m = opts.materials.build({
@@ -976,15 +986,16 @@ export class TerrainEntity implements Entity {
                 river: true,
                 rail,
                 railDetail,
+                lanePaint: rail ? undefined : PaletteCategory.SCENERY_STREET_PAINT,
                 secondTone,
                 snow,
             }) as THREE.ShaderMaterial;
             trackTerrainMaterial(m);
             return m;
         };
-        const majorRoadMaterial = roadMaterial(PaletteCategory.SCENERY_ROAD_MAIN, false, undefined, undefined, MAJOR_ROAD_SNOW);
-        const minorRoadMaterial = roadMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY, false, undefined, undefined, MINOR_ROAD_SNOW);
-        const bothRoadMaterial = roadMaterial(PaletteCategory.SCENERY_ROAD_MAIN, false, undefined, PaletteCategory.SCENERY_ROAD_SECONDARY,
+        const majorRoadMaterial = roadMaterial(PaletteCategory.SCENERY_STREET_MAIN, false, undefined, undefined, MAJOR_ROAD_SNOW);
+        const minorRoadMaterial = roadMaterial(PaletteCategory.SCENERY_STREET_SECONDARY, false, undefined, undefined, MINOR_ROAD_SNOW);
+        const bothRoadMaterial = roadMaterial(PaletteCategory.SCENERY_STREET_MAIN, false, undefined, PaletteCategory.SCENERY_STREET_SECONDARY,
             { ...MAJOR_ROAD_SNOW, mostSecond: MINOR_ROAD_SNOW.most });
         // Three passes for track: every bed, then every sleeper, then every rail.
         const railMaterial = roadMaterial(PaletteCategory.SCENERY_RAIL, true);
@@ -1036,7 +1047,7 @@ export class TerrainEntity implements Entity {
         listShownUnder(this.group);
         this.batcher.register(this.materials[TerrainTone.Water] as THREE.ShaderMaterial, 0);
         this.batcher.register(this.riverMaterial, 2);
-        for (const m of [majorRoadMaterial, minorRoadMaterial, bothRoadMaterial, railMaterial]) {
+        for (const m of [minorRoadMaterial, majorRoadMaterial, bothRoadMaterial, railMaterial]) {
             this.batcher.register(m, ROAD_RENDER_ORDER);
         }
 
@@ -1213,6 +1224,8 @@ export class TerrainEntity implements Entity {
             railTopMaterial,
             onBeforeRender: tileBeforeRender,
             ballastMaterial,
+            layOut: id => id.z === this.leafZoomAt(id),
+            bridgesOf: id => this.bridges.load(id, 0),
             // Up at the tile, turned into its own axes: what a far road level
             // keeps its strokes above. Rebases move both alike.
             localUp: meshes => {
@@ -1222,8 +1235,8 @@ export class TerrainEntity implements Entity {
             },
         });
 
-        // Bridges are lit solids on the leaf, in the two road greys: the
-        // surface in the main road's, the concrete a shade off it. Both
+        // Bridges are lit solids on the leaf: the surface in the main
+        // road's asphalt, the concrete a shade off it. Both
         // depth-write, unlike the strokes they replace.
         const bridgeMaterial = (category: PaletteCategory, vertexTones?: readonly PaletteCategory[]) => {
             const m = opts.materials.build({
@@ -1241,9 +1254,10 @@ export class TerrainEntity implements Entity {
         // Retaining walls beside railway beds: the bridges' concrete.
         this.railWallMaterial = bridgeMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY);
         this.beds = new BedStore({ manifest: opts.manifest, baseUrl: base });
+        this.treeRows = new TreeRowStore({ manifest: opts.manifest, baseUrl: base });
         // A tile's bridges in one draw: each role's tone per vertex, in BridgeRole order.
         const bridgeSolidMaterial = bridgeMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY, [
-            PaletteCategory.SCENERY_ROAD_MAIN, PaletteCategory.SCENERY_ROAD_SECONDARY,
+            PaletteCategory.SCENERY_STREET_MAIN, PaletteCategory.SCENERY_ROAD_SECONDARY,
             PaletteCategory.SCENERY_RAIL, PaletteCategory.SCENERY_BUILDING_METAL_RED,
             PaletteCategory.SCENERY_BUILDING_METAL_WHITE, PaletteCategory.SCENERY_BUILDING_METAL,
         ]);
@@ -1261,7 +1275,7 @@ export class TerrainEntity implements Entity {
             manifest: opts.manifest,
             baseUrl: base,
             solidMaterial: bridgeSolidMaterial,
-            deckMaterial: bridgeMaterial(PaletteCategory.SCENERY_ROAD_MAIN),
+            deckMaterial: bridgeMaterial(PaletteCategory.SCENERY_STREET_MAIN),
             concreteMaterial: bridgeMaterial(PaletteCategory.SCENERY_ROAD_SECONDARY),
             railDeckMaterial: bridgeMaterial(PaletteCategory.SCENERY_RAIL),
             signRedMaterial: bridgeMaterial(PaletteCategory.SCENERY_BUILDING_METAL_RED),
@@ -1271,6 +1285,7 @@ export class TerrainEntity implements Entity {
             trackDetailMaterial: railDetailMaterial,
             trackTopMaterial: railTopMaterial,
             onBeforeRender: tileBeforeRender,
+            fitted: meshes => this.roads.decksOf(meshes),
         });
         // Buildings: one lit mesh per leaf, its colours a tone per face.
         // FrontSide: walls wind outward and roofs up (buildingRoofs.ts).
@@ -1396,7 +1411,8 @@ export class TerrainEntity implements Entity {
         const farIndexUrl = farLandIndexUrl(this.manifest, base);
         const buildingsIndexUrl = buildingIndexUrl(this.manifest, base);
         const powersIndexUrl = powerIndexUrl(this.manifest, base);
-        const [meshIdx, heightIdx, texIdx, roadIdx, bridgeIdx, bedIdx, farIdx, buildingIdx, powerIdx] = await Promise.all([
+        const rowsIndexUrl = treeRowIndexUrl(this.manifest, base);
+        const [meshIdx, heightIdx, texIdx, roadIdx, bridgeIdx, bedIdx, farIdx, buildingIdx, powerIdx, treeRowIdx] = await Promise.all([
             fetchIndex(meshIndexUrl(this.manifest, base)),
             fetchIndex(heightIndexUrl(this.manifest, base)),
             texIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(texIndexUrl),
@@ -1406,6 +1422,7 @@ export class TerrainEntity implements Entity {
             farIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(farIndexUrl),
             buildingsIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(buildingsIndexUrl),
             powersIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(powersIndexUrl),
+            rowsIndexUrl === undefined ? Promise.resolve(undefined) : fetchIndex(rowsIndexUrl),
         ]);
         this.meshIndex = meshIdx;
         this.heightIndex = heightIdx;
@@ -1416,6 +1433,7 @@ export class TerrainEntity implements Entity {
         this.farLand.setIndex(farIdx);
         this.buildings.setIndex(buildingIdx);
         this.power.setIndex(powerIdx);
+        this.treeRows.setIndex(treeRowIdx);
         await this.heights.loadCoarse(heightIdx);
     }
 
@@ -2587,6 +2605,7 @@ export class TerrainEntity implements Entity {
         this.power.nextGeneration();
         this.buildings.nextGeneration();
         this.beds.nextGeneration();
+        this.treeRows.nextGeneration();
         this.heightStore.nextGeneration();
         this.farLand.nextGeneration();
         this.streamer.nextGeneration();

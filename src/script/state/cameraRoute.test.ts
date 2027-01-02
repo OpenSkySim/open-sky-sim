@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { formatCameraRoute, parseCameraRoute, searchWithCameraRoute } from './cameraRoute';
+import { formatCameraRoute, parseCameraRoute, parseOnFoot, searchWithCameraRoute } from './cameraRoute';
 
 describe('parseCameraRoute', () => {
     it('reads a Google Maps style view from the query', () => {
@@ -66,5 +66,16 @@ describe('searchWithCameraRoute', () => {
 
     it('replaces the older named parameters', () => {
         assert.equal(searchWithCameraRoute('?lat=9&x=1&hdg=7', route), '?@1,2,3a,4h,95t&x=1');
+    });
+
+    it('marks a pilot on foot, until the next view written without it', () => {
+        const walking = searchWithCameraRoute('?x=1', route, true);
+        assert.equal(walking, '?@1,2,3a,4h,95t&onfoot&x=1');
+        assert.ok(parseOnFoot(walking));
+        // The router may write a bare key back with an equals sign.
+        assert.ok(parseOnFoot('?@1,2,3a,4h,95t=&onfoot=&x=1'));
+        assert.deepEqual(parseCameraRoute(walking), route);
+        assert.equal(searchWithCameraRoute('?@1,2,3a=&onfoot=&x=1', route), '?@1,2,3a,4h,95t&x=1');
+        assert.ok(!parseOnFoot('?@1,2,3a,4h,95t'));
     });
 });

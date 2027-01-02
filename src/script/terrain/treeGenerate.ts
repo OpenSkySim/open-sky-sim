@@ -6,7 +6,7 @@
 
 import { ROCK_SHAPE_COUNT } from '../scene/vegetation/stoneSprites';
 import { Species } from '../scene/vegetation/treeSprites';
-import { STONE_SCALE_JITTER, STONE_SCALE_MIN, greenSplit } from './stones';
+import { STONE_SCALE_JITTER, STONE_SCALE_MIN, greenSplit, growsOnGreen } from './stones';
 import {
     BUSH_SCALE, HEATH_CLASS, MANGROVE_CLASS, SHRUB_CLASS, SHRUB_SCALE, forestSpecies, loneTreeSpecies, spacingOf,
 } from './treeBillboards';
@@ -38,12 +38,12 @@ export type EmitInstance = (
 /**
  * Emit instances [from, to) of a patch, but for the `excluded` ones; returns
  * where it got to, short of `to` once `deadlineMs` has passed. Where
- * `lowOnly`, trees are shrubs.
+ * `lowOnly`, trees are shrubs; open ground under `onGrass` grows only its rocks.
  */
 export function generateInstances(
     spec: PatchSpec, from: number, to: number, emit: EmitInstance,
     excluded?: (x: number, z: number, y: number) => boolean, lowOnly?: (x: number, z: number) => boolean,
-    deadlineMs = Infinity,
+    deadlineMs = Infinity, onGrass?: (x: number, y: number, z: number) => boolean,
 ): number {
     const { positions: pos, attrs, quantScale: q, cdf, tropicality } = spec;
     const total = cdf.length > 0 ? cdf[cdf.length - 1] : 0;
@@ -89,7 +89,10 @@ export function generateInstances(
                         : forestSpecies(pick, rand(s, 8), tropicality);
         } else {
             const { pGreen, pTreeGivenGreen, pBushGivenNotTree } = greenSplit(tr, tg, tb);
-            if (rand(s, 3) < pGreen) {
+            if (growsOnGreen(cls) && rand(s, 3) < pGreen) {
+                if (onGrass?.(x, y, z)) {
+                    continue;
+                }
                 // A tree, else a bush or a plain shrub: a gradient from
                 // bare ground through scrub to the odd lone tree.
                 species = rand(s, 4) < pTreeGivenGreen

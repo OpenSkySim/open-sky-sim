@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { PtmTile } from './ptm';
 import {
     CLUTTER_SPACING_M2, GREEN_DENSITY_BOOST, OPEN_GROUND_CLASSES, STONE_HEIGHT_M, STONE_SCALE_JITTER, STONE_SCALE_MIN,
-    TOTAL_CLUTTER_SAFETY_CAP, greenSplit,
+    TOTAL_CLUTTER_SAFETY_CAP, greenSplit, growsOnGreen,
 } from './stones';
 import { TOTAL_TREE_SAFETY_CAP, TREE_HEIGHT_M, grownSizeM, hash01, spacingOf, treeSpacingM } from './treeBillboards';
 
@@ -79,8 +79,9 @@ export function layPatches(
             forestSum += weight[t];
         } else {
             const { pGreen } = greenSplit(tile.landAttrs[a] / 255, tile.landAttrs[a + 1] / 255, tile.landAttrs[a + 2] / 255);
-            weight[t] = area[t] / CLUTTER_SPACING_M2 * densityScale * (1 + pGreen * GREEN_DENSITY_BOOST);
-            rockWeight[t] = weight[t] * (1 - pGreen);
+            const all = area[t] / CLUTTER_SPACING_M2 * densityScale * (1 + pGreen * GREEN_DENSITY_BOOST);
+            rockWeight[t] = all * (1 - pGreen);
+            weight[t] = growsOnGreen(cls) ? all : rockWeight[t];
             clutterSum += weight[t];
         }
     }
