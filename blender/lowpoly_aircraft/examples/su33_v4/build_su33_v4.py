@@ -151,11 +151,41 @@ NOSE_LINES = [(1.7, {1: 0, 2: 3, 4: 3, 5: 6, 7: 6, 8: 9, 10: 11, 13: 12}), (2.6,
 RADOME_LEAN = .13       # metres the white's edge lies further forward on top than under the nose
 
 
+SLAT_CUT = 2.10                # the inner slat's inboard end: a straight cut along the airflow
+
+
+def lex_sections(secs):
+    """The fuselage sections with the leading-edge extension's edge drawn as on the three-view: it curves out
+    to the slat's front corner and runs straight aft along the slat's cut to the hinge line."""
+    x_cut, s_le = SLAT_CUT - .008, Rows('wing').le(SLAT_CUT)
+
+    def widen(sec, edge, x0=1.75):
+        was = max(x for x, _ in sec['top'])
+        fit = lambda pts: [(x0 + (x - x0) * (edge - x0) / (was - x0) if x > x0 else x, z) for x, z in pts]
+        return dict(sec, top=fit(sec['top']), bot=fit(sec['bot']))
+
+    def at(s):                                                   # a section between the measured ones
+        i = next(i for i, q in enumerate(secs) if q['s'] >= s)
+        a, b = secs[i - 1], secs[i]
+        k = (s - a['s']) / (b['s'] - a['s'])
+        mix = lambda p, q: [(u[0] + (v[0] - u[0]) * k, u[1] + (v[1] - u[1]) * k) for u, v in zip(p, q)]
+        return dict(a, s=s, top=mix(a['top'], b['top']), bot=mix(a['bot'], b['bot']))
+    out = []
+    for sec in secs:
+        if sec['s'] == 11.0:
+            out += [widen(at(s_le - .35), 1.955), widen(at(s_le), x_cut)]
+        elif sec['s'] in (11.5, 12.0):
+            out.append(widen(sec, x_cut))
+        else:
+            out.append(sec)
+    return out
+
+
 def body():
     z0 = .5 * (M['sections'][0]['top'][0][1] + M['sections'][0]['bot'][-1][1])
     rings, ss = [[Vector((0, Y(0.8), z0))] * 28], [0.8]
     hood = cockpit_rings()
-    for sec in M['sections']:
+    for sec in lex_sections(M['sections']):
         if 5.51 < sec['s'] < 7.61:
             if hood:
                 for s, h in hood:
@@ -184,6 +214,10 @@ def body():
     rings[i] = [p.lerp(q, RADOME_LEAN / (ss[i] - ss[i - 1]) * (p.z - lo) / (hi - lo)) for p, q in zip(rings[i], rings[i - 1])]
     SEAMS.append((('Fuselage',), list(zip(rings[i], rings[i][1:] + rings[i][:1])), .002))   # slim.py keeps the edge
     n = len(rings[1])
+    for i in range(1, len(rings) - 1):                           # slim.py keeps the extension's edge
+        if 10.0 < ss[i] < 12.2:
+            rim = lambda r: [p for p in r if p.x > max(q.x for q in r) - .005]
+            SEAMS.append((('Fuselage',), [(p, q) for p, q in zip(rim(rings[i]), rim(rings[i + 1]))], .002))
     rings[0] = [rings[0][0]] * n
     ss.append(99)
 
@@ -995,7 +1029,6 @@ def one_hinge(first, second):
 def wing():
     W = Rows('wing')
     inner = mpanel('Wing_Inner_L', W, (2.42, X_FOLD - G), H_SLAT, H_FLAP)
-    lpj.mirror_object(inner)
     fold = mpanel('Wing_Fold_L', W, (X_FOLD + G, X_BREAK, X_SLAT), H_SLAT, H_FLAP)
     tip = mpanel('Wing_Tip_L', W, (X_SLAT, X_TIP), None, H_FLAP, us=(0, .12, .35, .65, 1))
     rail = [[Vector((7.33 + r * math.cos(a), Y(s), .314 + 1.95 * r * math.sin(a))) for a in [k * math.pi / 3 for k in range(6)]]
@@ -1004,6 +1037,11 @@ def wing():
     join(fold, [tip, rail])
     slat_i = mpanel('SlatI_L', W, (2.10, X_FOLD - G), None, H_SLAT, us=(0, .25, 1))
     slat_o = mpanel('SlatO_L', W, (X_FOLD + G, X_SLAT - G), None, H_SLAT, us=(0, .25, 1))
+    x = SLAT_CUT - G                                          # the fixed wing reaches the slat's rear corner
+    for v in inner.data.vertices:
+        if abs(v.co.x - 2.42) < 1e-4 and abs(v.co.y - Y(H_SLAT(2.42))) < 1e-4:
+            v.co.x, v.co.y = x, Y(H_SLAT(x))
+    lpj.mirror_object(inner)
     aft = lambda f: lambda x: f(x) + G
     flaps = {}
     for key, span in (('I', (2.26, X_FOLD - G)), ('O', (X_FOLD + G, X_BREAK - G))):

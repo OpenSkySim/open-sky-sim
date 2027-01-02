@@ -34,6 +34,7 @@ RADOME, WHITE = '#dedfd8', '#dedfd8'                            # white radome a
 BOOM_TIP = (7.93, 18.2, .335)
 NOSE_LIFT = .12                                                 # the KUB drawing's nose wheel sits this much higher than the Su-33's
 RUDDER_TE = 19.19                                               # the rudder's trailing edge is upright on the drawing
+SLAT_CUT = 2.18                                                 # the drawing's cut at the inner slat's inboard end
 
 # ---------------------------------------------------------------- forward fuselage: the Su-33's sections, reshaped
 ROUND = 2.05                                                    # the canopy's cross-section: a superellipse this full
@@ -424,7 +425,6 @@ M['panels'].update(
 def wing():
     W = Rows('wing')
     inner = mpanel('Wing_Inner_L', W, (2.42, X_FLAP, X_FOLD - G), H_SLAT, H_FLAP)
-    lpj.mirror_object(inner)
     fold = mpanel('Wing_Fold_L', W, (X_FOLD + G, 6.5, X_SLAT), H_SLAT, H_FLAP)
     tip = mpanel('Wing_Tip_L', W, (X_SLAT, X_TIP), None, H_FLAP, us=(0, .12, .35, .65, 1))
     rail = [[Vector((X_RAIL + r * math.cos(a), Y(s), .314 + 1.95 * r * math.sin(a))) for a in [k * math.pi / 3 for k in range(6)]]
@@ -433,6 +433,11 @@ def wing():
     join(fold, [tip, rail])
     slat_i = mpanel('SlatI_L', W, (2.18, X_FLAP, X_FOLD - G), None, H_SLAT, us=(0, .25, 1))
     slat_o = mpanel('SlatO_L', W, (X_FOLD + G, X_SLAT - G), None, H_SLAT, us=(0, .25, 1))
+    x = SLAT_CUT - G                                          # the fixed wing reaches the slat's rear corner
+    for v in inner.data.vertices:
+        if abs(v.co.x - 2.42) < 1e-4 and abs(v.co.y - Y(H_SLAT(2.42))) < 1e-4:
+            v.co.x, v.co.y = x, Y(H_SLAT(x))
+    lpj.mirror_object(inner)
     aft = lambda f: lambda x: f(x) + G
     flaps = {}
     for key, span in (('I', (2.26, X_FLAP - G)), ('O', (X_FLAP + G, X_FOLD - G))):
