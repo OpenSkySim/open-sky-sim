@@ -60,3 +60,16 @@ def test_normalize_old_and_unique_ids():
     assert [s['id'] for s in got] == ['default', 'desert-sand', 'desert-sand-2']
     assert all(s['material'] == 'M' for s in got)
     assert skins.text_override({'number': '07', 'number_color': '#fff'}) == {'text': '07', 'color': '#fff'}
+
+
+def test_number_kept_and_painted_last():
+    from lpa import skins
+    box = [[0, 0], [1, 0], [1, 1], [0, 1]]
+    layers = [{'view': 'side', 'color': c, 'mirror': False, 'x_side': s, 'pts': box[:3]}
+              for s in (1, -1) for c in ('#ffffff', '#c8202c')]
+    num = {'view': 'side', 'color': '#c8202c', 'pts': box, 'number': {'text': '21', 'outline': '#ffffff'}, 'layers': layers}
+    out = merge(BASE, {'p-1': {**num, 't': '1'}, 'p-2': {'view': 'side', 'color': '#444444', 'pts': box, 't': '2'}})
+    assert out['regions'][2]['number']['text'] == '21'
+    flat = skins.flat_regions(out['regions'])
+    assert [r['color'] for r in flat] == ['#111111', '#222222', '#444444'] + ['#ffffff', '#c8202c'] * 2
+    assert skins.flat_regions(BASE['regions']) == BASE['regions']

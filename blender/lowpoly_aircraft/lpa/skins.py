@@ -54,6 +54,14 @@ def normalize(pattern: dict | None) -> list[dict]:
     return out
 
 
+def flat_regions(regions: list[dict]) -> list[dict]:
+    """The shapes to paint, in order. A tactical number from the Hangar ("number" and "layers") is
+    replaced by its layers (outline, then digits, per side); its own "pts" are only the box round it.
+    Numbers come last, over all the other shapes."""
+    plain = [r for r in regions if not r.get('number')]
+    return plain + [layer for r in regions if r.get('number') for layer in r.get('layers', [])]
+
+
 def text_override(skin: dict) -> dict:
     """The text-decal override a skin asks for (build_aircraft.py --number works the same way)."""
     return {k: skin[s] for k, s in (('text', 'number'), ('color', 'number_color')) if skin.get(s)}

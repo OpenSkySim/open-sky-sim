@@ -40,6 +40,8 @@ def merge(base: dict, docs: dict) -> dict:
                'pts': [[round(float(a), 3), round(float(b), 3)] for a, b in r['pts']]}
         if r.get('x_side'):
             reg['x_side'] = int(r['x_side'])
+        if r.get('number'):   # a tactical number: its settings and the flat shapes to paint
+            reg['number'], reg['layers'] = r['number'], r.get('layers', [])
         out['regions'].append(reg)
     return out
 
