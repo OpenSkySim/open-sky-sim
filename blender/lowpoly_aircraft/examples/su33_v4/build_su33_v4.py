@@ -1225,9 +1225,15 @@ def fold_to(piv, down, up):
     return tuple(v.cross(t).normalized()), math.degrees(v.angle(t))
 
 
-def shell(name, rows, mat=GREY):
-    """Door skin: rows of (outer, inner) point lists front to back, one closed solid."""
-    return lpj.loft(name, [o + list(reversed(i)) for o, i in rows], mat, 'Gear', smooth_deg=SMOOTH)
+DOOR_IN = '#6e2320'             # the inner side of the gear doors, frames included: a dark red
+
+
+def shell(name, rows, mat=GREY, inner=None):
+    """Door skin: rows of (outer, inner) point lists front to back, one closed solid; inner: the inner side's
+    own colour."""
+    n, m = len(rows[0][0]), len(rows[0][1])
+    return loft_mats(name, [o + list(reversed(i)) for o, i in rows],
+                     lambda i, j: inner if inner and n <= j < n + m - 1 else mat, 'Gear', smooth=SMOOTH)
 
 
 def boom_path(s, off, lip, k, cast=None, arc=ARC):
@@ -1325,9 +1331,10 @@ def doors():
     d, rim = skin_door('NoseDoor', SKIN.pop('nose'), .014)
     SEAMS.append((('NoseDoor', 'Fuselage'), rim, .0015))
     across = (-.86, -.5, 0, .5, .86)
-    frames = [shell(f'Frame{next(PART)}', [([skin(q, u, -.01) for u in across], [skin(q, u, -.04) for u in across]) for q in (s, s + .03)])
+    frames = [shell(f'Frame{next(PART)}', [([skin(q, u, -.01) for u in across], [skin(q, u, -.04) for u in across]) for q in (s, s + .03)], DOOR_IN)
               for s in (6.2, 6.95, 7.7, 8.45)]
-    frames += [shell(f'Frame{next(PART)}', [([skin(s, u, -.01) for u in (a, a + .06)], [skin(s, u, -.035) for u in (a, a + .06)]) for s in (6.2, *ss[1:-1], 8.48)])
+    frames += [shell(f'Frame{next(PART)}', [([skin(s, u, -.01) for u in (a, a + .06)], [skin(s, u, -.035) for u in (a, a + .06)]) for s in (6.2, *ss[1:-1], 8.48)],
+                     DOOR_IN)
                for a in (-.9, .84)]
     join(d, frames)
     # the hinge lies along the door's own edge, which climbs aft with the belly: a level one opens a gap there
@@ -1339,13 +1346,13 @@ def doors():
             ss2 = (a0, *(q[0] for q in BOOM if a0 < q[0] < a1), a1)        # the housing's stations: its polygons
             skin = [boom_path(s, 0, lip, k, cast) for s in ss2]
             back = [boom_path(s, -.014, lip, k, cast, ARC_BACK) for s in ss2]
-            d = shell(f'{nm}{n}', list(zip(skin, back)))
+            d = shell(f'{nm}{n}', list(zip(skin, back)), inner=DOOR_IN)
             rim = [e for q in (skin[0], skin[-1]) for e in zip(q, q[1:])]
             rim += [(p[i], q[i]) for p, q in zip(skin, skin[1:]) for i in (0, -1)]
             rim += [e for q in (back[0], back[-1]) for e in zip(q, q[1:])]     # and the inner side's ends, or it pokes through
             SEAMS.append(((d.name, f'Boom_{n}'), rim, .006))
             join(d, [shell(f'Frame{next(PART)}', [[boom_path(q, o, False, k, arc=(0, math.pi / 6, math.pi / 3, math.pi / 2))[:-1] for o in (-.01, -.042)]
-                                     for q in (s, s + .03)]) for s in ((12.0, 13.1) if lip else (13.4, 14.2, 14.98))])
+                                     for q in (s, s + .03)], DOOR_IN) for s in ((12.0, 13.1) if lip else (13.4, 14.2, 14.98))])
             mid = boom_path(sum((ss2[0], ss2[-1])) / 2, .01, lip, k, cast)[-1]
             a, b = boom_path(ss2[0], .01, lip, k, cast)[-1], boom_path(ss2[-1], .01, lip, k, cast)[-1]
             ax = (a - b).normalized() * k                       # along the door's own edge, inner edge swings down

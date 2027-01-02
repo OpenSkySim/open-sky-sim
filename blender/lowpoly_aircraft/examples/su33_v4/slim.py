@@ -368,7 +368,7 @@ def strips(o, drop):
     return out
 
 
-def thicken(ob, t, smooth):
+def thicken(lpj, ob, t, smooth):
     """A door thinned as bare skin gets its inner side, t inwards, and the rim between the two."""
     bm = bmesh.new()
     bm.from_mesh(ob.data)
@@ -389,12 +389,58 @@ def thicken(ob, t, smooth):
     V = {v: bm.verts.new(v.co + inward) for v in {v for f in skin for v in f.verts}}
     new = [bm.faces.new([V[v] for v in reversed(f.verts)]) for f in skin]
     new += [bm.faces.new((b, a, V[a], V[b])) for a, b in border]
+    red = next((i for i, m in enumerate(ob.data.materials) if m.name == DOOR_IN), None)
+    if red is None:
+        ob.data.materials.append(bpy.data.materials.get(DOOR_IN) or lpj.material(DOOR_IN))
+        red = len(ob.data.materials) - 1
+    for f in new[:len(skin)]:                                    # the inner side; the rim stays the skin's
+        f.material_index = red
     for f in new:
         f.smooth = True
     bm.to_mesh(ob.data)
     bm.free()
     ob.data.set_sharp_from_angle(angle=math.radians(smooth))
     ob.data.update()
+
+
+DOOR_IN = '#6e2320'             # build_su33_v4.py's colour for the gear doors' inner side
+
+
+def line_doors(lpj):
+    """The doors' red inner sides become pieces of their own that swing with them: the sim wants one colour per
+    gear piece. Named without 'door', so that neither the liveries nor the Hangar's paint goes over them."""
+    sc = bpy.context.scene
+    now = sc.frame_current
+    for o in [o for o in bpy.data.collections['Gear'].objects if 'Door' in o.name]:
+        red = next((i for i, m in enumerate(o.data.materials) if m.name == DOOR_IN), None)
+        if red is None:
+            continue
+        keys = []
+        for f in range(sc.frame_start, sc.frame_end + 1):
+            sc.frame_set(f)
+            keys.append((f, o.rotation_quaternion.copy()))
+        at = o.location.copy()
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        lining = bm.copy()
+        bmesh.ops.delete(lining, geom=[f for f in lining.faces if f.material_index != red], context='FACES')
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index == red], context='FACES')
+        for v in lining.verts:                                   # as modelled: shut, in the airframe's frame
+            v.co += at
+        for f in lining.faces:
+            f.material_index = 0
+        bm.to_mesh(o.data)
+        bm.free()
+        o.data.materials.pop(index=red)
+        me = bpy.data.meshes.new(o.name.replace('Door', 'Lining'))   # not mesh_object: it would turn the normals
+        lining.to_mesh(me)                                       # of an open sheet as it likes
+        lining.free()
+        me.materials.append(bpy.data.materials[DOOR_IN])
+        me.set_sharp_from_angle(angle=math.radians(40))
+        ob = bpy.data.objects.new(me.name, me)
+        bpy.data.collections['Gear'].objects.link(ob)
+        lpj.gear_part(ob, tuple(at), keys)
+    sc.frame_set(now)
 
 
 # The bare metal of the rear engine bays: from BAY_S aft on top and underneath, from SIDE_S on the flanks.
@@ -489,8 +535,9 @@ def slim(lpj, budget, smooth=40):
             m.write(bpy.data.objects[pairs[m.ob.name]], True, smooth)
     for o in obs:
         if o.get('thick'):
-            thicken(o, o['thick'], smooth)
+            thicken(lpj, o, o['thick'], smooth)
             del o['thick']
+    line_doors(lpj)
     paint_engine_bays(lpj)
     bpy.context.view_layer.update()
     return {'before': before, 'seen': seen, 'after': tris(parts()), 'cost': worst, 'halves': [m.ob.name for m in M if m.half],
