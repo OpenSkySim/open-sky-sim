@@ -15,6 +15,7 @@ import { TextEffect } from './screen/text';
 import { beginRenderListPass, pruneRenderList } from './renderList';
 import { clearRenderOrigin, setRenderOrigin } from './renderOrigin';
 import { BlitPass } from './blitPass';
+import { trackGpuMemory } from './gpuMemory';
 import { GpuPassTimer } from './gpuPassTimer';
 import { SceneDepthPass } from './sceneDepthPass';
 import { NearFirstOpaqueSort } from './opaqueOrder';
@@ -327,6 +328,9 @@ export class Renderer {
         this.renderer.setPixelRatio(this.screenPixelRatio());
         const gl = this.renderer.getContext();
         this.isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+        if (this.isWebGL2) {
+            (globalThis as Record<string, unknown>).__gpuMemory = trackGpuMemory(gl as WebGL2RenderingContext);
+        }
         // Cast is safe: GpuPassTimer only calls WebGL2-only query methods when
         // isWebGL2 is true, which is exactly when `gl` really is one.
         this.gpuTimer = new GpuPassTimer(gl as WebGL2RenderingContext, this.isWebGL2);

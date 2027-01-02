@@ -2,38 +2,13 @@ import * as THREE from 'three';
 import { Palette, PaletteCategory, PaletteColor } from "../../../config/palettes/palette";
 import { CanvasPainter } from "../../../render/screen/canvasPainter";
 import { Font, TextAlignment } from "../../../render/screen/text";
+import type { GpuMemory } from "../../../render/gpuMemory";
 import { Entity } from "../../entity";
 import { Scene, SceneLayers } from "../../scene";
 import { getOverlayLayout } from './overlayUtils';
 
 interface DrawStatsEntry {
-    calls: number;
     triangles: number;
-}
-
-interface TerrainStatsShape {
-    drawn: number;
-    triangles: number;
-    detailScale: number;
-    frameEmaMs: number;
-    /** Which tier answered the last CPU height query: fine | coarse | none. */
-    heightTier?: string;
-    queued?: number;
-    inflight?: number;
-    cacheBytes?: number;
-    aborted?: number;
-    failed?: number;
-    uploadMs?: number;
-    pendingUploads?: number;
-    triangleBudgetHit?: boolean;
-    /** Resident tiles with a far cover texture attached. */
-    textured?: number;
-    roadTiles?: number;
-    roadTriangles?: number;
-    bridgeTiles?: number;
-    bridgeTriangles?: number;
-    buildingTiles?: number;
-    buildingShownTriangles?: number;
 }
 
 /** Frame-time EMA smoothing factor — same order as the terrain LOD governor's own. */
@@ -42,10 +17,9 @@ const FRAME_EMA_ALPHA = 0.1;
 const PERF_HUD_REFRESH_MS = 250;
 
 /**
- * F9-toggled on-screen readout of the live perf diagnostics already wired up
- * via globalThis.__drawStats (renderer.ts) and __terrainStats (planet/debug.ts)
- * but previously only inspectable through devtools — surfaces them in-game so
- * LOD/culling changes can be sanity-checked without a debugger attached.
+ * F9-toggled on-screen readout: frame rate, triangles drawn, and the memory
+ * textures and meshes hold on the GPU. The finer figures stay on globalThis
+ * for devtools: __drawStats, __gpuStats, __kernelStats, __terrainStats.
  */
 export class PerfHudEntity implements Entity {
 
@@ -72,46 +46,21 @@ export class PerfHudEntity implements Entity {
 
     /** The readout's text; rebuilt a few times a second, not every frame. */
     private buildLines(): string[] {
-        const lines: string[] = [];
+        const globals = globalThis as Record<string, unknown>;
         const fps = this.frameEmaMs > 0 ? 1000 / this.frameEmaMs : 0;
-        lines.push(`${fps.toFixed(0)} FPS ${this.frameEmaMs.toFixed(1)}ms`);
+        const lines = [`${fps.toFixed(0)} FPS`];
 
-        const kernelStats = (globalThis as Record<string, unknown>).__kernelStats as { updateMs: number; renderMs: number } | undefined;
-        if (kernelStats) {
-            lines.push(`LOG ${kernelStats.updateMs.toFixed(1)} RND ${kernelStats.renderMs.toFixed(1)}ms`);
-        }
-
-        // Totals across every render pass; the per-pass breakdown is still
-        // on globalThis.__drawStats / __gpuStats for devtools.
-        const drawStats = (globalThis as Record<string, unknown>).__drawStats as Record<string, DrawStatsEntry> | undefined;
+        const drawStats = globals.__drawStats as Record<string, DrawStatsEntry> | undefined;
         if (drawStats) {
-            let calls = 0;
-            let triangles = 0;
-            for (const entry of Object.values(drawStats)) {
-                calls += entry.calls;
-                triangles += entry.triangles;
-            }
-            lines.push(`${calls} DRW ${(triangles / 1000).toFixed(1)}K TRI`);
+            // Over every render pass.
+            const triangles = Object.values(drawStats).reduce((sum, entry) => sum + entry.triangles, 0);
+            lines.push(`${(triangles / 1000).toFixed(1)}K TRIS`);
         }
 
-        const terrainStats = (globalThis as Record<string, unknown>).__terrainStats as TerrainStatsShape | undefined;
-        if (terrainStats) {
-            const budgetSuffix = terrainStats.triangleBudgetHit ? ' BUDGET' : '';
-            lines.push(`TER ${terrainStats.drawn}T ${(terrainStats.triangles / 1000).toFixed(1)}K`
-                + ` D${terrainStats.detailScale.toFixed(2)}${budgetSuffix}`);
-            // Streaming health: queue should drain, cache should plateau, tier must not change.
-            const mb = (terrainStats.cacheBytes ?? 0) / 1048576;
-            const failSuffix = (terrainStats.failed ?? 0) > 0 ? ` F${terrainStats.failed}` : '';
-            const texSuffix = (terrainStats.textured ?? 0) > 0 ? ` TEX${terrainStats.textured}` : '';
-            // Road strokes bound, and what they cost: tiles and thousands of triangles.
-            const roadSuffix = (terrainStats.roadTiles ?? 0) > 0
-                ? ` RD${terrainStats.roadTiles}/${((terrainStats.roadTriangles ?? 0) / 1000).toFixed(1)}K` : '';
-            const bridgeSuffix = (terrainStats.bridgeTiles ?? 0) > 0
-                ? ` BR${terrainStats.bridgeTiles}/${((terrainStats.bridgeTriangles ?? 0) / 1000).toFixed(1)}K` : '';
-            // Buildings extruded, and the thousands of triangles drawn of them.
-            const buildingSuffix = (terrainStats.buildingTiles ?? 0) > 0
-                ? ` BL${terrainStats.buildingTiles}/${((terrainStats.buildingShownTriangles ?? 0) / 1000).toFixed(1)}K` : '';
-            lines.push(`Q${terrainStats.queued ?? 0} ${mb.toFixed(0)}MB ${terrainStats.heightTier ?? '?'}${failSuffix}${texSuffix}${roadSuffix}${bridgeSuffix}${buildingSuffix}`);
+        const memory = globals.__gpuMemory as GpuMemory | undefined;
+        if (memory) {
+            lines.push(`TEX ${(memory.textureBytes / 1048576).toFixed(0)}MB`);
+            lines.push(`MESH ${(memory.meshBytes / 1048576).toFixed(0)}MB`);
         }
 
         return lines;
