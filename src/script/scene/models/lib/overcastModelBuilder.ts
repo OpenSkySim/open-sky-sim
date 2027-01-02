@@ -1109,9 +1109,13 @@ ${COMMON_PARS}
       vec3 hit = uCamPos + dir * sceneT;
       // Only ground under the deck takes the shadow: the impostor clouds write
       // depth too, and shading them by the deck above greyed the clouds.
-      if (uShadowsOn > 0.5 && uMode > 0.5 && heightOf(hit) < uBase) {
+      // Their flat undersides lie right at uBase, where the depth's rounding
+      // chose pixel by pixel: dark patches with ragged edges. So the shadow
+      // starts a little lower, more so far off where depth is coarser.
+      float ground = smoothstep(0.0, 20.0, uBase - heightOf(hit) - 5.0 - sceneT * 0.0005);
+      if (uShadowsOn > 0.5 && uMode > 0.5 && ground > 0.0) {
         if (uMode < 1.5) {
-          if (uSun.y > 0.03 && heightOf(hit) < uBase) {
+          if (uSun.y > 0.03) {
             vec3 p = hit + uSun * ((uBase - heightOf(hit)) / uSun.y);
             float sh, cov;
             s = 1.0 - shellAlpha(fieldPoint(p), sh, cov) * (1.0 - ${SHADOW_FLOOR.toFixed(2)});
@@ -1123,9 +1127,10 @@ ${COMMON_PARS}
           s = there < 1.0 ? mix(deckShadow(hit), 1.0, there) : 1.0;
         }
       }
-      if (uGloom > 0.5 && heightOf(hit) < uBase) {
+      if (uGloom > 0.5) {
         s *= 1.0 - 0.45 * smoothstep(0.2, 1.0, uCoverage);
       }
+      s = mix(1.0, s, ground);
     }
     if (s >= 0.999) {
       if (cloud.a <= 0.0) discard;
