@@ -29,6 +29,9 @@ A new aircraft also needs its line in `src/script/state/builtinPacks.ts`. The sa
   faces not being drawn.
 - `fl_su27` is the standard Su-27 only. Its 26 numbered paint schemes are read only with `--schemes`, which adds them
   as liveries. The two Su-27 Jupiter variants (`jupiter`, `jupiter2`) are not shipped: name the ids you want, as above.
+- The game's pilots and seats are left out (`crew.py`). `pilotSeats` holds their eye points, where the sim seats its
+  own pilot and ejection seat. The Tu-22M3 has no crew to be seen. The shipped packs were made before this and had
+  their crews taken out by running `crew.py` on them.
 - Weapons are left out; where they hung is kept as pylon stations. Bomb bays, cargo doors and tail guns stay shut
   and still, as the sim has no control for them.
 - There is no flight model in a pack, so each aircraft flies on the sim's default one.
