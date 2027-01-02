@@ -115,8 +115,8 @@ export interface ParkedAircraftSlot {
 const SU33_IDS = ['su33d'] as const;
 const YAK44_IDS = ['lp_yak44'] as const;
 const KA29_IDS = ['lp_ka29'] as const;
-/** The two-seat Su-25UTG (builtinPacks.ts, assets/packs/su25utg.aircraft.pack). */
-const SU25UTG_IDS = ['su25utg'] as const;
+/** The two-seat Su-25UTG (builtinPacks.ts, assets/packs/su25utg_v2.aircraft.pack). */
+const SU25UTG_IDS = ['su25utg_v2'] as const;
 
 /**
  * Three Su-33s, two Yak-44s, two Ka-29s and a Su-25UTG, clear of the turntables (z -43, 53.75), the

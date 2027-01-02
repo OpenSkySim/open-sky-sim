@@ -22,9 +22,6 @@ export const BUILTIN_PACKS: readonly PackEntry[] = [
     { id: 'mig35', packUrl: 'assets/packs/mig35.aircraft.pack' },
     // blender/lowpoly_aircraft/examples/su25utg_v2/build_su25utg_v2.py
     { id: 'su25utg_v2', packUrl: 'assets/packs/su25utg_v2.aircraft.pack' },
-    // baked from the Global Skies Collection Su-25 mod by tools/mods/build_su25t.sh
-    { id: 'su25t', packUrl: 'assets/packs/su25t.aircraft.pack' },
-    { id: 'su25utg', packUrl: 'assets/packs/su25utg.aircraft.pack' },
     // Su-27 Flanker's aircraft, imported by blender/flanker_import (see its README for their origin).
     { id: 'fl_a50', packUrl: 'assets/packs/fl_a50.aircraft.pack' },
     { id: 'fl_f15', packUrl: 'assets/packs/fl_f15.aircraft.pack' },

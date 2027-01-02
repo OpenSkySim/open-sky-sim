@@ -13,7 +13,7 @@ describe('the aircraft the menus offer', () => {
     it('include their liveries and packs the player brings, not the other shipped ones', () => {
         assert.ok(isOffered(liveryAircraftId('mig35', 'swifts')));
         assert.ok(isOffered('my_imported_jet'));
-        for (const id of ['f22m1', 'su33d', 'su33d_v2', 'su25utg', 'su25t', 'lp_su33', 'fl_su27', liveryAircraftId('su25utg', 'any')]) {
+        for (const id of ['f22m1', 'su33d', 'su33d_v2', 'lp_su33', 'fl_su27', liveryAircraftId('lp_su33', 'any')]) {
             assert.ok(!isOffered(id), id);
         }
     });
