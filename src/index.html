@@ -13,28 +13,38 @@
     <meta name="mobile-web-app-capable" content="yes">
     <link rel="apple-touch-icon" href="./assets/icon-192.png">
     <link rel="stylesheet" href="./bundle.css">
-    <script src="./bundle.js"></script>
+    <!-- Deferred: the page shows, and title.js draws the title scene, while it loads. -->
+    <script defer src="./bundle.js"></script>
 </head>
 
 <!-- map-view: the map mode (F12, state/mapView.ts), the page as a map with the map on the right. -->
 <body class="m-0 flex h-screen select-none bg-black font-[sans-serif] font-bold text-shadow-[black_0_0_2px] [&.map-view]:bg-[#0d1a26]">
     <div id="container" class="fixed inset-0 in-[.map-view]:left-(--map-split) in-[.map-view]:cursor-grab in-[.map-view]:touch-none [&.map-dragging]:cursor-grabbing"></div>
     <!-- streaming: after boot the live view shows through, blurred, until terrain streaming settles.
-         fading: blur and dim go to zero in 1s; the dialog and bar leave at once. -->
-    <div id="boot-progress" class="fixed inset-0 z-4 flex items-center justify-center bg-black/85 [&.hidden]:hidden
+         fading: blur and dim go to zero in 1s; the dialog and bar leave at once.
+         splash: the first load, with the title picture over the view (osd/titleSplash.ts). -->
+    <div id="boot-progress" class="splash fixed inset-0 z-4 flex flex-col items-center justify-center gap-5 bg-black/85 [&.hidden]:hidden
+            [&.splash]:justify-between [&.splash]:pt-[7vh] [&.splash]:pb-24
             [&.streaming]:transition-[backdrop-filter,background-color] [&.streaming]:duration-1000 [&.streaming]:ease-linear
-            [&.streaming:not(.fading)]:bg-black/80 [&.streaming:not(.fading)]:backdrop-blur-[12px]
+            [&.streaming:not(.fading)]:bg-black/80 [&.streaming:not(.fading):not(.splash)]:backdrop-blur-[12px]
             [&.fading]:pointer-events-none [&.fading]:bg-black/0 [&.fading]:backdrop-blur-[0px]">
-        <div id="boot-progress-dialog" class="min-w-64 max-w-[90vw] border border-[#8a8a8a] bg-black/90 p-5 text-center text-[#b8b8b8] in-[.fading]:invisible">
-            <h2 class="mt-0 mb-4 text-[1.25rem] text-white">Open Sky Sim</h2>
+        <!-- The title scene, drawn by the game's engine (osd/titleScene.ts); its colours stand in until the first frame. -->
+        <div id="boot-splash" class="absolute inset-0 overflow-hidden bg-linear-to-b from-[#0d2b58] from-15% via-[#f2b36c] via-48% to-[#4a4a5c] to-60% transition-opacity duration-1000 ease-linear in-[.fading]:opacity-0">
+            <canvas id="boot-splash-sky" class="absolute inset-0 size-full"></canvas>
+        </div>
+        <h1 id="boot-title" class="relative m-0 bg-linear-to-b from-[#c4ecff] from-20% to-[#1f6dff] to-80% bg-clip-text px-2 text-center text-[clamp(2.25rem,8vw,6.5rem)] leading-tight
+                font-extrabold tracking-tight text-transparent text-shadow-none [-webkit-text-stroke:0.018em_rgba(235,247,255,0.85)] drop-shadow-[0_0.05em_0.06em_rgba(2,8,28,0.8)]
+                transition-[opacity,translate] duration-[1800ms] ease-out motion-reduce:transition-none
+                in-[.splash]:starting:translate-y-4 in-[.splash]:starting:opacity-0 in-[.fading]:invisible">OPEN SKY SIM</h1>
+        <div id="boot-progress-dialog" class="relative min-w-64 max-w-[90vw] rounded-lg border border-white/20 bg-[#050b18]/80 p-5 pt-1 text-center text-[#c9d1de] in-[.fading]:invisible">
             <!-- Filled from GoatCounter on the live site (ui/visitorCount.ts); stays hidden if that fails. -->
-            <div id="boot-visitors" class="hidden text-[0.75rem] font-normal text-[#8a8a8a]"></div>
+            <div id="boot-visitors" class="mt-4 hidden text-[0.75rem] font-normal text-[#a9b4c6]"></div>
             <!-- Key cheat sheet while loading. The four stick/throttle rows follow the
                  saved keyboard layout (osd/bootProgress.ts fills data-action cells). -->
-            <div id="boot-keys" class="mt-4 border-t border-[#5a5a5a] pt-3 text-left text-[0.8rem] font-normal pointer-coarse:hidden
+            <div id="boot-keys" class="mt-3 text-left text-[0.8rem] font-normal pointer-coarse:hidden [@media(max-height:600px)]:hidden
                     [&_kbd]:inline-block [&_kbd]:min-w-[1.4em] [&_kbd]:border [&_kbd]:border-[#8a8a8a] [&_kbd]:bg-[#2a2a2a] [&_kbd]:px-1
                     [&_kbd]:text-center [&_kbd]:font-[monospace] [&_kbd]:text-[0.75rem] [&_kbd]:text-white">
-                <div class="mb-2 text-center text-[0.75rem] uppercase tracking-widest text-[#8a8a8a]">Controls</div>
+                <div class="mb-2 text-center text-[0.75rem] uppercase tracking-widest text-[#a9b4c6]">Controls</div>
                 <div class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 sm:grid-cols-[auto_1fr_auto_1fr] sm:gap-x-4">
                     <span data-action="pitch"><kbd>↑</kbd> <kbd>↓</kbd></span><span>Pitch</span>
                     <span><kbd>Space</kbd></span><span>Fire</span>
@@ -53,7 +63,7 @@
                     <span><kbd>F10</kbd></span><span>Map &amp; mission editor</span>
                 </div>
             </div>
-            <div id="boot-contact" class="mt-4 border-t border-[#5a5a5a] pt-3 text-[0.8rem] font-normal">
+            <div id="boot-contact" class="mt-4 border-t border-white/20 pt-3 text-[0.8rem] font-normal pointer-coarse:mt-2 pointer-coarse:border-t-0 [@media(max-height:600px)]:mt-2 [@media(max-height:600px)]:border-t-0">
                 <p class="m-0 mb-1">Modders &amp; 3D Artists: Want to see your custom content in the sim? Feel free to get in touch and make it happen!</p>
                 <a href="https://bsky.app/profile/openskysim.bsky.social" target="_blank" rel="noopener"
                     class="text-[#8fd3ff] underline hover:text-white">@openskysim.bsky.social on Bluesky</a>
@@ -69,6 +79,7 @@
             <canvas id="boot-progress-sparks" class="pointer-events-none absolute inset-x-0 bottom-0 h-40 w-full"></canvas>
         </div>
     </div>
+    <script src="./title.js"></script>
     <div id="mod-status" class="hidden absolute top-4 left-1/2 z-2 max-w-[80vw] -translate-x-1/2 rounded-sm border border-[#8a8a8a] bg-black/80 px-4 py-2 text-center text-[0.9rem] text-white"></div>
     <div id="showcase-pick" class="hidden absolute top-4 left-4 z-2 max-w-[40vw] rounded-sm border border-[#8a8a8a] bg-black/80 px-[0.8rem] py-[0.4rem] text-[0.85rem] text-white"></div>
     <div id="settings-button" title="Settings and help" class="absolute top-4 left-4 z-1 size-12 cursor-pointer rounded-full bg-white text-center text-2xl/12 text-black select-none hover:bg-black hover:text-white

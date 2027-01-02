@@ -155,7 +155,7 @@ import { TowerCameraUpdater } from './cameraUpdaters/towerCameraUpdater';
 import {
     FixedCameraRates, FixedCameraTuning, fixedCameraInput, stepFixedCameraRates, zeroFixedCameraRates,
 } from './cameraUpdaters/fixedCameraControl';
-import { CameraRoute, cameraRouteFromLocation, clearCameraRouteFromLocation, parseCameraRoute, writeCameraRouteToLocation } from './cameraRoute';
+import { CameraRoute, cameraRouteFromLocation, clearCameraRouteFromLocation, onFootFromLocation, parseCameraRoute, writeCameraRouteToLocation } from './cameraRoute';
 import { clearMissionFromLocation, missionUrl, parseAppRoute, splitAppUrl } from './appRoute';
 import { AppNavigator, startAppRouter } from '../ui/appRouter';
 import { SpawnDestination, airfieldEntryOf, savePendingDestination, takePendingDestination } from './spawnSearch';
@@ -1143,6 +1143,8 @@ export class Game {
          * the hangar spawn; the player's own, held unseen on the deck, is no box.
          */
         toHangarRun?: boolean;
+        /** Started in the ready room: a reload starts there again (cameraRoute.ts). */
+        fromReadyRoom?: boolean;
         /** A hint to show once the game is running (not under the loading screen). */
         hint?: string;
         /**
@@ -1246,6 +1248,8 @@ export class Game {
     private flyByCameraUpdater: FlyByCameraUpdater;
     /** The fixed camera asked for in the page URL, if any. */
     private cameraRoute: CameraRoute | undefined = cameraRouteFromLocation();
+    /** The URL was written on foot aboard the carrier: start there, not at its camera. */
+    private readonly urlOnFoot = onFootFromLocation();
     /** Booting as the map (?map): the boot skips what only a flight needs. Cleared once it is up. */
     private mapMode = isMapViewPage();
     /** The map while it is open (F12): the fixed camera, looking straight down (mapView.ts). */
@@ -1644,6 +1648,7 @@ export class Game {
         // own pose (see syncSpawnCameraUrl), so the URL's route has to be
         // captured before that call to still know whether to boot into it.
         const urlCameraRoute = this.cameraRoute;
+        const urlOnFoot = this.urlOnFoot && !bootMission && !this.mapMode;
         const pending = this.pendingDestination;
         // The boot's spawn must not write its own pose over a URL camera it
         // is about to hand over to: the address bar showed the base airfield
@@ -1658,7 +1663,12 @@ export class Game {
             ? { lat: missionPlayer.start.lat, lon: missionPlayer.start.lon }
             : pending !== undefined && pending.kind !== 'airfield' ? pending : undefined);
         this.urlCameraPending = false;
-        if (urlCameraRoute) {
+        if (urlOnFoot) {
+            // Already there when it is the saved start too.
+            if (!this.onFoot) {
+                this.leaveAircraftAboard();
+            }
+        } else if (urlCameraRoute) {
             // The boot spawn's few frames are not part of the camera's recording.
             this.clearRecording();
             this.enterFixedCamera(urlCameraRoute);
@@ -7400,7 +7410,8 @@ export class Game {
 
     /**
      * While flying, keep the page URL on the camera's current pose (whichever
-     * view is active), so a copy or reload opens the fixed camera there.
+     * view is active), so a copy or reload opens the fixed camera there, or the ready
+     * room while walking from it.
      */
     private followFlightCameraInUrl(delta: number): void {
         this.flightCameraUrlAge += delta;
@@ -7417,7 +7428,7 @@ export class Game {
         const headingDeg = (Math.atan2(d.x, -d.z) * 180 / Math.PI + 360) % 360;
         const pitchDeg = Math.asin(Math.max(-1, Math.min(1, d.y))) * 180 / Math.PI;
         this.cameraRoute = { lat: g.lat, lon: g.lon, altM: g.height, headingDeg, pitchDeg };
-        writeCameraRouteToLocation(this.cameraRoute);
+        writeCameraRouteToLocation(this.cameraRoute, this.onFoot?.fromReadyRoom);
     }
 
     /**
@@ -7426,7 +7437,7 @@ export class Game {
      * after spawning would drop the player back at that URL's area instead
      * of the runway/carrier/approach they actually spawned into.
      */
-    private syncSpawnCameraUrl(headingRad: number): void {
+    private syncSpawnCameraUrl(headingRad: number, onFoot: boolean): void {
         if (this.urlCameraPending) {
             return;
         }
@@ -7436,7 +7447,7 @@ export class Game {
         // convention is heading from north = scene −z, i.e. +180°.
         const headingDeg = (headingRad * 180 / Math.PI + 180 + 360) % 360;
         this.cameraRoute = { lat: g.lat, lon: g.lon, altM: g.height, headingDeg, pitchDeg: 0 };
-        writeCameraRouteToLocation(this.cameraRoute);
+        writeCameraRouteToLocation(this.cameraRoute, onFoot);
         this.flightCameraUrlAge = 0;
     }
 
@@ -7631,7 +7642,7 @@ export class Game {
         const spawnHeading = at !== undefined ? LOCATION_SPAWN_HEADING
             : spawn === 'carrier' || spawn === 'carrierBarricade' ? PLAYER_CARRIER_HEADING
             : spawn === 'carrierTakeoff' ? PLAYER_CARRIER_TAKEOFF_HEADING : this.baseHeading;
-        this.syncSpawnCameraUrl(spawnHeading);
+        this.syncSpawnCameraUrl(spawnHeading, readyRoom);
         this.player.setSimulationPaused(false);
         if (this.kernelRunning) {
             void this.holdUntilStreamed(!resident);
@@ -8410,7 +8421,7 @@ export class Game {
         // the re-mesh it forced were the slowest step in the old boot.
         //
         // This download is most of a first launch: move the bar with it.
-        const routeAt = this.cameraRoute && !this.mapMode ? this.cameraRouteWorld(this.cameraRoute) : undefined;
+        const routeAt = this.cameraRoute && !this.mapMode && !this.urlOnFoot ? this.cameraRouteWorld(this.cameraRoute) : undefined;
         if (!this.mapMode) {
             await this.preloadTerrainAroundPlane(center.x, center.z, spawn,
                 this.bootTileProgress(11, routeAt ? 40 : 63));
@@ -9131,7 +9142,7 @@ export class Game {
         const controller = new PilotWalkController(this.carrierWalkWorld(walk, obstacles));
         const s = KUZ_READY_ROOM_START;
         controller.place(s.x, s.z, s.heading, s.y);
-        this.beginOnFoot({ controller, frame: this.carrierWalkFrame, obstacle, obstacles, toHangarRun: true, hint });
+        this.beginOnFoot({ controller, frame: this.carrierWalkFrame, obstacle, obstacles, toHangarRun: true, fromReadyRoom: true, hint });
     }
 
     /**
@@ -9148,7 +9159,7 @@ export class Game {
         const s = KUZ_READY_ROOM_START;
         controller.place(s.x, s.z, s.heading, s.y);
         this.beginOnFoot({
-            controller, frame, obstacle, obstacles,
+            controller, frame, obstacle, obstacles, fromReadyRoom: true,
             hint: 'Your aircraft is on deck at the ski-jump: to starboard and through the aft door, up the two ladders right behind it, one over the other, '
                 + 'out at the island\'s stern. W A S D: walk, C at its cockpit: board',
         });

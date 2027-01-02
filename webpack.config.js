@@ -50,11 +50,16 @@ function isModAsset(resourcePath) {
 module.exports = (_env, argv) => ({
     // ui.css is the page's Material theme and Tailwind utilities,
     // extracted next to the bundle as bundle.css.
-    entry: ['./src/script/index.ts', './src/ui.css'],
+    // title.js is the title scene on its own: small, so it shows while bundle.js still loads.
+    entry: {
+        bundle: ['./src/script/index.ts', './src/ui.css'],
+        title: './src/script/osd/titleMain.ts',
+    },
     devtool: argv && argv.mode === 'production' ? false : 'inline-source-map',
     output: {
         path: __dirname + '/dist',
-        filename: 'bundle.js'
+        filename: '[name].js',
+        chunkFilename: '[id].bundle.js',
     },
     module: {
         rules: [
@@ -123,6 +128,7 @@ module.exports = (_env, argv) => ({
                         const v = Date.now();
                         return content.toString()
                             .replace('src="./bundle.js"', `src="./bundle.js?v=${v}"`)
+                            .replace('src="./title.js"', `src="./title.js?v=${v}"`)
                             .replace('href="./bundle.css"', `href="./bundle.css?v=${v}"`);
                     },
                 },
